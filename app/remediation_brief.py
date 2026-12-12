@@ -428,8 +428,9 @@ def collect(db: Session, source: str, scope: AccessScope = FULL_ACCESS, *, repo_
         repo_ids = {r.repo_id for rows in refs.values() for r in rows}
         repos = {r.github_repo_id: r for r in db.execute(
             select(Repository).where(Repository.github_repo_id.in_(repo_ids))).scalars()} if repo_ids else {}
-        image_rows = {i.digest: i for i in db.execute(select(Image).where(Image.digest.in_(digests))).scalars()} \
-            if digests else {}
+        image_rows = {i.digest: i for i in db.execute(
+            select(Image.digest, Image.last_matched_at, Image.last_match_status).where(Image.digest.in_(digests))
+        )} if digests else {}
         matched = {d: i.last_matched_at for d, i in image_rows.items()}
         for d, img in image_rows.items():
             if img.last_matched_at is None or img.last_match_status not in (None, "success"):

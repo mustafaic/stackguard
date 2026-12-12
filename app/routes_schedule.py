@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Form
 from sqlalchemy import select
-from sqlalchemy.orm import Session as DbSession
+from sqlalchemy.orm import Session as DbSession, defer
 from starlette.requests import Request
 
 from app.auth_service import record_audit
@@ -125,7 +125,7 @@ def _scope_context(db: DbSession, scope: AccessScope = FULL_ACCESS) -> Dict[str,
     Goruntuleyici yalniz kendi kaynaklarini gorur."""
     repos = db.execute(select(Repository).where(scope.clause(Repository))
                        .order_by(Repository.is_active.desc(), Repository.full_name)).scalars().all()
-    images = db.execute(select(Image).where(scope.clause(Image))
+    images = db.execute(select(Image).options(defer(Image.sbom_gz)).where(scope.clause(Image))
                         .order_by(Image.scan_excluded.desc(), Image.created_at.desc()).limit(500)).scalars().all()
     hosts = db.execute(select(Host).where(scope.clause(Host)).order_by(Host.environment.desc(), Host.hostname)).scalars().all()
     return {

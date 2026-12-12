@@ -68,29 +68,45 @@ def totals(db: DbSession, model: Any, sla_days: Mapping[str, int], *where: Any, 
     overdue = overdue_clause(model, sla_days, today)
     severity = severity_expr(model).label("severity")
     rows = db.execute(
-        select(severity, func.count(), func.count().filter(overdue), func.count().filter(model.kev.is_(True)),
+        select(severity, model.fix_status, func.count(), func.count().filter(overdue), func.count().filter(model.kev.is_(True)),
                func.count().filter(model.epss_score >= EPSS_HIGH), func.count().filter(actionable_clause(model)))
-        .select_from(model).where(*_open(model, where)).group_by(severity)
+        .select_from(model).where(*_open(model, where)).group_by(severity, model.fix_status)
     ).all()
     out: Dict[str, Any] = {
         "severity": {key: 0 for key in SEVERITIES}, "overdue_by_severity": {key: 0 for key in SEVERITIES},
         "open": 0, "overdue": 0, "kev": 0, "epss_high": 0, "actionable": 0, "fix": {key: 0 for key in FIX_LABELS},
     }
-    for key, count, late, kev, epss, actionable in rows:
-        out["severity"][key] = count
-        out["overdue_by_severity"][key] = late
+    for key, status, count, late, kev, epss, actionable in rows:
+        out["severity"][key] += count
+        out["overdue_by_severity"][key] += late
         out["open"] += count
         out["overdue"] += late
         out["kev"] += kev
         out["epss_high"] += epss
         out["actionable"] += actionable
-    for status, count in db.execute(
-        select(model.fix_status, func.count()).select_from(model).where(*_open(model, where)).group_by(model.fix_status)
-    ).all():
         out["fix"][_FIX_BUCKETS.get(status, "unknown")] += count
     out["patchable"] = out["fix"]["patch_available"]
     out["severity_pct"] = {k: round(v * 100 / (out["open"] or 1), 1) for k, v in out["severity"].items()}
     return out
+
+
+CLOSED_WINDOW_DAYS = 30
+
+
+def closed_totals(
+    db: DbSession, model: Any, *where: Any, status: str = "RESOLVED", closed_at: Any = None,
+    now: Optional[dt.datetime] = None,
+) -> Dict[str, int]:
+    """Ozet ekraninin "Kapatilan" sayilari: `status` durumundaki bulgu sayisi ve bunlardan son 30 gunde
+    kapananlar. YALNIZ gercekten cozulenler sayilir (SCA/imaj/sunucu: RESOLVED + `resolved_at`; secret:
+    ROTATED + `rotated_at`); FALSE_POSITIVE / ACCEPTED_RISK / NOT_AFFECTED cozum degildir, sayilmaz."""
+    column = closed_at if closed_at is not None else model.resolved_at
+    since = (now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(days=CLOSED_WINDOW_DAYS)
+    total, recent = db.execute(
+        select(func.count(), func.count().filter(column >= since))
+        .select_from(model).where(model.lifecycle_status == status, *where)
+    ).one()
+    return {"closed": total, "closed_30d": recent}
 
 
 def donut(buckets: Mapping[str, int], colors: Mapping[str, str], labels: Mapping[str, str]) -> Dict[str, Any]:

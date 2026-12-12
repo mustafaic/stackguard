@@ -145,11 +145,19 @@ def image_digests_for(session: Session, names: Iterable[str], repo_ids: Iterable
     names, repo_ids, host_ids = set(names), set(repo_ids), set(host_ids)
     digests: Set[str] = set()
     if names or repo_ids:
-        for ref in session.execute(select(RepoImageRef).where(RepoImageRef.is_current.is_(True))).scalars():
+        refs = select(RepoImageRef.repo_id, RepoImageRef.image_name, RepoImageRef.platform_digest,
+                      RepoImageRef.digest).where(RepoImageRef.is_current.is_(True))
+        if not names:
+            refs = refs.where(RepoImageRef.repo_id.in_(repo_ids))
+        for ref in session.execute(refs.distinct()):
             if ref.repo_id in repo_ids or (names and image_owner_name(ref.image_name) in names):
                 digests.update(d for d in (ref.platform_digest, ref.digest) if d)
     if names or host_ids:
-        for inst in session.execute(select(ImageInstance)).scalars():
+        instances = select(ImageInstance.host_id, ImageInstance.registry_repo, ImageInstance.image_ref,
+                           ImageInstance.platform_digest, ImageInstance.held_digest)
+        if not names:
+            instances = instances.where(ImageInstance.host_id.in_(host_ids))
+        for inst in session.execute(instances.distinct()):
             if inst.host_id in host_ids or (names and _instance_name(inst) in names):
                 digests.update(d for d in (inst.platform_digest, inst.held_digest) if d)
     return frozenset(digests)
@@ -159,11 +167,14 @@ def image_name_index(session: Session) -> Dict[str, Set[str]]:
     """Imaj adi (`registry/depo`) -> bilinen digest'ler: repolardaki guncel referanslar + sunucularda calisanlar.
     Bulgu listelerindeki "Imaj" secimi ve Kaynaklarim sayfasi bir adin TUM surumlerini (digest'lerini) bununla bulur."""
     out: Dict[str, Set[str]] = {}
-    for ref in session.execute(select(RepoImageRef).where(RepoImageRef.is_current.is_(True))).scalars():
+    refs = select(RepoImageRef.image_name, RepoImageRef.platform_digest, RepoImageRef.digest)
+    for ref in session.execute(refs.where(RepoImageRef.is_current.is_(True)).distinct()):
         name = image_owner_name(ref.image_name)
         if name:
             out.setdefault(name, set()).update(d for d in (ref.platform_digest, ref.digest) if d)
-    for inst in session.execute(select(ImageInstance)).scalars():
+    instances = select(ImageInstance.registry_repo, ImageInstance.image_ref, ImageInstance.platform_digest,
+                       ImageInstance.held_digest)
+    for inst in session.execute(instances.distinct()):
         name = _instance_name(inst)
         if name:
             out.setdefault(name, set()).update(d for d in (inst.platform_digest, inst.held_digest) if d)
@@ -192,12 +203,12 @@ def known_image_names(session: Session) -> List[str]:
     """Panelde secilebilecek imaj adlari: repolardaki guncel referanslar + sunucularda calisan container'lar."""
     names: Set[str] = set()
     for (image_name,) in session.execute(
-        select(RepoImageRef.image_name).where(RepoImageRef.is_current.is_(True), RepoImageRef.image_name.is_not(None))
+        select(RepoImageRef.image_name).where(RepoImageRef.is_current.is_(True), RepoImageRef.image_name.is_not(None)).distinct()
     ).all():
         name = image_owner_name(image_name)
         if name:
             names.add(name)
-    for inst in session.execute(select(ImageInstance)).scalars():
+    for inst in session.execute(select(ImageInstance.registry_repo, ImageInstance.image_ref).distinct()):
         name = _instance_name(inst)
         if name:
             names.add(name)

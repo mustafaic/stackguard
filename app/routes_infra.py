@@ -11,7 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session as DbSession
+from sqlalchemy.orm import Session as DbSession, defer
 from starlette.requests import Request
 
 from app.asset_deletion import remove_image
@@ -23,8 +23,8 @@ from app.finding_export import ALL_STATUSES, IMAGE_FIELDS, UNIFIED_FIELDS, image
 from app.list_sort import resolve_sort
 from app.routes_export import csv_response, json_response
 from app.infra_queries import (
-    DIGEST_RE, OPEN_STATUSES, host_counts, host_coverage, image_coverage, open_counts_by_digest, referenced_by_digest,
-    running_by_digest,
+    DIGEST_RE, OPEN_STATUSES, host_coverage, image_coverage, open_counts_by_digest, referenced_by_digest,
+    running_by_digest, running_counts,
 )
 from core.access import KIND_IMAGE, image_name_index, owner_names_by_key, scope_for_user
 from core.config import load_settings
@@ -121,7 +121,8 @@ def infra_overview(request: Request, db: DbSession = Depends(get_db), user: User
 @router.get("/infra/images")
 def infra_images(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     scope = scope_for_user(db, user)
-    images = db.execute(select(Image).where(scope.clause(Image)).order_by(Image.created_at.desc()).limit(500)).scalars().all()
+    images = db.scalars(select(Image).options(defer(Image.sbom_gz)).where(scope.clause(Image))
+                        .order_by(Image.created_at.desc()).limit(500)).all()
     digests = [i.digest for i in images]
     shown = set(digests)
     names_by_digest: dict[str, list[str]] = {}
@@ -136,8 +137,8 @@ def infra_images(request: Request, db: DbSession = Depends(get_db), user: User =
               for digest, names in names_by_digest.items()}
     return render_page(
         request, "infra_images.html",
-        {"images": images, "counts": open_counts_by_digest(db), "names_by_digest": names_by_digest,
-         "name_versions": versions, "owners": owners, "running": host_counts(running_by_digest(db, digests, scope))},
+        {"images": images, "counts": open_counts_by_digest(db, digests), "names_by_digest": names_by_digest,
+         "name_versions": versions, "owners": owners, "running": running_counts(db, digests, scope)},
         user=user,
     )
 
@@ -150,7 +151,7 @@ def infra_image_detail(
 ):
     if not DIGEST_RE.match(digest):
         raise HTTPException(status_code=404, detail="imaj bulunamadi")
-    image = db.get(Image, digest)
+    image = db.get(Image, digest, options=[defer(Image.sbom_gz)])
     scope = scope_for_user(db, user)
     if image is None or not scope.can_image(digest):
         raise HTTPException(status_code=404, detail="imaj bulunamadi")
@@ -171,7 +172,7 @@ def infra_image_detail(
         {"image": image, "refs": refs, "findings": findings, "repo_names": _ref_repo_names(db, {digest: refs}),
          "running": running_by_digest(db, [digest], scope).get(digest, []), "filters": filters,
          "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "sort": sort, "dir": dir,
-         "counts": open_counts_by_digest(db).get(digest, {"open": 0, "patch": 0, "no_fix": 0, "kev": 0, "actionable": 0})},
+         "counts": open_counts_by_digest(db, [digest]).get(digest, {"open": 0, "patch": 0, "no_fix": 0, "kev": 0, "actionable": 0})},
         user=user,
     )
 

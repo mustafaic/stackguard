@@ -33,10 +33,12 @@ def host_source(db: DbSession, scope: AccessScope, value: str) -> SourceFilter:
 
 def image_names_in_scope(db: DbSession, scope: AccessScope) -> Dict[str, Set[str]]:
     """Kapsamdaki imaj adlari -> kapsamdaki digest'leri (yalniz panelde kaydi olan imajlar)."""
-    known = set(db.execute(select(Image.digest)).scalars())
+    known = set(db.scalars(select(Image.digest).where(scope.clause(Image))))
+    if not known:
+        return {}
     out: Dict[str, Set[str]] = {}
     for name, digests in image_name_index(db).items():
-        mine = {d for d in digests if d in known and scope.can_image(d)}
+        mine = digests & known
         if mine:
             out[name] = mine
     return out

@@ -54,15 +54,15 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
     if canary_failed:
         problems.insert(0, _("Canary testi başarısız: hat yeni bulguları kaçırıyor olabilir."))
 
-    latest_ok = dict(db.execute(
-        select(AdvisoryMirrorSync.source, func.max(AdvisoryMirrorSync.synced_at))
-        .where(AdvisoryMirrorSync.succeeded.is_(True)).group_by(AdvisoryMirrorSync.source)).all())
-    latest_any = dict(db.execute(
-        select(AdvisoryMirrorSync.source, func.max(AdvisoryMirrorSync.synced_at)).group_by(AdvisoryMirrorSync.source)).all())
+    latest = func.max(AdvisoryMirrorSync.synced_at)
+    syncs = db.execute(
+        select(AdvisoryMirrorSync.source, latest, latest.filter(AdvisoryMirrorSync.succeeded.is_(True)))
+        .group_by(AdvisoryMirrorSync.source)
+    ).all()
     mirrors = []
-    for source in sorted(latest_any):
-        age = _age(now, latest_ok.get(source))
-        failing = latest_ok.get(source) is None or latest_any[source] > latest_ok[source]
+    for source, last_sync, last_ok in sorted(syncs):
+        age = _age(now, last_ok)
+        failing = last_ok is None or last_sync > last_ok
         # Trivy / Grype icin gecerli yas olcutu DB'nin YAYIN yasidir (asagida).
         timed = source not in ("trivy-db", "grype-db")
         stale = timed and (age is None or age > settings.advisory_max_age_seconds)
@@ -101,11 +101,12 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
     day_ago = now - dt.timedelta(hours=24)
 
     def queue(model: Any, finished: Any) -> Dict[str, int]:
-        counts = dict(db.execute(select(model.status, func.count()).group_by(model.status)).all())
-        failed_recent = db.execute(
-            select(func.count()).select_from(model).where(model.status == "failed", finished >= day_ago)).scalar_one()
-        return {"pending": counts.get("pending", 0), "running": counts.get("running", 0),
-                "failed_24h": failed_recent}
+        pending, running, failed_recent = db.execute(select(
+            func.count().filter(model.status == "pending"),
+            func.count().filter(model.status == "running"),
+            func.count().filter(model.status == "failed", finished >= day_ago),
+        )).one()
+        return {"pending": pending, "running": running, "failed_24h": failed_recent}
 
     return {
         "components": rows, "mirrors": mirrors, "databases": databases, "canary_failed": canary_failed,

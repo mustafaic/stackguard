@@ -106,6 +106,16 @@ def _seed_host(engine, name="web-01", env="prod", with_findings=True):
         return h.id
 
 
+def test_server_keeps_last_inventory_when_recent_collections_failed(engine):
+    hid = _seed_host(engine, with_findings=False)
+    with sessionmaker(bind=engine)() as db:
+        db.add_all(HostScan(host_id=hid, status="collect_failed", error="timeout") for _ in range(16))
+        db.commit()
+    page = _client(engine).get(f"/infra/servers/{hid}")
+    assert page.status_code == 200
+    assert "docker-ce" in page.text and page.text.count("timeout") == 15
+
+
 def test_pages_require_login():
     c = TestClient(app)
     for p in ("/infra/servers", "/infra/servers/1", "/infra/host-findings", "/infra/host-findings/1", "/infra/servers/new"):

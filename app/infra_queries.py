@@ -7,13 +7,13 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session as DbSession
+from sqlalchemy.orm import Session as DbSession, defer
 
 from app.deps import get_repo_names
 from core.access import AccessScope, FULL_ACCESS
 from core.eol import eol_status
 from core.host_collector import CURRENT_COLLECTOR_VERSION
-from core.image_usage import digests_in_use, repo_digest_expr
+from core.image_usage import digests_in_use_query, repo_digest_expr
 from core.rhel_gate import rhel_blocked, rhel_unverified
 from core.models import Host, HostFinding, HostScan, Image, ImageFinding, ImageInstance, RepoImageRef, SystemHeartbeat
 from core.view_policy import actionable_clause
@@ -58,8 +58,15 @@ def running_by_digest(db: DbSession, digests: List[str], scope: AccessScope = FU
     return out
 
 
-def host_counts(running: Dict[str, List[Tuple[ImageInstance, Host]]]) -> Dict[str, Dict[str, int]]:
-    return {d: {"containers": len(rows), "hosts": len({h.id for _, h in rows})} for d, rows in running.items()}
+def running_counts(db: DbSession, digests: List[str], scope: AccessScope = FULL_ACCESS) -> Dict[str, Dict[str, int]]:
+    if not digests:
+        return {}
+    digest = ImageInstance.platform_digest
+    rows = db.execute(
+        select(digest, func.count(), func.count(func.distinct(Host.id))).join(Host, Host.id == ImageInstance.host_id)
+        .where(digest.in_(digests), ImageInstance.running.is_(True), scope.clause(Host)).group_by(digest)
+    )
+    return {d: {"containers": containers, "hosts": hosts} for d, containers, hosts in rows}
 
 
 _ORIGIN_REASONS = {
@@ -68,57 +75,85 @@ _ORIGIN_REASONS = {
 }
 
 
-def assessment_reason(inst: ImageInstance, image: Optional[Image], host_scan_enabled: bool) -> Optional[str]:
+def assessment_reason(inst: ImageInstance, image: Optional[Image], host_scan_enabled: bool,
+                      *, has_sbom: Optional[bool] = None) -> Optional[str]:
     """None = calisan imaj degerlendirildi; aksi halde NOT_ASSESSED neden kodu ('taranamayan != temiz')."""
     if inst.platform_digest is None:
         return _ORIGIN_REASONS.get(inst.origin, "PENDING_VERIFICATION")
-    if image is not None and image.sbom_gz is not None and image.last_matched_at is not None:
+    if has_sbom is None:
+        has_sbom = image is not None and image.sbom_gz is not None
+    if image is not None and has_sbom and image.last_matched_at is not None:
         return None
     if image is not None and image.status == "not_assessed":
         return (image.not_assessed_reason or "NOT_ASSESSED").upper()
     if image is not None and image.status == "failed":
         return "SCAN_FAILED"
-    if not host_scan_enabled and (image is None or image.sbom_gz is None):
+    if not host_scan_enabled and not has_sbom:
         return "HOST_IMAGE_SCAN_DISABLED"
     return "PENDING_SCAN"
 
 
-def container_assessments(
-    db: DbSession, host_scan_enabled: bool, host_id: Optional[int] = None, scope: AccessScope = FULL_ACCESS,
-) -> List[Dict[str, Any]]:
-    """Calisan her container: {inst, host, image, reason}. Goruntuleyici: kendi sunuculari + kendi imajlari."""
+def _running_containers(scope: AccessScope, *columns: Any):
     query = (
-        select(ImageInstance, Host).join(Host, Host.id == ImageInstance.host_id)
-        .where(ImageInstance.running.is_(True)).order_by(Host.hostname, ImageInstance.container_name)
+        select(*columns).select_from(ImageInstance).join(Host, Host.id == ImageInstance.host_id)
+        .outerjoin(Image, Image.digest == ImageInstance.platform_digest).where(ImageInstance.running.is_(True))
     )
     if not scope.unrestricted:
         query = query.where(scope.clause(Host) | scope.image_clause(ImageInstance.platform_digest))
+    return query
+
+
+def _unassessed():
+    # LEFT JOIN: eslesmeyen imajlar da bu gruba girer. SBOM'un kendisini tasimayiz.
+    return Image.sbom_gz.is_(None) | Image.last_matched_at.is_(None)
+
+
+def container_counts(db: DbSession, scope: AccessScope = FULL_ACCESS) -> Tuple[int, int]:
+    total, missing = db.execute(_running_containers(scope, func.count(), func.count().filter(_unassessed()))).one()
+    return total, missing
+
+
+def container_assessments(
+    db: DbSession, host_scan_enabled: bool, host_id: Optional[int] = None, scope: AccessScope = FULL_ACCESS,
+    *, only_unassessed: bool = False, limit: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """Calisan her container: {inst, host, image, reason}. Goruntuleyici: kendi sunuculari + kendi imajlari."""
+    query = _running_containers(scope, ImageInstance, Host, Image, Image.sbom_gz.is_not(None)).options(
+        defer(Image.sbom_gz)
+    ).order_by(Host.hostname, ImageInstance.container_name)
     if host_id is not None:
         query = query.where(ImageInstance.host_id == host_id)
-    rows = db.execute(query).all()
-    digests = list({i.platform_digest for i, _ in rows if i.platform_digest})
-    images = {
-        i.digest: i for i in db.execute(select(Image).where(Image.digest.in_(digests))).scalars()
-    } if digests else {}
-    out = []
-    for inst, host in rows:
-        image = images.get(inst.platform_digest)
-        out.append({"inst": inst, "host": host, "image": image,
-                    "reason": assessment_reason(inst, image, host_scan_enabled)})
-    return out
+    if only_unassessed:
+        query = query.where(_unassessed())
+    if limit is not None:
+        query = query.limit(limit)
+    return [
+        {"inst": inst, "host": host, "image": image,
+         "reason": assessment_reason(inst, image, host_scan_enabled, has_sbom=has_sbom)}
+        for inst, host, image, has_sbom in db.execute(query)
+    ]
 
 
-def open_counts_by_digest(db: DbSession) -> Dict[str, Dict[str, int]]:
+def open_counts_by_digest(db: DbSession, digests: Optional[List[str]] = None) -> Dict[str, Dict[str, int]]:
     """digest -> {open, patch, no_fix, kev, actionable}: 'yama var' = imaji guncel tabanla yeniden insa
     ederek kapanabilecek bulgu sayisi; 'actionable' = bunlarin CVSS >= 7 olanlari (core.view_policy)."""
+    where = [ImageFinding.lifecycle_status.in_(OPEN_STATUSES)]
+    if digests is not None:
+        if not digests:
+            return {}
+        where.append(ImageFinding.image_digest.in_(digests))
     rows = db.execute(
         select(
             ImageFinding.image_digest, func.count(), func.count().filter(ImageFinding.fix_status == "PATCH_AVAILABLE"),
             func.count().filter(ImageFinding.fix_status.in_(["NO_FIX_YET", "WONT_FIX", "FIX_UNKNOWN"])),
             func.count().filter(ImageFinding.kev.is_(True)), func.count().filter(actionable_clause(ImageFinding)),
-        ).where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES)).group_by(ImageFinding.image_digest)
+        ).where(*where).group_by(ImageFinding.image_digest)
     ).all()
     return {d: {"open": o, "patch": p, "no_fix": n, "kev": k, "actionable": a} for d, o, p, n, k, a in rows}
+
+
+def images_in_use(scope: AccessScope):
+    return scope.clause(Image) & Image.digest.in_(digests_in_use_query())
 
 
 def image_coverage(db: DbSession, host_scan_enabled: bool = False, scope: AccessScope = FULL_ACCESS) -> Dict[str, Any]:
@@ -128,9 +163,7 @@ def image_coverage(db: DbSession, host_scan_enabled: bool = False, scope: Access
         select(RepoImageRef).where(RepoImageRef.is_current.is_(True), scope.clause(RepoImageRef))).scalars().all()
     unresolved = [r for r in current_refs if r.status == "unresolved"]
     unreachable = [r for r in current_refs if r.status == "resolved" and r.digest is None and r.resolve_error]
-    refd = {d for d in digests_in_use(db) if scope.can_image(d)}
-    images = db.execute(select(Image).where(Image.digest.in_(refd))).scalars().all() if refd else []
-    refs_by_digest = referenced_by_digest(db, list(refd), scope)
+    images = db.scalars(select(Image).options(defer(Image.sbom_gz)).where(images_in_use(scope))).all()
     not_assessed = [i for i in images if i.status in ("not_assessed", "failed")]
     eosl = [i for i in images if i.eosl]
     stale = [
@@ -139,20 +172,18 @@ def image_coverage(db: DbSession, host_scan_enabled: bool = False, scope: Access
     ]
     hb = {h.component: h for h in db.execute(select(SystemHeartbeat).where(SystemHeartbeat.component.in_(["image_scan", "mirror_trivy"]))).scalars()}
     repo_ids = {r.repo_id for r in unresolved + unreachable}
-    for lst in refs_by_digest.values():
-        repo_ids |= {r.repo_id for r in lst}
     names = get_repo_names(db, list(repo_ids))
     db_detail = (hb["mirror_trivy"].detail or {}) if "mirror_trivy" in hb else {}
     updated_at = db_detail.get("updated_at")
-    containers = container_assessments(db, host_scan_enabled, scope=scope)
+    total, missing = container_counts(db, scope)
+    unassessed = container_assessments(db, host_scan_enabled, scope=scope, only_unassessed=True) if missing else []
     return {
         "partial": [i for i in images if i.last_match_status in ("partial", "failed")],
-        "containers_total": len(containers),
-        "containers_not_assessed": [c for c in containers if c["reason"]],
-        "running_by_digest": running_by_digest(db, list(refd), scope),
+        "containers_total": total,
+        "containers_not_assessed": unassessed,
         "enabled_seen": "image_scan" in hb or "mirror_trivy" in hb,
         "unresolved": unresolved, "unreachable": unreachable, "not_assessed": not_assessed, "eosl": eosl, "stale": stale,
-        "refs_by_digest": refs_by_digest, "repo_names": names,
+        "repo_names": names,
         "scan_age_hours": _age_hours(hb["image_scan"].last_success_at, now) if "image_scan" in hb else None,
         "scan_overdue": "image_scan" in hb and _age_hours(hb["image_scan"].last_success_at, now) > SCAN_STALE_HOURS,
         "trivy_db_age_hours": _age_hours(dt.datetime.fromisoformat(updated_at), now) if updated_at else None,
@@ -162,18 +193,23 @@ def image_coverage(db: DbSession, host_scan_enabled: bool = False, scope: Access
     }
 
 
+def latest_host_scan_id(condition: Any):
+    """Her sunucu icin ix_host_scans_host (host_id, id) ile son uygun kaydi sec."""
+    return (select(HostScan.id).where(HostScan.host_id == Host.id, condition)
+            .order_by(HostScan.id.desc()).limit(1).correlate(Host).scalar_subquery())
+
+
 def host_coverage(db: DbSession, rhel_validated: bool = False, scope: AccessScope = FULL_ACCESS) -> Dict[str, Any]:
     """Coverage'a eklenen sunucu siniflari: EOL host, desteklenmeyen OS, 3. parti (NOT_ASSESSED) paketler,
     toplama hatalari (host anahtari uyusmazligi dahil), tarama yasi, PARTIAL taramalar."""
     now = dt.datetime.now(dt.timezone.utc)
-    hosts = db.execute(select(Host).where(scope.clause(Host)).order_by(Host.hostname)).scalars().all()
-    latest: Dict[int, HostScan] = {}
-    for h in hosts:
-        sc = db.execute(
-            select(HostScan).where(HostScan.host_id == h.id, HostScan.status != "collect_failed").order_by(HostScan.id.desc()).limit(1)
-        ).scalar_one_or_none()
-        if sc is not None:
-            latest[h.id] = sc
+    scan_id = latest_host_scan_id(HostScan.status != "collect_failed")
+    rows = db.execute(
+        select(Host, HostScan).outerjoin(HostScan, HostScan.id == scan_id).options(defer(HostScan.sbom_gz))
+        .where(scope.clause(Host)).order_by(Host.hostname)
+    ).all()
+    hosts = [host for host, _ in rows]
+    latest = {host.id: scan for host, scan in rows if scan is not None}
     # Trivy `EOSL` (eslestirme yapildiysa) VEYA surumlu EOL tablosu.
     eol = [h for h in hosts if h.eosl or (h.os_id and eol_status(h.os_id, h.os_version_id)[0] == "eol")]
     unsupported = [h for h in hosts if h.id in latest and latest[h.id].error == "os_unsupported"]
@@ -193,7 +229,8 @@ def host_coverage(db: DbSession, rhel_validated: bool = False, scope: AccessScop
         .group_by(ImageInstance.origin).order_by(ImageInstance.origin)
     ).all()
     rhel_gated = [h for h in hosts if rhel_blocked(h.os_id, h.environment, rhel_validated)]
-    rhel_open = [h for h in hosts if rhel_unverified(h.os_id, rhel_validated) and h not in rhel_gated]
+    gated_ids = {h.id for h in rhel_gated}
+    rhel_open = [h for h in hosts if rhel_unverified(h.os_id, rhel_validated) and h.id not in gated_ids]
     unsupported_runtime = [
         (h, (latest[h.id].details or {}).get("unsupported_runtime")) for h in hosts
         if h.id in latest and (latest[h.id].details or {}).get("unsupported_runtime")

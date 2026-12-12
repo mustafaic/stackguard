@@ -15,8 +15,8 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
+from app.infra_queries import images_in_use, latest_host_scan_id
 from core.access import AccessScope, FULL_ACCESS
-from core.image_usage import digests_in_use
 from core.models import Host, HostScan, Image
 
 MIN_QUERY = 2
@@ -46,7 +46,8 @@ def _components(blob: bytes) -> Optional[Iterator[Tuple[str, str, str]]]:
             if not isinstance(name, str) or not isinstance(version, str):
                 continue
             source = ""
-            for prop in item.get("properties") or []:
+            properties = item.get("properties")
+            for prop in properties if isinstance(properties, list) else ():
                 if isinstance(prop, dict) and prop.get("name") == "aquasecurity:trivy:SrcName":
                     source = str(prop.get("value") or "")
             yield name, version, source
@@ -70,15 +71,15 @@ def search_inventory(db: DbSession, query: str, scope: AccessScope = FULL_ACCESS
         else:
             bucket.append(row)
 
-    latest = {
-        scan.host_id: scan for scan in db.execute(
-            select(HostScan).where(HostScan.sbom_gz.is_not(None)).distinct(HostScan.host_id)
-            .order_by(HostScan.host_id, HostScan.id.desc())
-        ).scalars()
-    }
-    for host in db.execute(select(Host).where(scope.clause(Host)).order_by(Host.hostname)).scalars():
-        scan = latest.get(host.id)
-        rows = _components(scan.sbom_gz) if scan is not None else None
+    # Yalniz gorunen sunucularin son envanterini kucuk gruplarda oku.
+    scan_id = latest_host_scan_id(HostScan.sbom_gz.is_not(None))
+    hosts = (
+        select(Host, HostScan.sbom_gz, HostScan.started_at, HostScan.third_party_packages)
+        .outerjoin(HostScan, HostScan.id == scan_id).where(scope.clause(Host))
+        .order_by(Host.hostname).execution_options(yield_per=16)
+    )
+    for host, blob, seen, third_party in db.execute(hosts):
+        rows = _components(blob) if blob is not None else None
         if rows is None:
             out["hosts_without_inventory"].append(host)
             continue
@@ -87,28 +88,28 @@ def search_inventory(db: DbSession, query: str, scope: AccessScope = FULL_ACCESS
             if term in name.lower() or term in source.lower():
                 matched = True
                 add(out["hosts"], {"host": host, "package": name, "version": version, "source": source,
-                                   "third_party": False, "seen": scan.started_at})
-        for item in scan.third_party_packages or []:
+                                   "third_party": False, "seen": seen})
+        for item in third_party or []:
             name = str(item.get("name", "")) if isinstance(item, dict) else ""
             if term in name.lower():
                 matched = True
                 add(out["hosts"], {"host": host, "package": name, "version": str(item.get("version", "")), "source": "",
-                                   "third_party": True, "seen": scan.started_at})
+                                   "third_party": True, "seen": seen})
         out["host_count"] += matched
 
-    digests = [d for d in digests_in_use(db) if scope.can_image(d)]
-    if digests:
-        for image in db.execute(select(Image).where(Image.digest.in_(digests)).order_by(Image.digest)).scalars():
-            if image.sbom_gz is None:
-                continue
-            rows = _components(image.sbom_gz)
-            if rows is None:
-                out["unreadable"] += 1
-                continue
-            matched = False
-            for name, version, source in rows:
-                if term in name.lower() or term in source.lower():
-                    matched = True
-                    add(out["images"], {"digest": image.digest, "package": name, "version": version, "source": source})
-            out["image_count"] += matched
+    images = (
+        select(Image.digest, Image.sbom_gz).where(images_in_use(scope), Image.sbom_gz.is_not(None))
+        .order_by(Image.digest).execution_options(yield_per=16)
+    )
+    for digest, blob in db.execute(images):
+        rows = _components(blob)
+        if rows is None:
+            out["unreadable"] += 1
+            continue
+        matched = False
+        for name, version, source in rows:
+            if term in name.lower() or term in source.lower():
+                matched = True
+                add(out["images"], {"digest": digest, "package": name, "version": version, "source": source})
+        out["image_count"] += matched
     return out

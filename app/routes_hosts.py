@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import RedirectResponse
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session as DbSession
+from sqlalchemy.orm import Session as DbSession, defer
 from starlette.requests import Request
 
 from app.i18n import N_, gettext as _, safe_next
@@ -202,6 +202,18 @@ def _host_or_404(db: DbSession, host_id: int) -> Host:
     return host
 
 
+_INVENTORY_STATUSES = ("success", "partial", "inventory")
+_HISTORY_LIMIT = 15
+
+
+def _latest_inventory(db: DbSession, host_id: int):
+    return db.scalar(
+        select(HostScan).options(defer(HostScan.sbom_gz))
+        .where(HostScan.host_id == host_id, HostScan.status.in_(_INVENTORY_STATUSES))
+        .order_by(HostScan.id.desc()).limit(1)
+    )
+
+
 _DETAIL_SORT_COLUMNS = {
     "package": HostFinding.package_name, "cve": HostFinding.canonical_vulnerability_id,
     "severity": HostFinding.severity_cvss_score,
@@ -218,9 +230,13 @@ def server_detail(
     host = _host_or_404(db, host_id)
     if not scope_for_user(db, user).can_host(host_id):
         raise HTTPException(status_code=404, detail="sunucu bulunamadi")
-    scans = db.execute(select(HostScan).where(HostScan.host_id == host_id).order_by(HostScan.id.desc()).limit(15)).scalars().all()
-    latest = next((s for s in scans if s.status in ("success", "partial", "inventory")), None)
-    containers = container_assessments(db, _settings.host_image_scan_enabled, host_id)[:500]
+    scans = db.scalars(select(HostScan).options(defer(HostScan.sbom_gz)).where(HostScan.host_id == host_id)
+                       .order_by(HostScan.id.desc()).limit(_HISTORY_LIMIT)).all()
+    latest = next((s for s in scans if s.status in _INVENTORY_STATUSES), None)
+    if latest is None and len(scans) == _HISTORY_LIMIT:
+        latest = _latest_inventory(db, host_id)
+    containers = container_assessments(db, _settings.host_image_scan_enabled, host_id, limit=500)
+    digests = sorted({c["image"].digest for c in containers if c["image"] is not None})
     eol_state, eol_date = eol_status(host.os_id, host.os_version_id) if host.os_id else (None, None)
     base = select(HostFinding).where(HostFinding.host_id == host_id, HostFinding.lifecycle_status.in_(OPEN))
     filters = parse_filters(view, show, sev, fix, kev, q, INFRA_FIX_VALUES, cvss=cvss)
@@ -238,7 +254,7 @@ def server_detail(
         {"host": host, "scans": scans, "latest": latest, "findings": findings, "filters": filters,
          "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "sort": sort, "dir": dir,
          "kill": kill_switch_state(db), "containers": containers, "eol_state": eol_state, "eol_date": eol_date,
-         "image_counts": open_counts_by_digest(db) if containers else {},
+         "image_counts": open_counts_by_digest(db, digests),
          "rhel_blocked": rhel_blocked(host.os_id, host.environment, _settings.rhel_validated),
          "rhel_unverified": rhel_unverified(host.os_id, _settings.rhel_validated),
          "rhel_validated": _settings.rhel_validated,
@@ -345,10 +361,7 @@ def server_accept_inventory(
     """S6: sanity gate'e takilan MESRU degisikligi (buyuk temizlik, OS degisimi) admin taban olarak kabul eder.
     Yalniz EN SON envanter kabul edilebilir (eski bir supheli tarama geri getirilemez)."""
     host = _host_or_404(db, host_id)
-    latest = db.execute(
-        select(HostScan).where(HostScan.host_id == host_id, HostScan.status.in_(["success", "partial", "inventory"]))
-        .order_by(HostScan.id.desc()).limit(1)
-    ).scalar_one_or_none()
+    latest = _latest_inventory(db, host_id)
     if latest is None or latest.id != scan_id or not latest.gate_reason:
         raise HTTPException(status_code=409, detail="yalniz gate'e takilan EN SON envanter kabul edilebilir")
     reason = latest.gate_reason

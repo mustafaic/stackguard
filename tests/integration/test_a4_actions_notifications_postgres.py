@@ -517,13 +517,15 @@ def test_dashboard_card_subnav_coverage_and_settings(session):
     empty = client.get("/").text
     for section in ("summary-repos", "summary-images", "summary-servers"):
         assert f'id="{section}"' in empty
-    assert "Henüz sunucu yok" in empty and "Henüz imaj verisi yok" in empty and "Henüz taranan repo yok" in empty
+    assert "Henüz bağlı sunucu yok" in empty and "Henüz taranmış imaj yok" in empty and "Henüz taranan repo yok" in empty
+    assert "Bulgulara git" not in empty and "Bulguları İncele" not in empty  # kaynak yokken yanıltıcı buton yok
     host = _seed_all(session)
     image = session.get(Image, DIGEST)
     image.last_match_status, image.last_error = "partial", "grype_db_missing"
     session.commit()
     home = client.get("/").text
-    assert "Açık sunucu bulgusu" in home and "Açık imaj bulgusu" in home and "Henüz sunucu yok" not in home
+    assert "Kapatılan açıklar" in home and "Genel İlerleme" in home and "Bulguları İncele" in home
+    assert "Henüz bağlı sunucu yok" not in home and "Aksiyon alınabilir" not in home.split('id="summary-repos"')[1]
     for path in ("/infra", "/infra/servers", "/infra/host-findings", "/infra/images", "/infra/findings",
                  "/repositories", "/findings", "/secrets"):
         page = client.get(path).text
@@ -723,6 +725,116 @@ def test_package_search_lists_installed_hosts_and_images_without_any_finding(ses
     for query in ("CVE-2099-1", "o"):
         assert 'id="inventory-search"' not in client.get(f"/blast-radius?q={query}").text
     assert empty.id
+
+
+def test_scoped_inventory_accepts_malformed_optional_properties(session):
+    from app.inventory_search import search_inventory
+    from core.access import AccessScope
+
+    visible, hidden = _host(session), _host(session, "other")
+    blob = gzip.compress(json.dumps({"components": [
+        {"type": "library", "name": "bash", "version": "1", "properties": 42}
+    ]}).encode())
+    session.add_all([
+        HostScan(host_id=visible.id, status="success", sbom_gz=blob),
+        HostScan(host_id=visible.id, status="collect_failed"),
+        HostScan(host_id=hidden.id, status="success", sbom_gz=blob),
+    ])
+    session.commit()
+    result = search_inventory(session, "bash", AccessScope(False, host_ids=frozenset({visible.id})))
+    assert result["host_count"] == 1 and not result["hosts_without_inventory"]
+    assert [(r["host"].id, r["package"], r["source"]) for r in result["hosts"]] == [(visible.id, "bash", "")]
+
+
+def test_host_coverage_batches_latest_scans_without_loading_inventory(session):
+    from sqlalchemy import event, inspect
+    from app.infra_queries import host_coverage
+    from core.access import AccessScope
+
+    a, b, c, hidden = [_host(session, name) for name in ("a", "b", "c", "other")]
+    session.add_all([
+        HostScan(host_id=a.id, status="success"),
+        HostScan(host_id=a.id, status="partial", sbom_gz=b"inventory", third_party_count=2),
+        HostScan(host_id=a.id, status="collect_failed"),
+        HostScan(host_id=b.id, status="collect_failed"),
+        HostScan(host_id=hidden.id, status="partial"),
+    ])
+    session.commit()
+    scope = AccessScope(False, host_ids=frozenset({a.id, b.id, c.id}))
+    session.expunge_all()
+    queries = []
+
+    def record(conn, cursor, statement, *args):
+        if "host_scans" in statement:
+            queries.append(statement)
+
+    event.listen(session.bind, "before_cursor_execute", record)
+    try:
+        data = host_coverage(session, scope=scope)
+    finally:
+        event.remove(session.bind, "before_cursor_execute", record)
+    assert len(queries) == 1
+    assert [h.hostname for h in data["hosts"]] == ["a", "b", "c"]
+    assert [h.id for h in data["partial"]] == [a.id]
+    assert set(data["latest"]) == {a.id}
+    assert "sbom_gz" in inspect(data["latest"][a.id]).unloaded
+
+
+def test_container_counts_match_detail_for_scoped_and_missing_images(session):
+    from sqlalchemy import inspect
+    from app.infra_queries import container_assessments, container_counts, running_counts
+    from core.access import AccessScope, FULL_ACCESS
+
+    a, b = _host(session), _host(session, "other")
+    pending, missing = "sha256:" + "b" * 64, "sha256:" + "c" * 64
+    session.add_all([Image(digest=DIGEST, status="ready", sbom_gz=b"inventory", last_matched_at=NOW),
+                     Image(digest=pending, status="ready", sbom_gz=b"inventory")])
+    for host, name, digest in [(a, "ok", DIGEST), (a, "pending", pending), (a, "local", None),
+                               (b, "missing", missing), (b, "shared", DIGEST), (b, "stopped", pending)]:
+        session.add(ImageInstance(host_id=host.id, container_name=name, runtime="docker", image_id=DIGEST,
+                                  image_ref="app:1", platform_digest=digest, origin="local_build", running=name != "stopped"))
+    session.commit()
+    session.expunge_all()
+    viewer = AccessScope(False, host_ids=frozenset({a.id}), image_digests=frozenset({DIGEST}))
+    assert container_counts(session, FULL_ACCESS) == (5, 3)
+    assert container_counts(session, viewer) == (4, 2)
+    assert container_counts(session, AccessScope(False)) == (0, 0)
+    rows = container_assessments(session, False, scope=viewer)
+    assert {r["inst"].container_name: r["reason"] for r in rows} == {
+        "local": "LOCAL_BUILD", "ok": None, "pending": "PENDING_SCAN", "shared": None,
+    }
+    assert all("sbom_gz" in inspect(r["image"]).unloaded for r in rows if r["image"])
+    assert running_counts(session, [DIGEST], viewer) == {DIGEST: {"containers": 1, "hosts": 1}}
+    missing_rows = container_assessments(session, False, only_unassessed=True)
+    assert {r["inst"].container_name: r["reason"] for r in missing_rows} == {
+        "local": "LOCAL_BUILD", "pending": "PENDING_SCAN", "missing": "HOST_IMAGE_SCAN_DISABLED",
+    }
+
+
+def test_finding_totals_combine_fix_statuses_without_losing_scope(session):
+    from app.category_stats import totals
+    from app.list_filters import apply_filters, parse_filters
+    from app.infra_queries import open_counts_by_digest
+
+    other = "sha256:" + "b" * 64
+    for i, (digest, score, fix) in enumerate([
+        (DIGEST, 9.5, "PATCH_AVAILABLE"), (DIGEST, 9.2, "NO_FIX_YET"), (DIGEST, None, "FIX_UNKNOWN"),
+        (DIGEST, 2.0, "PATCH_AVAILABLE"), (other, 9.8, "PATCH_AVAILABLE"),
+    ]):
+        session.add(ImageFinding(image_digest=digest, pkg_key="lib", pkg_class="os-pkgs", pkg_type="debian",
+                                 package_name="lib", version="1", canonical_vulnerability_id=f"CVE-2099-{i}",
+                                 severity_cvss_score=score, fix_status=fix))
+    session.flush()
+    scope = ImageFinding.image_digest == DIGEST
+    counts = totals(session, ImageFinding, {}, scope)
+    assert counts["severity"]["critical"] == 2 and counts["severity"]["none"] == 1
+    assert counts["patchable"] == 2 and counts["open"] == 4 and counts["actionable"] == 1
+    filters = parse_filters()
+    query = apply_filters(session, select(ImageFinding).where(scope), ImageFinding, filters)
+    assert filters.counts == {"actionable": 1, "risk": 3, "all": 4}
+    assert session.scalars(query).one().canonical_vulnerability_id == "CVE-2099-0"
+    assert set(open_counts_by_digest(session, [DIGEST])) == {DIGEST}
+    assert open_counts_by_digest(session, []) == {}
 
 
 def test_unreadable_inventory_is_reported_not_hidden(session):

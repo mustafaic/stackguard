@@ -5,39 +5,43 @@
 {% set i_warn %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>{% endset %}
 {% set i_info %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>{% endset %}
 
-{#- Kategori karti: buyuk sayi = acik bulgu, alti 3 kucuk sayi, siddet cubugu,
-    varsa dikkat notlari (caller), en altta son tarama + tek birincil eylem.
-    Son konumsal arguman (varargs[0]) = veri yokken gosterilecek metin. -#}
-{% macro cat_card(id, title, icon, d, total_label, asset_count, asset_label, asset_href, findings_href, analysis_href, has_data, last_run) %}
+{#- Kategori karti (max 4 veri noktasi): "{X} Acik" + yesil "Kapatildi" rozeti, siddet cubugu (2 satir), en fazla iki
+    kisa ozet satiri, son tarama + TEK eylem. Kaynak yoksa: bos durum metni + "ekle" butonu (yalniz yonetici).
+    Ust KPI satirindaki sayilar (aksiyon alinabilir, KEV) burada TEKRARLANMAZ. caller() ek <li> satirlari yazar. -#}
+{% macro cat_card(id, title, icon, src, asset_count, findings_href, has_data, empty_text, add_href, add_label) %}
+{% set d = src.findings %}
 <section class="card cat-card" id="{{ id }}" aria-labelledby="{{ id }}-title">
   <div class="cat-head">
-    <div class="cat-title"><span class="cat-icon" aria-hidden="true">{{ icon }}</span><h3 id="{{ id }}-title">{{ title }}</h3></div>
-    <a class="btn btn-ghost" href="{{ analysis_href }}">{{ _("Analiz") }}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+    <div class="cat-title"><span class="cat-icon" aria-hidden="true">{{ icon }}</span><h3 id="{{ id }}-title">{{ title }} <span class="cat-count">({{ asset_count | num }})</span></h3></div>
   </div>
   {% if has_data %}
-  <div class="cat-total"><a class="n" href="{{ findings_href }}?view=all">{{ d.open | num }}</a><span class="l">{{ total_label }}</span></div>
-  <div class="mini-stats">
-    <div class="mini-stat"><span class="v">{{ asset_count | num }}</span><span class="k"><a href="{{ asset_href }}">{{ asset_label }}</a></span></div>
-    <div class="mini-stat is-action{% if not d.actionable %} is-zero{% endif %}" title="{{ _('CVSS 7 ve üzeri, yayınlanmış yaması olan açık bulgular') }}"><span class="v">{{ d.actionable | num }}</span><span class="k"><a href="{{ findings_href }}?view=actionable">{{ _("Aksiyon alınabilir") }}</a></span></div>
-    <div class="mini-stat {% if d.kev %}is-alert{% else %}is-zero{% endif %}" title="{{ _('CISA \'Aktif Olarak Sömürülen Zafiyetler\' listesi') }}"><span class="v">{{ d.kev | num }}{% if d.kev %}{{ i_warn }}{% endif %}</span><span class="k"><a href="{{ findings_href }}?view=all&amp;kev=1">{{ _("KEV (aktif sömürülen)") }}</a></span></div>
+  <div class="cat-open">
+    <div class="cat-total"><span class="n">{{ src.open | num }}</span><span class="l">{{ _("Açık") }}</span></div>
+    <span class="badge badge-success" title="{{ _('Çözülen (kapatılan) bulgular') }}"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>{{ src.closed | num }} {{ _("Kapatıldı") }}</span>
   </div>
   <div class="sev-block">{{ severity_bar(d) }}</div>
   <ul class="cat-notes">
-    <li><a href="{{ findings_href }}?view=all&amp;fix=PATCHED">{{ _("%(n)s yaması hazır", n=d.patchable | num) }}</a></li>
-    <li><a href="{{ findings_href }}?view=all&amp;sla=overdue">{{ _("%(n)s süresi geçmiş", n=d.overdue | num) }}</a></li>
+    {% if d.patchable %}<li><a href="{{ findings_href }}?view=all&amp;fix=PATCHED">{{ _("%(n)s bulgunun yaması hazır", n=d.patchable | num) }}</a></li>{% endif %}
+    {% if caller is defined %}{{ caller() }}{% endif %}
   </ul>
-  {% if caller is defined %}{{ caller() }}{% endif %}
   {% else %}
-  <div class="empty-state">{{ varargs[0] if varargs else _("Henüz veri yok.") }}</div>
+  <div class="cat-empty">{{ empty_text }}</div>
   {% endif %}
+  {% if has_data or user.role == "admin" %}
   <div class="cat-foot">
-    <span>{% if last_run %}
-      <a href="/scan-history/{{ last_run.id }}">{{ _("Son tarama:") }} {{ last_run.at | ts }}</a>
-      {{ last_run.status | run_status_badge }}
-      {% if last_run.status == "success" and not d.open %}<span class="muted">{{ _("Açık bulgu yok") }}</span>{% endif %}
-    {% elif has_data %}<span class="muted">{{ _("Henüz tarama kaydı yok") }}</span>{% endif %}</span>
-    <div class="links"><a class="btn" href="{{ findings_href }}?view=all">{{ _("Bulgulara git") }}</a></div>
+    {% if has_data %}
+    <div class="cat-lastrun">
+      {% if src.last_run %}
+      <a href="/scan-history/{{ src.last_run.id }}">{{ _("Son tarama:") }} {{ src.last_run.at | ts }}</a>
+      {{ src.last_run.status | run_status_badge }}
+      {% else %}<span>{{ _("Henüz tarama kaydı yok") }}</span>{% endif %}
+    </div>
+    <a class="btn cat-cta" href="{{ findings_href }}?view=all">{{ _("Bulguları İncele") }}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+    {% elif user.role == "admin" %}
+    <a class="btn cat-cta" href="{{ add_href }}">{{ add_label }}</a>
+    {% endif %}
   </div>
+  {% endif %}
 </section>
 {% endmacro %}
 
@@ -60,49 +64,42 @@
 <div class="flash flash-error" id="health-banner">{{ i_warn }}<div>{{ _("Sistem sağlığında") }} <strong>{{ health.problems | length }}</strong> {{ _("sorun var. Sonuçlar eksik olabilir.") }} <a href="/health">{{ _("Ayrıntılar") }}</a></div></div>
 {% endif %}
 
-{% set all_open = repos.findings.open + images.findings.open + hosts.findings.open %}
-{% set all_actionable = repos.findings.actionable + images.findings.actionable + hosts.findings.actionable %}
-{% set all_kev = repos.findings.kev + images.findings.kev + hosts.findings.kev %}
+{# Katman 1: risk (3 kutu) + ilerleme (1 kutu). Yesil YALNIZ "Kapatilan"; aksiyon = amber; KEV = kirmizi. #}
 <div class="stat-grid animate-in" aria-label="{{ _('Genel durum') }}">
-  {{ stat(all_actionable, _("Aksiyon alınabilir (CVSS ≥ 7 ve yama var)"), "action", title=_("Yayınlanmış yaması olan, CVSS 7 ve üzeri açık bulgular: güncelleyerek kapatılabilir")) }}
-  {{ stat(all_open, _("Açık zafiyet bulguları"), "primary") }}
-  {{ stat(all_kev, _("KEV: aktif sömürülen"), "alert", title=_("CISA 'Aktif Olarak Sömürülen Zafiyetler' listesindeki açık bulgular")) }}
-  {{ stat(repos.secrets, _("Açık secret bulgusu"), "alert", href="/secrets") }}
+  {{ stat(overall.actionable, _("Acil aksiyon alınabilir"), "action", sub=_("CVSS ≥ 7 ve yama var"), title=_("Yayınlanmış yaması olan, CVSS 7 ve üzeri açık bulgular: güncelleyerek kapatılabilir")) }}
+  {{ stat(overall.kev, _("KEV: aktif sömürülen"), "alert", sub=_("Öncelikli müdahale gerektirir"), title=_("CISA 'Aktif Olarak Sömürülen Zafiyetler' listesindeki açık bulgular")) }}
+  {{ stat(overall.open, _("Toplam açık bulgu"), "primary", sub=_("%(v)s zafiyet + %(s)s secret", v=overall.vulns | num, s=overall.secrets | num)) }}
+  {{ stat(overall.closed, _("Kapatılan açıklar"), "done",
+          sub=(_("Son 30 günde +%(n)s kapatıldı", n=overall.closed_30d | num) if overall.closed_30d else (_("Çözüm oranı %(p)s", p=overall.resolved_pct | pct) if overall.resolved_pct is not none else _("Henüz kapatılan bulgu yok"))),
+          title=_("Çözülen zafiyetler ve rotate edilen secret bulguları")) }}
 </div>
 
+{# Katman 2: tek satirlik genel cozum cubugu #}
+<section class="card progress-card" id="overall-progress" aria-label="{{ _('Genel ilerleme') }}">
+  <span class="p-label">{{ _("Genel İlerleme") }}</span>
+  <div class="p-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ overall.resolved_pct or 0 }}"><span class="p-fill" style="width:{{ overall.resolved_pct or 0 }}%"></span></div>
+  <span class="p-info">{% if overall.resolved_pct is not none %}{{ _("%(p)s kapatıldı (%(c)s çözülen / %(t)s toplam bulgu)", p=overall.resolved_pct | pct, c=overall.closed | num, t=overall.total | num) }}{% else %}{{ _("Henüz bulgu yok.") }}{% endif %}</span>
+</section>
+
+{# Katman 3: kaynak kartlari #}
 {% set icon_repo %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 9a9 9 0 0 1-9 9"/></svg>{% endset %}
 {% set icon_image %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-5 9 5v8l-9 5-9-5V8Z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>{% endset %}
 {% set icon_server %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="6" rx="1"/><rect x="4" y="14" width="16" height="6" rx="1"/><path d="M8 7h.01M8 17h.01"/></svg>{% endset %}
 <div class="overview-grid">
-  {% call cat_card("summary-repos", _("Repolar"), icon_repo, repos.findings, _("Açık SCA bulgusu"), repos.active, _("Aktif repo"), "/repositories", "/findings", "/analytics/repos",
-       repos.active or repos.findings.open or repos.secrets, repos.last_run, _("Henüz taranan repo yok.")) %}
-    {% if repos.needs_review %}
-    <ul class="cat-notes">
-      {% if repos.needs_review %}<li>{{ i_warn }}<span><strong>{{ repos.needs_review | num }}</strong> {{ _("bulgu inceleme bekliyor") }}</span></li>{% endif %}
-    </ul>
-    {% endif %}
+  {% call cat_card("summary-repos", _("Repolar"), icon_repo, repos, repos.active, "/findings",
+       repos.active or repos.open or repos.closed, _("Henüz taranan repo yok."), "/repositories", _("+ Repo Ekle")) %}
+    {% if repos.needs_review %}<li class="is-warn"><span>{{ _("%(n)s bulgu inceleme bekliyor", n=repos.needs_review | num) }}</span></li>{% endif %}
+    {% if repos.secrets %}<li class="is-warn"><a href="/secrets">{{ _("%(n)s açık secret bulgusu", n=repos.secrets | num) }}</a></li>{% endif %}
   {% endcall %}
 
-  {% call cat_card("summary-images", _("Docker imajları"), icon_image, images.findings, _("Açık imaj bulgusu"), images.images, _("Kullanımdaki imaj"), "/infra/images", "/infra/findings", "/analytics/images",
-       images.images or images.containers or images.findings.open, images.last_run, _("Henüz imaj verisi yok.")) %}
-    {% if images.not_assessed or images.eosl or images.containers %}
-    <ul class="cat-notes">
-      {% if images.containers %}<li>{{ i_info }}<span><strong>{{ images.containers | num }}</strong> {{ _("çalışan container") }}</span></li>{% endif %}
-      {% if images.not_assessed %}<li>{{ i_warn }}<span><strong>{{ images.not_assessed | num }}</strong> {{ _("container taranamadı (") }}<a href="/coverage#image-coverage">{{ _("nedenleri") }}</a>)</span></li>{% endif %}
-      {% if images.eosl %}<li>{{ i_warn }}<span><strong>{{ images.eosl | num }}</strong> {{ _("imajın tabanı destek dışı (EOL)") }}</span></li>{% endif %}
-    </ul>
-    {% endif %}
+  {% call cat_card("summary-images", _("Docker imajları"), icon_image, images, images.images, "/infra/findings",
+       images.images or images.containers or images.open or images.closed, _("Henüz taranmış imaj yok."), "/infra/images", _("+ İmaj Bağla")) %}
+    {% if images.not_assessed %}<li class="is-warn"><a href="/coverage#image-coverage">{{ _("%(n)s container taranamadı", n=images.not_assessed | num) }}</a></li>{% endif %}
   {% endcall %}
 
-  {% call cat_card("summary-servers", _("Sunucular"), icon_server, hosts.findings, _("Açık sunucu bulgusu"), hosts.hosts, _("Kayıtlı sunucu"), "/infra/servers", "/infra/host-findings", "/analytics/servers",
-       hosts.hosts or hosts.findings.open, hosts.last_run, _("Henüz sunucu yok.")) %}
-    {% if hosts.collect_failed or hosts.never or hosts.eol %}
-    <ul class="cat-notes">
-      {% if hosts.collect_failed %}<li>{{ i_warn }}<span><strong>{{ hosts.collect_failed | num }}</strong> {{ _("sunucudan envanter alınamadı (") }}<a href="/coverage#host-coverage">{{ _("nedenleri") }}</a>)</span></li>{% endif %}
-      {% if hosts.never %}<li>{{ i_warn }}<span><strong>{{ hosts.never | num }}</strong> {{ _("sunucu hiç başarıyla taranmadı") }}</span></li>{% endif %}
-      {% if hosts.eol %}<li>{{ i_warn }}<span><strong>{{ hosts.eol | num }}</strong> {{ _("sunucunun işletim sistemi destek dışı (EOL)") }}</span></li>{% endif %}
-    </ul>
-    {% endif %}
+  {% call cat_card("summary-servers", _("Sunucular"), icon_server, hosts, hosts.hosts, "/infra/host-findings",
+       hosts.hosts or hosts.open or hosts.closed, _("Henüz bağlı sunucu yok."), "/infra/servers/new", _("+ Sunucu Ekle")) %}
+    {% if hosts.collect_failed %}<li class="is-warn"><a href="/coverage#host-coverage">{{ _("%(n)s sunucudan envanter alınamadı", n=hosts.collect_failed | num) }}</a></li>{% endif %}
   {% endcall %}
 </div>
 

@@ -28,7 +28,7 @@ import datetime as dt
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import String, case, cast, func, select
+from sqlalchemy import String, case, cast, func
 from sqlalchemy.orm import Session as DbSession
 
 from app.category_stats import OPEN_STATUSES, overdue_clause
@@ -294,11 +294,12 @@ def apply_filters(db: DbSession, query: Any, model: Any, state: FilterState, *, 
     if not count_views:
         clause = view_clause(model, state.view)
         return query.where(clause) if clause is not None else query
-    counts: Dict[str, int] = {}
+    # Ayni kapsam ve arama kosullarini her sekme icin yeniden tarama.
+    counts = []
     for view in VIEWS:
         clause = view_clause(model, view)
-        scoped = query.where(clause) if clause is not None else query
-        counts[view] = db.execute(select(func.count()).select_from(scoped.subquery())).scalar_one()
-    state.counts = counts
+        counts.append(func.count().filter(clause) if clause is not None else func.count())
+    row = db.execute(query.with_only_columns(*counts, maintain_column_froms=True).order_by(None)).one()
+    state.counts = dict(zip(VIEWS, row))
     clause = view_clause(model, state.view)
     return query.where(clause) if clause is not None else query

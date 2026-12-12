@@ -1,26 +1,30 @@
 {# Ozet ve analiz sayfalarinin ortak grafik / sayac makrolari. Metinler Jinja auto-escape'li; SVG'ye yalniz
    sunucuda uretilen sayilar girer. #}
 
-{% macro stat(value, label, tone="plain", href=none, title=none) -%}
-{# tone: plain | primary | action (aksiyon alinabilir: yesil onay ikonu) | alert (deger > {{ _("0 ise kirmizi sayi + uyari ikonu, 0 ise sakin). href verilirse kutunun TAMAMI tiklanir (gercek") }} <a> etiketin icinde kalir). #}
+{% macro stat(value, label, tone="plain", href=none, title=none, sub=none) -%}
+{# tone: plain | primary | action (aksiyon alinabilir: amber, yesil DEGIL) | alert (deger > 0 ise kirmizi sayi + uyari ikonu, 0 ise sakin)
+   | done (kapatilan/cozulen: yesil + onay ikonu; 0 ise sakin). `sub`: etiketin altinda tek satir aciklama.
+   href verilirse kutunun TAMAMI tiklanir (gercek <a> etiketin icinde kalir). Yesil YALNIZ pozitif durum icindir. #}
 {% set is_alert = tone == 'alert' and value %}
-<div class="stat {% if tone == 'primary' %}stat-primary{% elif tone == 'action' %}stat-action{% if not value %} stat-zero{% endif %}{% elif tone == 'alert' %}{% if value %}stat-alert{% else %}stat-zero{% endif %}{% endif %}"{% if title %} title="{{ title }}"{% endif %}>
+<div class="stat {% if tone == 'primary' %}stat-primary{% elif tone == 'action' %}stat-action{% if not value %} stat-zero{% endif %}{% elif tone == 'done' %}stat-done{% if not value %} stat-zero{% endif %}{% elif tone == 'alert' %}{% if value %}stat-alert{% else %}stat-zero{% endif %}{% endif %}"{% if title %} title="{{ title }}"{% endif %}>
   <div class="n">{{ value | num }}</div>
-  <div class="l">{% if tone == 'action' %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>{% endif %}{% if is_alert %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>{% endif %}{% if href %}<a href="{{ href }}">{{ label }}</a><svg class="icon icon-sm go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>{% else %}{{ label }}{% endif %}</div>
+  <div class="l">{% if tone == 'action' and value %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></svg>{% endif %}{% if tone == 'done' and value %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>{% endif %}{% if is_alert %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>{% endif %}{% if href %}<a href="{{ href }}">{{ label }}</a><svg class="icon icon-sm go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>{% else %}{{ label }}{% endif %}</div>
+  {% if sub %}<div class="sub">{{ sub }}</div>{% endif %}
 </div>
 {%- endmacro %}
 
+{# Siddet cubugu + iki satirli sade aciklama: Kritik / Yuksek, Orta+Dusuk / Skor yok. Cubuk 5 dilimli kalir (renkler evrensel). #}
 {% macro severity_bar(data) -%}
 {% if data.open %}
+{% set mid_low = data.severity.medium + data.severity.low %}
 <div class="sev-bar" role="img" aria-label="{{ _('Açık bulguların şiddet dağılımı') }}">
   {% for key in ("critical", "high", "medium", "low", "none") %}{% if data.severity[key] %}<span class="seg-{{ key }}" style="width:{{ data.severity_pct[key] }}%"></span>{% endif %}{% endfor %}
 </div>
 <div class="sev-legend">
-  <span><span class="dot" style="background:var(--sev-critical)"></span>{{ _("Kritik") }} {{ data.severity.critical | num }}</span>
-  <span><span class="dot" style="background:var(--sev-high)"></span>{{ _("Yüksek") }} {{ data.severity.high | num }}</span>
-  <span><span class="dot" style="background:var(--sev-medium)"></span>{{ _("Orta") }} {{ data.severity.medium | num }}</span>
-  <span><span class="dot" style="background:var(--sev-low)"></span>{{ _("Düşük") }} {{ data.severity.low | num }}</span>
-  {% if data.severity.none %}<span><span class="dot" style="background:var(--sev-none)"></span>{{ _("Skor yok") }} {{ data.severity.none | num }}</span>{% endif %}
+  <span><span class="dot" style="background:var(--sev-critical)"></span>{{ _("Kritik") }} <b>{{ data.severity.critical | num }}</b></span>
+  <span><span class="dot" style="background:var(--sev-high)"></span>{{ _("Yüksek") }} <b>{{ data.severity.high | num }}</b></span>
+  <span><span class="dot" style="background:var(--sev-medium)"></span>{{ _("Orta/Düşük") }} <b>{{ mid_low | num }}</b></span>
+  <span><span class="dot" style="background:var(--sev-none)"></span>{{ _("Skorsuz") }} <b>{{ data.severity.none | num }}</b></span>
 </div>
 {% else %}
 <p class="donut-empty">{{ _("Açık bulgu yok.") }}</p>

@@ -22,11 +22,12 @@ from app.category_stats import (
     top_values, totals, trend_chart,
 )
 from app.deps import get_db, get_repo_names, render_page, require_user
-from app.infra_queries import container_assessments, referenced_by_digest, running_by_digest
+from app.infra_queries import (
+    container_assessments, container_counts, images_in_use, referenced_by_digest, running_by_digest, running_counts,
+)
 from core.access import scope_for_user
 from core.config import load_settings
 from core.eol import eol_status
-from core.image_usage import digests_in_use
 from core.models import Finding, Host, HostFinding, Image, ImageFinding, SecretFinding, User
 from core.settings_store import SLA_DAYS_KEY, get_setting
 from core.sla import merged_sla_days
@@ -119,10 +120,12 @@ def image_analytics(request: Request, db: DbSession = Depends(get_db), user: Use
     scope = scope_for_user(db, user)
     in_scope = scope.clause(ImageFinding)
     data = totals(db, ImageFinding, _sla_days(db), in_scope)
-    in_use = [d for d in digests_in_use(db) if scope.can_image(d)]
-    images = db.execute(select(Image).where(Image.digest.in_(in_use))).scalars().all() if in_use else []
-    containers = container_assessments(db, _settings.host_image_scan_enabled, scope=scope)
-    not_assessed = [c for c in containers if c["reason"]]
+    images = db.execute(select(Image.os_family, Image.os_name, Image.eosl, Image.status)
+                        .where(images_in_use(scope))).all()
+    containers, missing = container_counts(db, scope)
+    not_assessed = container_assessments(
+        db, _settings.host_image_scan_enabled, scope=scope, only_unassessed=True
+    ) if missing else []
     trend = trend_chart([{"label": N_("İmaj bulguları"), "css": "trend-sca", "color": "var(--chart-sca)",
                           "data": open_series(db, ImageFinding, ImageFinding.resolved_at, in_scope)}])
     risky = db.execute(
@@ -135,11 +138,11 @@ def image_analytics(request: Request, db: DbSession = Depends(get_db), user: Use
         .order_by(func.count().filter(or_(ImageFinding.kev.is_(True), ImageFinding.severity_cvss_score >= 7)).desc(),
                   func.count().desc()).limit(_TOP)
     ).all()
-    running = running_by_digest(db, [r[0] for r in risky], scope)
+    running = running_counts(db, [r[0] for r in risky], scope)
     labels = _image_labels(db, [r[0] for r in risky])
     image_rows = [
         {"digest": digest, "label": labels.get(digest, digest[:19]), "high": high, "open": total, "patch": patch, "kev": kev,
-         "containers": len(running.get(digest, [])), "hosts": len({h.id for _, h in running.get(digest, [])})}
+         **running.get(digest, {"containers": 0, "hosts": 0})}
         for digest, high, total, patch, kev in risky
     ]
     os_counts = Counter(f"{i.os_family or '?'} {i.os_name or ''}".strip() + (" (EOL)" if i.eosl else "") for i in images)
@@ -147,7 +150,7 @@ def image_analytics(request: Request, db: DbSession = Depends(get_db), user: Use
     return render_page(
         request, "analytics_images.html",
         {"data": data, "image_count": len(images), "ready": sum(1 for i in images if i.status == "ready"),
-         "eosl": sum(1 for i in images if i.eosl), "containers": len(containers), "not_assessed": len(not_assessed),
+         "eosl": sum(1 for i in images if i.eosl), "containers": containers, "not_assessed": len(not_assessed),
          "severity_donut": severity_donut(data), "fix_donut": fix_donut(data), "sla_rows": sla_rows(data), "trend": trend,
          "image_rows": image_rows,
          "packages": top_values(db, ImageFinding, ImageFinding.package_name, _TOP, in_scope),
