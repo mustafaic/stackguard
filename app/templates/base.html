@@ -16,6 +16,7 @@
   <script src="{{ asset_url('menus.js') }}"></script>
   <script src="{{ asset_url('modals.js') }}"></script>
   <script src="{{ asset_url('checks.js') }}"></script>
+  <script src="{{ asset_url('password.js') }}"></script>
 </head>
 {#- Ortak ikonlar (Lucide tarzi, stroke = currentColor). Emoji ikon kullanilmaz. -#}
 {% set i_brand %}<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="M8.5 12h7"/></svg></span>{% endset %}
@@ -63,13 +64,13 @@
         {{ _("Bulgular") }}
       </a>
       {#- Kaynaklarim (2026-12-11): sorumlu olunan repo / sunucu / imaj basina bulgu ozeti. -#}
-      <a href="/my-resources" {% if path.startswith("/my-resources") %}class="active" aria-current="page"{% endif %}>
+      <a href="/my-resources" title="{{ _('Size atanan (sorumlusu olduğunuz) repo, sunucu ve imajlar') }}" {% if path.startswith("/my-resources") %}class="active" aria-current="page"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="7" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6.5 6.5-6.5 1.4 0 2.7.4 3.7 1.2"/><path d="M15 13.5h6M15 17h6M15 20.5h4"/></svg>
-        {{ _("Kaynaklarım") }}
+        {{ _("Atanan kaynaklar") }}
       </a>
-      <a href="/repositories" {% if path.startswith("/repositories") or path.startswith("/infra/servers") or path.startswith("/infra/images") %}class="active" aria-current="page"{% endif %}>
+      <a href="/repositories" title="{{ _('Sistemdeki tüm repo, sunucu ve imajların envanteri') }}" {% if path.startswith("/repositories") or path.startswith("/infra/servers") or path.startswith("/infra/images") %}class="active" aria-current="page"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5V8Z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>
-        {{ _("Varlıklar") }}
+        {{ _("Tüm varlıklar") }}
       </a>
       <a href="/analytics/repos" {% if path.startswith("/analytics") %}class="active" aria-current="page"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M11 20V4M18 20v-7"/></svg>
@@ -98,9 +99,8 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></svg>
         {{ _("Sistem sağlığı") }}
       </a>
-      {% if user.role == "admin" %}
-      <div class="nav-section-label">{{ _("Yönetim") }}</div>
-      {% endif %}
+      {#- "Kullanicilar" herkese acik (uye dizini): yonetici olmayana "Izleme" altinda kalmasin, ayri "Ekip" grubu. -#}
+      <div class="nav-section-label">{{ _("Yönetim") if user.role == "admin" else _("Ekip") }}</div>
       <a href="/users" {% if path.startswith("/users") %}class="active" aria-current="page"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>
         {{ _("Kullanıcılar") }}

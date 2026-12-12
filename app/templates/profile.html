@@ -1,18 +1,32 @@
 {% extends "base.html" %}
+{#- Parola alani: yaninda goster/gizle dugmesi (app/static/password.js, data-pw-toggle). -#}
+{% macro pw_field(id, name, autocomplete, minlength=none) -%}
+<div class="pw-field">
+  <input id="{{ id }}" type="password" name="{{ name }}" autocomplete="{{ autocomplete }}"{% if minlength %} minlength="{{ minlength }}"{% endif %} required>
+  <button type="button" class="pw-toggle" data-pw-toggle="{{ id }}" aria-pressed="false" aria-label="{{ _('Parolayı göster') }}"
+          data-label-show="{{ _('Parolayı göster') }}" data-label-hide="{{ _('Parolayı gizle') }}" title="{{ _('Parolayı göster') }}">
+    <svg class="icon pw-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+    <svg class="icon pw-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.8 9.8 0 0 0 4.4-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>
+  </button>
+</div>
+{%- endmacro %}
 {% block content %}
 <div class="page-header">
-  <h2>{{ _("Profilim") if self_view else _("Kullanıcı profili") }}</h2>
-  <div class="page-actions">
-    <a href="/users" class="btn">{{ _("Kullanıcılar") }}</a>
-    {% if user.role == "admin" %}<a class="btn" href="/users/{{ target.id }}/resources">{{ _("GitHub ve kaynakları düzenle") }}</a>{% endif %}
+  <div>
+    {% if not self_view %}<a class="back-link" href="/users">&larr; {{ _("Kullanıcılar") }}</a>{% endif %}
+    <h2>{{ _("Profilim") if self_view else _("Kullanıcı profili") }}</h2>
   </div>
+  {% if user.role == "admin" %}<div class="page-actions"><a class="btn" href="/users/{{ target.id }}/resources">{{ _("GitHub ve kaynakları düzenle") }}</a></div>{% endif %}
 </div>
 <div class="card profile-identity">
   {{ avatar(target, true) }}
   <div><h3>{{ target.full_name or target.username }}</h3>
-    <div class="muted">{{ target.username }} · {{ _("Yönetici") if target.role == "admin" else _("Görüntüleyici") }}</div>
+    <div class="id-line"><span class="muted">@{{ target.username }}</span>
+      <span class="badge {{ 'badge-info' if target.role == 'admin' else 'badge-neutral' }}">{{ _("Yönetici") if target.role == "admin" else _("Görüntüleyici") }}</span></div>
     {% if target.email and (self_view or user.role == "admin") %}<div>{{ target.email }}</div>{% endif %}
-    <div>{{ _("GitHub") }} · {% if target.github_login %}<a href="https://github.com/{{ target.github_login }}" target="_blank" rel="noopener noreferrer">@{{ target.github_login }}</a>{% else %}{{ _("Eşleşme yok") }}{% endif %}</div>
+    <div class="id-line"><span class="muted">{{ _("GitHub") }}</span>
+      {% if target.github_login %}<a href="https://github.com/{{ target.github_login }}" target="_blank" rel="noopener noreferrer">@{{ target.github_login }}</a>
+      {% else %}<span class="badge badge-neutral">{{ _("Eşleşme yok") }}</span>{% if self_view and user.role != "admin" %}<span class="hint">{{ _("GitHub hesabınızı yöneticiniz eşleştirebilir.") }}</span>{% endif %}{% endif %}</div>
   </div>
 </div>
 <div class="profile-grid">
@@ -21,49 +35,69 @@
     <h3>{{ _("Profil bilgileri") }}</h3>
     <form class="stack-form" method="post" action="/profile" enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label for="photo">{{ _("Profil resmi") }}</label>
-      <input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp,image/gif,image/bmp,image/tiff,image/avif,image/heic,image/heif,.heic,.heif,.jfif,.tif" aria-describedby="photo-hint">
-      <div class="hint" id="photo-hint">{{ _("JPEG, PNG, WebP, HEIC/HEIF, AVIF, GIF, BMP, TIFF · En fazla 10 MB ve 50 megapiksel. Hareketli görsellerin ilk karesi kullanılır.") }}</div>
+      <span class="field-label" id="photo-label">{{ _("Profil resmi") }}</span>
+      <div class="photo-row">
+        <input class="visually-hidden" type="file" id="photo" name="photo" data-file-name="photo-name" aria-describedby="photo-hint"
+               accept="image/jpeg,image/png,image/webp,image/gif,image/bmp,image/tiff,image/avif,image/heic,image/heif,.heic,.heif,.jfif,.tif">
+        <label class="btn" for="photo"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2.2l1.2-2h7.2l1.2 2H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Z"/><circle cx="12" cy="13" r="3.5"/></svg>{{ _("Fotoğraf değiştir") }}</label>
+        <span class="muted photo-name" id="photo-name" aria-live="polite"></span>
+      </div>
+      <div class="hint" id="photo-hint">{{ _("JPG, PNG veya WebP (en fazla 10 MB)") }}</div>
       {% if target.avatar_version %}<label class="checkbox-row"><input type="checkbox" name="remove_photo" value="true">{{ _("Resmi kaldır") }}</label>{% endif %}
       <label for="full-name">{{ _("Ad soyad") }}</label>
       <input id="full-name" name="full_name" type="text" maxlength="120" autocomplete="name" value="{{ entered.full_name or '' }}">
       <label for="profile-email">{{ _("E-posta adresi") }}</label>
       <input id="profile-email" name="email" type="email" maxlength="254" autocomplete="email" value="{{ entered.email or '' }}">
-      {% if user.role != "admin" %}<p class="hint">{{ _("GitHub hesabınızı yöneticiniz eşleştirebilir.") }}</p>{% endif %}
       <button type="submit" class="btn btn-primary">{{ _("Kaydet") }}</button>
     </form>
   </section>
   <section class="card">
     <h3>{{ _("Parola değiştir") }}</h3>
-    <form class="stack-form" method="post" action="/profile/password">
+    <form class="stack-form" method="post" action="/profile/password" data-pw-form>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label for="current">{{ _("Mevcut parola") }}</label>
-      <input id="current" type="password" name="current_password" autocomplete="current-password" required>
-      <label for="new">{{ _("Yeni parola (en az 12 karakter, 3 karakter sınıfı)") }}</label>
-      <input id="new" type="password" name="new_password" minlength="12" autocomplete="new-password" required>
+      {{ pw_field("current", "current_password", "current-password") }}
+      <label for="new">{{ _("Yeni parola") }}</label>
+      {{ pw_field("new", "new_password", "new-password", 12) }}
       <label for="confirmation">{{ _("Yeni parola tekrar") }}</label>
-      <input id="confirmation" type="password" name="confirmation" autocomplete="new-password" required>
+      {{ pw_field("confirmation", "confirmation", "new-password") }}
+      <ul class="pw-rules" data-pw-rules data-new="new" data-confirm="confirmation" aria-label="{{ _('Parola kuralları') }}">
+        <li data-rule="length">{{ _("En az 12 karakter") }}</li>
+        <li data-rule="classes">{{ _("Şunlardan en az üçü:") }}
+          <span class="pw-chip" data-class="lower">{{ _("küçük harf") }}</span><span class="pw-chip" data-class="upper">{{ _("büyük harf") }}</span><span class="pw-chip" data-class="digit">{{ _("rakam") }}</span><span class="pw-chip" data-class="symbol">{{ _("sembol") }}</span></li>
+        <li data-rule="match">{{ _("İki parola aynı") }}</li>
+      </ul>
       <p class="hint">{{ _("Diğer açık oturumlarınız kapatılır.") }}</p>
-      <button class="btn btn-primary" type="submit">{{ _("Parola değiştir") }}</button>
+      <button class="btn btn-primary" type="submit" data-pw-submit>{{ _("Parola değiştir") }}</button>
     </form>
   </section>
   {% endif %}
   <section class="card">
     <h3>{{ _("Atanan kaynaklar") }}</h3>
     {% for kind, label in (("repo", _("Repolar")), ("host", _("Sunucular")), ("image", _("Docker imajları"))) %}
-    <details class="disclosure" {% if resources[kind] | length <= 5 %}open{% endif %}>
-      <summary>{{ label }} · {{ resources[kind] | length }}</summary>
-      {% for name in resources[kind] %}<div class="profile-entry">{{ name }}</div>{% endfor %}
+    {% set items = resources[kind] %}
+    {% if items %}
+    <details class="disclosure" {% if items | length <= 5 %}open{% endif %}>
+      <summary>{{ label }} <span class="muted">({{ items | length }})</span></summary>
+      {% for item in items %}<div class="profile-entry">{% if item.href %}<a href="{{ item.href }}">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %}</div>{% endfor %}
     </details>
+    {% else %}
+    {#- Bos grup: ok yok, tiklanmaz (acilacak icerik yok). -#}
+    <div class="disclosure-empty">{{ label }} <span class="muted">(0)</span></div>
+    {% endif %}
     {% endfor %}
     {% if user.role != "admin" %}<p class="hint">{{ _("Yalnızca erişebildiğiniz kaynaklar gösterilir.") }}</p>{% endif %}
   </section>
   <section class="card">
-    <h3>{{ _("En çok commit attığı repolar") }}</h3>
+    <h3>{{ _("En çok katkı sağladığınız repolar") if self_view else _("En çok katkı sağladığı repolar") }}</h3>
     {% for r in repos %}
     <div class="profile-entry"><a href="/findings?repo={{ r.github_repo_id }}&amp;view=all">{{ r.full_name }}</a>
       <span class="nowrap">{{ _("%(n)s commit", n=r.contributions | num) }}</span></div>
-    {% else %}<p class="muted">{{ _("Gösterilecek commit verisi yok.") }}</p>{% endfor %}
+    {% else %}
+    <p class="muted">{% if target.github_login %}{{ _("Eşleşen GitHub hesabının katkı verdiği taranmış repo henüz yok.") }}
+      {% elif self_view %}{{ _("GitHub hesabınız eşleştirildiğinde katkı sağladığınız repolar burada listelenir.") }}
+      {% else %}{{ _("GitHub hesabı eşleştirildiğinde katkı sağladığı repolar burada listelenir.") }}{% endif %}</p>
+    {% endfor %}
   </section>
 </div>
 {% endblock %}

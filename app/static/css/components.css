@@ -1482,6 +1482,44 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .profile-grid input { max-width: 100%; }
 .profile-grid .disclosure { margin-top: 1rem; }
 .profile-entry { display: flex; justify-content: space-between; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.profile-entry a { color: var(--text); text-decoration: none; }
+.profile-entry a:hover { color: var(--brand); text-decoration: underline; }
+.id-line { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .5rem; margin-top: .2rem; }
+.id-line .hint { margin: 0; }
+/* Bos kaynak grubu: acilir ok YOK, tiklanmaz (acilacak icerik yok). */
+.disclosure-empty { padding: .2rem 0; font-weight: 600; font-size: var(--fs-md); color: var(--muted); }
+.profile-grid .disclosure-empty { margin-top: 1rem; }
+
+/* Profil resmi: tarayicinin "Dosya sec" dugmesi yerine sade "Fotograf degistir" dugmesi. */
+.field-label { display: block; margin: 0.75rem 0 0.3rem; font-size: var(--fs-sm); font-weight: 500; }
+.photo-row { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; }
+.photo-row .btn .icon { width: 16px; height: 16px; margin-right: .4rem; }
+.photo-row input:focus-visible + .btn { outline: 2px solid var(--brand); outline-offset: 2px; }
+.photo-name { overflow-wrap: anywhere; font-size: var(--fs-sm); }
+
+/* Parola alani: sagda goster/gizle gozu + yazdikca yesile donen kurallar. */
+.pw-field { position: relative; display: flex; }
+.pw-field input { width: 100%; padding-right: 2.6rem; }
+.pw-toggle {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 2.5rem;
+  display: grid; place-items: center; background: none; border: 0; border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  color: var(--muted); cursor: pointer;
+}
+.pw-toggle:hover { color: var(--text); }
+.pw-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.pw-toggle .icon { width: 18px; height: 18px; }
+.pw-toggle .pw-eye-off, .pw-toggle[aria-pressed="true"] .pw-eye { display: none; }
+.pw-toggle[aria-pressed="true"] .pw-eye-off { display: block; }
+.pw-rules { list-style: none; margin: .75rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .35rem; font-size: var(--fs-sm); color: var(--muted); }
+.pw-rules li { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .4rem; margin: 0; }
+.pw-rules li::before { content: "\25CB"; width: 1.1rem; text-align: center; flex: none; } /* ○ */
+.pw-rules li.ok { color: var(--success-text); }
+.pw-rules li.ok::before { content: "\2713"; font-weight: 700; } /* ✓ (renk tek basina anlam tasimaz) */
+.pw-chip { padding: 0 .4rem; border: 1px solid var(--border); border-radius: 999px; font-size: var(--fs-xs); }
+.pw-chip.ok { color: var(--success-text); border-color: currentColor; font-weight: 600; }
+button[data-pw-submit]:disabled { opacity: .55; cursor: not-allowed; }
+.pw-rules + .hint { margin-top: .85rem; }
+.stack-form > .btn-primary { margin-top: 1rem; }
 
 #owner-picker { width: min(34rem, 94vw); max-height: 92dvh; }
 #owner-picker .owner-selection { display: flex; flex-direction: column; max-height: 92dvh; }

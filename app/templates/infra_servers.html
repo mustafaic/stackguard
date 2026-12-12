@@ -2,7 +2,7 @@
 {% from "_macros.html" import asset_delete, assets_nav, confirm_action %}
 {% block content %}
 <div class="page-header">
-  <h2>{{ _("Varlıklar") }}</h2>
+  <h2>{{ _("Tüm varlıklar") }}</h2>
   <div class="page-actions">
     {% if user.role == "admin" %}<a class="btn btn-primary" href="/infra/servers/new">{{ _("+ Sunucu ekle") }}</a>{% endif %}
   </div>

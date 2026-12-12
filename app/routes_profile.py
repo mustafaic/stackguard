@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 from io import BytesIO
 from threading import BoundedSemaphore
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import RedirectResponse, Response
@@ -19,8 +20,8 @@ from app.deps import SESSION_COOKIE_NAME, get_db, render_page, require_user
 from app.i18n import gettext as _
 from app.routes_users import _clean_email, _target_or_404
 from core import auth
-from core.access import owned_keys, owner_labels, scope_for_user
-from core.models import RepoContributor, Repository, Session as UserSession, User
+from core.access import KIND_HOST, KIND_IMAGE, KIND_REPO, owned_keys, scope_for_user
+from core.models import Host, RepoContributor, Repository, Session as UserSession, User
 
 router = APIRouter()
 register_heif_opener(thumbnails=False)
@@ -61,6 +62,32 @@ def _photos(upload: UploadFile) -> tuple[bytes, bytes]:
             return _jpeg(thumb, 86), _jpeg(photo, 90)
 
 
+def _resource_links(db, keys) -> dict:
+    """Atanan kaynaklar -> [{name, href}]. Link, kaynagin tum bulgularini acar (bulgu listelerinin kaynak
+    filtresi; Kaynaklarim sayfasiyla ayni adresler). Silinmis kaynak ("#id") baglantisiz gosterilir."""
+    def ids(kind):
+        return {int(k) for k in keys.get(kind, ()) if k.isdigit()}
+
+    repo_ids, host_ids = ids(KIND_REPO), ids(KIND_HOST)
+    repos = dict(db.execute(select(Repository.github_repo_id, Repository.full_name)
+                            .where(Repository.github_repo_id.in_(repo_ids))).all()) if repo_ids else {}
+    hosts = dict(db.execute(select(Host.id, Host.hostname).where(Host.id.in_(host_ids))).all()) if host_ids else {}
+    out = {KIND_REPO: [], KIND_HOST: [], KIND_IMAGE: []}
+    for key in keys.get(KIND_REPO, ()):
+        found = key.isdigit() and int(key) in repos
+        out[KIND_REPO].append({"name": repos[int(key)] if found else (f"#{key}" if key.isdigit() else key),
+                               "href": f"/findings?repo={int(key)}&view=all" if found else None})
+    for key in keys.get(KIND_HOST, ()):
+        found = key.isdigit() and int(key) in hosts
+        out[KIND_HOST].append({"name": hosts[int(key)] if found else (f"#{key}" if key.isdigit() else key),
+                               "href": f"/infra/host-findings?host={int(key)}&view=all" if found else None})
+    for name in keys.get(KIND_IMAGE, ()):
+        out[KIND_IMAGE].append({"name": name, "href": f"/infra/findings?image={quote(name, safe='')}&view=all"})
+    for items in out.values():
+        items.sort(key=lambda item: item["name"].lower())
+    return out
+
+
 def _profile(request, db, user, target, *, error=None, saved=False, entered=None):
     scope = scope_for_user(db, user)
     keys = owned_keys(db, target.id)
@@ -77,7 +104,7 @@ def _profile(request, db, user, target, *, error=None, saved=False, entered=None
             .order_by(RepoContributor.contributions.desc(), Repository.full_name).limit(10)
         ).all()
     return render_page(request, "profile.html", {
-        "target": target, "self_view": user.id == target.id, "resources": owner_labels(db, keys),
+        "target": target, "self_view": user.id == target.id, "resources": _resource_links(db, keys),
         "repos": repos, "entered": entered or target, "flash_error": error,
         "flash_ok": _("Değişiklikler kaydedildi.") if saved else None,
     }, user=user, status_code=400 if error else 200)

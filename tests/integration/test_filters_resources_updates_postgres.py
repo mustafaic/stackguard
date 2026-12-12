@@ -358,7 +358,7 @@ def test_static_assets_are_versioned_and_live_regions_are_marked(db):
     html = c.get("/repositories").text
     assert "/static/menus.js?v=" in html and "/static/toast.js?v=" in html and "/static/css/components.css?v=" in html
     assert 'data-live="repo-status-1"' in html and 'data-live="repo-open-1"' in html
-    assert "Bildirim ayarları" in html and "Kaynaklarım" in html
+    assert "Bildirim ayarları" in html and "Atanan kaynaklar" in html
     versioned = c.get("/static/menus.js?v=abc")
     assert versioned.status_code == 200 and "immutable" in versioned.headers["cache-control"]
     assert c.get("/static/menus.js").headers["cache-control"] == "no-cache"
