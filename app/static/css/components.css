@@ -1492,7 +1492,10 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 
 /* Profil resmi: tarayicinin "Dosya sec" dugmesi yerine sade "Fotograf degistir" dugmesi. */
 .field-label { display: block; margin: 0.75rem 0 0.3rem; font-size: var(--fs-sm); font-weight: 500; }
-.photo-row { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; }
+.photo-row { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; }
+/* Gizli dosya girisi: genel input[type=file] kurali (width:100%, min-height) .visually-hidden'i ezip sayfayi
+   yatayda tasiriyordu; ozgullugu yukselt, kapsayici icinde kalsin. */
+.photo-row input.visually-hidden { width: 1px; max-width: 1px; height: 1px; min-height: 0; padding: 0; margin: -1px; border: 0; }
 .photo-row .btn .icon { width: 16px; height: 16px; margin-right: .4rem; }
 .photo-row input:focus-visible + .btn { outline: 2px solid var(--brand); outline-offset: 2px; }
 .photo-name { overflow-wrap: anywhere; font-size: var(--fs-sm); }
@@ -1515,8 +1518,9 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .pw-rules li::before { content: "\25CB"; width: 1.1rem; text-align: center; flex: none; } /* ○ */
 .pw-rules li.ok { color: var(--success-text); }
 .pw-rules li.ok::before { content: "\2713"; font-weight: 700; } /* ✓ (renk tek basina anlam tasimaz) */
-.pw-chip { padding: 0 .4rem; border: 1px solid var(--border); border-radius: 999px; font-size: var(--fs-xs); }
-.pw-chip.ok { color: var(--success-text); border-color: currentColor; font-weight: 600; }
+/* Chip rengi satirdan MIRAS ALINMAZ: satir (>=3 tur) yesillenince saglanmayan chip yari yesil gorunuyordu. */
+.pw-chip { padding: 0 .4rem; border: 1px solid var(--border); border-radius: 999px; font-size: var(--fs-xs); color: var(--muted); font-weight: 400; }
+.pw-chip.ok { color: var(--success-text); border-color: var(--success-text); font-weight: 600; }
 button[data-pw-submit]:disabled { opacity: .55; cursor: not-allowed; }
 .pw-rules + .hint { margin-top: .85rem; }
 .stack-form > .btn-primary { margin-top: 1rem; }
