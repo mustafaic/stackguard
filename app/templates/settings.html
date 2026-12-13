@@ -12,7 +12,7 @@
       <h2>GitHub</h2>
       {% if github_app_configured %}<span class="badge badge-RESOLVED">{{ _("App kimliği yapılandırıldı") }}</span>{% else %}<span class="badge badge-neutral">{{ _("App kimliği yapılandırılmadı") }}</span>{% endif %}
     </div>
-    <form data-guard method="post" action="/settings/github" data-confirm="{{ _('GitHub API adresi değiştirilsin mi?') }}" data-confirm-body="{{ _('Repo keşfi ve taramaları bir sonraki turdan itibaren bu adresi kullanır. Yanlış adres tüm repo taramalarını durdurur.') }}" data-confirm-label="{{ _('Kaydet') }}" data-confirm-variant="warning">
+    <form data-guard="manual" method="post" action="/settings/github" data-confirm="{{ _('GitHub API adresi değiştirilsin mi?') }}" data-confirm-body="{{ _('Repo keşfi ve taramaları bir sonraki turdan itibaren bu adresi kullanır. Yanlış adres tüm repo taramalarını durdurur.') }}" data-confirm-label="{{ _('Kaydet') }}" data-confirm-variant="warning">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label for="github_api_base_url">{{ _("GitHub API adresi") }}</label>
       <input type="text" id="github_api_base_url" name="api_base_url" value="{{ github.api_base_url }}" placeholder="{{ github_base_url_default }}">
@@ -34,16 +34,16 @@
     {% if not netbox_crypto_ready %}
     <div class="flash flash-error">{{ _("API anahtarı için sunucuda NETBOX_ENCRYPTION_KEY_PATH gerekli.") }}</div>
     {% endif %}
-    <form data-guard method="post" action="/settings/netbox">
+    <form data-guard="manual" method="post" action="/settings/netbox">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="field-grid">
         <div>
           <label for="netbox_base_url">{{ _("NetBox adresi") }}</label>
-          <input type="text" id="netbox_base_url" name="base_url" value="{{ netbox.base_url }}" placeholder="https://netbox.sirket.local">
+          <input type="text" id="netbox_base_url" name="base_url" value="{{ netbox.base_url }}" autocomplete="off" placeholder="https://netbox.sirket.local">
         </div>
         <div>
           <label for="netbox_api_key">{{ _("API key") }}</label>
-          <input type="password" id="netbox_api_key" name="api_key" placeholder="{% if netbox.configured %}{{ _('Boşsa değişmez') }}{% else %}NetBox API token{% endif %}" autocomplete="off">
+          <input type="password" id="netbox_api_key" name="api_key" placeholder="{% if netbox.configured %}{{ _('Boşsa değişmez') }}{% else %}NetBox API token{% endif %}" autocomplete="new-password">
         </div>
       </div>
       <div class="form-actions">
@@ -65,7 +65,7 @@
 
 <div class="card" id="other">
   <h2>{{ _("SLA hedef süreleri (gün)") }}</h2>
-  <form data-guard method="post" action="/settings/sla" data-confirm="{{ _('SLA hedef süreleri değiştirilsin mi?') }}" data-confirm-body="{{ _('Tüm bulguların gecikme göstergesi ve sıralaması yeni sürelere göre yeniden hesaplanır.') }}" data-confirm-label="{{ _('Kaydet') }}">
+  <form data-guard="manual" method="post" action="/settings/sla" data-confirm="{{ _('SLA hedef süreleri değiştirilsin mi?') }}" data-confirm-body="{{ _('Tüm bulguların gecikme göstergesi ve sıralaması yeni sürelere göre yeniden hesaplanır.') }}" data-confirm-label="{{ _('Kaydet') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="field-grid sla-fields">
       {% for key, label in [("kev", _("KEV")), ("cvss_9", _("CVSS ≥ 9")), ("cvss_7", _("CVSS ≥ 7")), ("cvss_4", _("CVSS ≥ 4")), ("default", _("Diğerleri"))] %}

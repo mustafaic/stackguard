@@ -65,6 +65,16 @@
     toast._timer = setTimeout(function () { dismiss(toast); }, toast._remaining);
   }
 
+  function closeButton(onClose) {
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'toast-close';
+    close.setAttribute('aria-label', document.documentElement.lang === 'en' ? 'Close' : 'Kapat');
+    close.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+    close.addEventListener('click', onClose);
+    return close;
+  }
+
   /* `content`: duz metin ya da (sunucudan gelen) bir DOM dugumu -- dugum TASINIR, HTML metni yorumlanmaz. */
   function showToast(content, kind) {
     kind = DURATION[kind] ? kind : 'info';
@@ -88,20 +98,13 @@
     if (typeof content === 'string') body.textContent = content;
     else if (content) body.appendChild(content);
 
-    var close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'toast-close';
-    close.setAttribute('aria-label', document.documentElement.lang === 'en' ? 'Close' : 'Kapat');
-    close.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-    close.addEventListener('click', function () { dismiss(toast); });
-
     var bar = document.createElement('span');
     bar.className = 'toast-progress';
     bar.setAttribute('aria-hidden', 'true');
 
     toast.appendChild(icon);
     toast.appendChild(body);
-    toast.appendChild(close);
+    toast.appendChild(closeButton(function () { dismiss(toast); }));
     toast.appendChild(bar);
     toast.addEventListener('mouseenter', function () { pause(toast); });
     toast.addEventListener('mouseleave', function () { resume(toast); });
@@ -120,6 +123,9 @@
   window.showToast = showToast;
 
   document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.flash[data-dismissible]').forEach(function (banner) {
+      banner.appendChild(closeButton(function () { banner.remove(); }));
+    });
     document.querySelectorAll('.flash[data-toast]').forEach(function (flash) {
       var kind = flash.classList.contains('flash-error') ? 'error'
         : flash.classList.contains('flash-ok') ? 'ok'

@@ -240,10 +240,23 @@ function changed(field) {
   }
   return field.value !== field.defaultValue;
 }
+// Password managers can populate settings before the user touches the page.
+// Keep other forms' programmatic changes (e.g. bulk selection) in the guard.
+const manuallyEdited = new WeakSet();
+function hasChanges(form) {
+  const manual = form.dataset.guard === 'manual';
+  return [...form.elements].some(field =>
+    (!manual || manuallyEdited.has(field)) && changed(field)
+  );
+}
 function track(event) {
-  const form = event.target.form;
+  const field = event.target;
+  const form = field.form;
   if (!form?.hasAttribute('data-guard')) return;
-  if ([...form.elements].some(changed)) dirty.add(form);
+  if (form.dataset.guard === 'manual' && event.isTrusted && !field.matches(':autofill')) {
+    manuallyEdited.add(field);
+  }
+  if (hasChanges(form)) dirty.add(form);
   else dirty.delete(form);
   const panel = form.closest('.section-panel');
   if (panel) {
@@ -269,7 +282,7 @@ document.addEventListener('submit', event => {
 window.addEventListener('beforeunload', event => {
   const saved = submitting;
   submitting = null;
-  if ([...dirty].some(form => form !== saved && form.isConnected && !form.closest('dialog:not([open])'))) {
+  if ([...dirty].some(form => form !== saved && form.isConnected && !form.closest('dialog:not([open])') && hasChanges(form))) {
     event.preventDefault();
     event.returnValue = true;
   }

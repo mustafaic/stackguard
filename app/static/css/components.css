@@ -1380,6 +1380,9 @@ a.btn-icon { text-decoration: none; }
 }
 .toast-close:hover { background: var(--surface-2); color: var(--text); }
 .toast-close .icon { width: 15px; height: 15px; }
+.flash > .toast-close { margin-inline-start: auto; color: inherit; }
+.flash > .toast-close:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.flash > .toast-close:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .toast-progress {
   position: absolute;
   left: 0;
@@ -1735,14 +1738,25 @@ dialog.photo-viewer::backdrop { backdrop-filter: blur(8px); -webkit-backdrop-fil
   .server-edit .server-options { margin-block: 1.25rem .5rem; }
   #server-window[hidden] { display: none; }
   #server-window input { min-width: 0; min-height: var(--control-h); padding: .3rem .55rem; font: inherit; font-size: var(--fs-sm); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); }
-  .filter-bar.filter-bar-findings { gap: .75rem; align-items: flex-start; padding: .85rem 1rem; }
-  .filter-bar-findings > .filter-row { flex: 1 1 37rem; gap: .75rem; }
+  /* Summary stays beside search. Only the expanded controls span both columns. */
+  .filter-bar.filter-bar-findings {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: .75rem;
+    padding: .85rem 1rem;
+  }
+  .filter-bar-findings > .filter-row { gap: .75rem; }
+  .filter-bar-findings .advanced-filters { display: contents; }
+  .filter-bar-findings .advanced-filters::details-content { grid-column: 1 / -1; }
+  .filter-bar-findings .advanced-filters:not([open])::details-content { display: none; }
+  .filter-bar-findings .advanced-filters > :not(summary) { grid-column: 1 / -1; }
   .filter-bar-findings > .filter-row select { max-width: clamp(8rem, 12vw, 13rem); }
   .filter-bar-findings .advanced-filters .filter-row { gap: .85rem 1rem; }
   .filter-bar-findings #sort { max-width: 100%; }
   .filter-bar-findings .filter-field { gap: .45rem; }
   .filter-bar-findings .filter-field label { font-size: var(--fs-sm); }
-  .filter-bar-findings .advanced-filters[open] > summary { margin-bottom: .2rem; }
+  .filter-bar-findings .advanced-filters[open] > summary { margin-bottom: 0; border-color: var(--brand); color: var(--brand); }
   .filter-bar-findings .filter-submit { margin-top: 1rem; }
   .card .filter-bar-findings + .view-tabs { margin-top: 1rem; }
   .card label .badge, h2 .badge { margin-inline-start: .35rem; }
