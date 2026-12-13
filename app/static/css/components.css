@@ -731,7 +731,8 @@ form p:has(> .btn), form p.auth-submit-row { margin-top: 1rem; }
 .stat {
   position: relative;
   background: var(--surface);
-  border: 1px solid var(--border);
+  --stat-bd: var(--border); /* ton sinifi (amber/yesil) bu degiskeni degistirir; hover da ondan turetilir */
+  border: 1px solid var(--stat-bd);
   border-radius: var(--radius-lg);
   padding: 0.95rem 1.05rem;
   transition: border-color var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
@@ -747,7 +748,8 @@ form p:has(> .btn), form p.auth-submit-row { margin-top: 1rem; }
 .stat .l a { color: inherit; text-decoration: none; }
 /* Linkli kutunun TAMAMI tiklanir (gercek <a> korunur). */
 .stat .l a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
-.stat:has(a):hover { border-color: var(--border-strong); background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
+/* Hover TUM kutularda ayni: ton rengi (amber/yesil) korunur, yalniz koyulasir. */
+.stat:hover { border-color: color-mix(in srgb, var(--stat-bd) 65%, var(--text)); background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
 .stat:has(a):hover .l a { color: var(--brand); }
 .stat:has(a:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
 .stat .l a:focus-visible { outline: none; }
@@ -1065,8 +1067,8 @@ main > h2.section-title {
 .toc a:hover { border-color: var(--brand); color: var(--brand); text-decoration: none; }
 
 /* Kart icindeki KPI kutulari: kart-icinde-kart cercevesi yerine soluk zemin. */
-.card .stat { background: var(--surface-2); border-color: transparent; }
-.card .stat:has(a):hover { background: var(--bg-alt); }
+.card .stat { --stat-bd: transparent; background: var(--surface-2); }
+.card .stat:hover { border-color: transparent; background: var(--bg-alt); }
 
 /* ---- Bulgu listesi filtreleri (bkz. app/list_filters.py, _macros.html) ---- */
 /* Gorunum sekmeleri: Aksiyon alinabilir (varsayilan) / Yuksek risk / Tumu */
@@ -1131,13 +1133,13 @@ main > h2.section-title {
 
 /* Renk disiplini (2026-12-13): YESIL yalniz pozitif durum (kapatilan/cozulen, basarili tarama).
    Acil bekleyen is ("Aksiyon alinabilir") AMBER; KEV kirmizi (.stat-alert). */
-.stat-action { border-color: color-mix(in srgb, var(--warning-text) 45%, var(--border)); }
+.stat-action { --stat-bd: color-mix(in srgb, var(--warning-text) 45%, var(--border)); }
 .stat-action .n, .stat-action .l .icon { color: var(--warning-text); }
-.stat-action.stat-zero { border-color: var(--border); }
+.stat-action.stat-zero { --stat-bd: var(--border); }
 .stat-action.stat-zero .n { color: var(--muted); }
-.stat-done { border-color: color-mix(in srgb, var(--success-text) 40%, var(--border)); }
+.stat-done { --stat-bd: color-mix(in srgb, var(--success-text) 40%, var(--border)); }
 .stat-done .n, .stat-done .l .icon { color: var(--success-text); }
-.stat-done.stat-zero { border-color: var(--border); }
+.stat-done.stat-zero { --stat-bd: var(--border); }
 .stat-done.stat-zero .n { color: var(--muted); }
 .stat .sub { font-size: var(--fs-xs); color: var(--muted); margin-top: 0.2rem; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .count-strong { font-weight: 600; color: var(--success-text); font-variant-numeric: tabular-nums; }
