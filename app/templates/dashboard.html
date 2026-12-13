@@ -98,7 +98,12 @@
   {% endcall %}
 
   {% call cat_card("summary-images", _("Docker imajları"), icon_image, images, images.images, "/infra/findings",
-       images.images or images.containers or images.open or images.closed, _("Henüz taranmış imaj yok.") ~ " " ~ _("İmajlar repo referanslarından ve sunucu envanterinden gelir."), "/repositories#add-connection", _("Repo bağla")) %}
+       images.images or images.containers or images.open or images.closed or images.unresolved,
+       _("Henüz taranmış imaj yok.") ~ " " ~ (_("İmaj taraması kapalı.") if not images.enabled else _("İmajlar repo referanslarından ve sunucu envanterinden gelir.")),
+       "/coverage#image-coverage", _("İmaj kapsamını incele")) %}
+    <li><a href="/infra/images">{{ _("%(total)s imajdan %(ready)s tanesi hazır", total=images.images | num, ready=images.scanned | num) }}</a></li>
+    {% if images.containers %}<li>{{ _("%(n)s çalışan container", n=images.containers | num) }}</li>{% endif %}
+    {% if images.unresolved %}<li class="is-warn"><a href="/coverage#image-coverage">{{ _("%(n)s imaj referansı çözümlenemedi", n=images.unresolved | num) }}</a></li>{% endif %}
     {% if images.not_assessed %}<li class="is-warn"><a href="/coverage#image-coverage">{{ _("%(n)s container taranamadı", n=images.not_assessed | num) }}</a></li>{% endif %}
   {% endcall %}
 

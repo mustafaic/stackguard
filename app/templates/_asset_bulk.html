@@ -1,0 +1,51 @@
+{% macro asset_check(key, label, image_name="") -%}
+<input type="checkbox" class="asset-check" data-asset-select form="asset-bulk" name="keys" value="{{ key }}"
+       aria-label="{{ _('%(name)s seç', name=label) }}" data-label="{{ label }}" data-image-name="{{ image_name }}">
+{%- endmacro %}
+
+{% macro bulk_tools(kind) %}
+<div class="asset-toolbar">
+  <label class="checkbox-row"><input type="checkbox" id="asset-all">{{ _("Bu sayfadakileri seç") }}</label>
+  <output id="asset-count" aria-live="polite" data-format="{{ _('{n} seçildi') }}"></output>
+  <select id="asset-operation" aria-label="{{ _('Toplu işlem') }}">
+    <option value="assign">{{ _("Sorumlu ekle") }}</option>
+    <option value="include">{{ _("Taramaya dahil et") }}</option>
+    <option value="exclude">{{ _("Taramadan hariç tut") }}</option>
+    <option value="delete">{{ _("Seçilenleri sil") }}</option>
+  </select>
+  <button class="btn btn-primary" type="button" id="asset-review" disabled>{{ _("Devam et") }}</button>
+</div>
+<dialog class="modal" id="asset-review-dialog" aria-labelledby="asset-title">
+  <form class="modal-form" method="post" id="asset-bulk" action="/assets/{{ kind }}/bulk{% if bulk_query %}?{{ bulk_query }}{% endif %}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action">
+    <h2 class="modal-title" id="asset-title"></h2>
+    <ul class="asset-preview"></ul>
+    <div data-operation="assign">
+      <label for="asset-owner">{{ _("Sorumlu") }}</label>
+      <select id="asset-owner" name="owner_id" required>
+        <option value="">{{ _("Kullanıcı seçin") }}</option>
+        {% for person in bulk_users %}<option value="{{ person.id }}">{{ person.username }}</option>{% endfor %}
+      </select>
+      <p class="hint">{{ _("Mevcut sorumlular korunur.") }}</p>
+      {% if kind == "image" %}
+      <p class="hint">{{ _("Atama, listelenen imaj adlarının tüm sürümleri için geçerlidir.") }}</p>
+      <p class="text-danger" id="asset-no-name" hidden>{{ _("Adı olmayan imajları seçimden çıkarın.") }}</p>
+      {% endif %}
+    </div>
+    <div data-operation="exclude">
+      <label for="asset-reason">{{ _("Gerekçe") }}</label>
+      <textarea id="asset-reason" name="reason" required rows="2"></textarea>
+    </div>
+    <div data-operation="delete">
+      <p class="text-danger">{{ _("Seçilen kayıtlar, tarama geçmişleri ve bulguları panelden kalıcı olarak silinecek. Kaynak sistemler etkilenmez.") }}</p>
+      {% if kind == "repo" %}<p class="hint">{{ _("Atamalar ve repoya özel tokenlar da silinir. Otomatik keşif repoları tekrar ekleyebilir.") }}</p>{% endif %}
+      <label class="checkbox-row"><input name="confirm_delete" type="checkbox" value="yes" required>{{ _("Seçilen kayıtların silinmesini onaylıyorum.") }}</label>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn" data-modal-close="asset-review-dialog">{{ _("Vazgeç") }}</button>
+      <button type="submit" class="btn"></button>
+    </div>
+  </form>
+</dialog>
+{% endmacro %}

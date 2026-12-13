@@ -1,11 +1,13 @@
 {% extends "base.html" %}
 {% from "_macros.html" import asset_delete, assets_nav, image_filters %}
+{% from "_asset_bulk.html" import asset_check, bulk_tools with context %}
 {% block content %}
 <div class="page-header"><h1>{{ _("Tüm varlıklar") if user.role == "admin" else _("Erişebildiğiniz varlıklar") }}</h1></div>
 {{ assets_nav("/infra/images") }}
 <div id="image-list">
 {{ image_filters(image_page, image_q, image_state, running_filter, "/infra/images") }}
 </div>
+{% if user.role == "admin" and images %}{{ bulk_tools("image") }}{% endif %}
 <div class="table-wrap">
 <table data-responsive>
   <thead><tr>
@@ -19,6 +21,7 @@
     {% set h = running.get(i.digest) %}
     <tr class="row-link" data-href="/infra/images/{{ i.digest }}">
       <td class="asset-image-name">
+        {% if user.role == "admin" %}{{ asset_check(i.digest, (names[0] ~ " · " if names else "") ~ i.digest[:19], names[0] if names else "") }}{% endif %}
         <a class="row-link-target" href="/infra/images/{{ i.digest }}" title="{{ names | join(', ') or i.digest }}">
           {% if names %}{{ names[0] }}{% else %}<code>{{ i.digest[:19] }}</code>{% endif %}
         </a>
@@ -42,7 +45,7 @@
     </tr>
     {% else %}{% if not images_total %}
     <tr><td colspan="{{ 6 if user.role == 'admin' else 5 }}">{{ _("Henüz imaj yok.") }} {{ _("İmajlar repo referanslarından ve sunucu envanterinden gelir.") }}
-      {% if user.role == "admin" %}<a href="/repositories#add-connection">{{ _("Repo bağla") }}</a> · <a href="/infra/servers/new">{{ _("Sunucu ekle") }}</a>{% endif %}</td></tr>{% endif %}
+      {% if user.role == "admin" %}<a href="/coverage#image-coverage">{{ _("İmaj kapsamını incele") }}</a>{% endif %}</td></tr>{% endif %}
     {% endfor %}
   </tbody>
 </table>

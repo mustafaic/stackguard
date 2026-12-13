@@ -15,12 +15,12 @@ from starlette.requests import Request
 from app.category_stats import closed_totals, totals
 from app.deps import get_db, render_page, require_user
 from app.health_queries import build_health
-from app.infra_queries import container_counts, images_in_use
+from app.infra_queries import container_counts
 from app.scan_history import last_run, list_runs
 from core.access import AccessScope, FULL_ACCESS, scope_for_user
 from core.config import load_settings
 from core.eol import eol_status
-from core.models import Finding, Host, HostFinding, Image, ImageFinding, Repository, SecretFinding, User
+from core.models import Finding, Host, HostFinding, Image, ImageFinding, RepoImageRef, Repository, SecretFinding, User
 from core.settings_store import SLA_DAYS_KEY, get_setting
 from core.sla import merged_sla_days
 
@@ -66,11 +66,16 @@ def repo_summary(db: DbSession, sla_days: dict, scope: AccessScope = FULL_ACCESS
 def image_summary(db: DbSession, sla_days: dict, scope: AccessScope = FULL_ACCESS) -> dict:
     images, scanned, eosl = db.execute(select(
         func.count(), func.count().filter(Image.status == "ready"), func.count().filter(Image.eosl.is_(True))
-    ).where(images_in_use(scope))).one()
+    ).where(scope.clause(Image))).one()
+    unresolved = db.scalar(select(func.count()).where(
+        RepoImageRef.is_current.is_(True), scope.clause(RepoImageRef),
+        (RepoImageRef.status == "unresolved") | RepoImageRef.digest.is_(None),
+    ))
     containers, missing = container_counts(db, scope)
     summary = {
         "images": images, "scanned": scanned, "eosl": eosl, "containers": containers,
-        "not_assessed": missing,
+        "not_assessed": missing, "unresolved": unresolved,
+        "enabled": _settings.image_scan_enabled or _settings.host_image_scan_enabled,
         "findings": totals(db, ImageFinding, sla_days, scope.clause(ImageFinding)),
         "last_run": _last_run_info(db, "image", scope),
     }

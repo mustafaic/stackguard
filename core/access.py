@@ -242,8 +242,8 @@ def set_owned(session: Session, user_id: int, kind: str, keys: Iterable[str], *,
 
 
 def set_resource_owners(session: Session, kind: str, key: str, user_ids: Iterable[int], *,
-                        created_by: int) -> Dict[str, List[int]]:
-    """Replace the manual team for one resource. Keep explicitly selected automatic owners as manual."""
+                        created_by: int, add_only: bool = False) -> Dict[str, List[int]]:
+    """Replace or extend the team. Only explicitly selected automatic owners become manual."""
     if kind not in KINDS:
         raise ValueError(kind)
     repo = session.get(Repository, int(key), with_for_update=True, populate_existing=True) if kind == KIND_REPO else None
@@ -261,7 +261,7 @@ def set_resource_owners(session: Session, kind: str, key: str, user_ids: Iterabl
     if wanted != requested:
         raise ValueError("Unavailable owner")
     added = sorted(wanted - current.keys())
-    removed = sorted(current.keys() - wanted)
+    removed = [] if add_only else sorted(current.keys() - wanted)
     promoted = sorted(uid for uid in wanted & current.keys() if current[uid].source == "auto")
     for uid in removed:
         session.delete(current[uid])

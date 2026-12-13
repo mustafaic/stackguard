@@ -347,3 +347,67 @@ try {
 } catch {
   // Navigation also works with storage disabled.
 }
+
+// Row actions have their own forms. The checkboxes belong to the shared review dialog.
+const assetForm = document.getElementById('asset-bulk');
+if (assetForm) {
+  const boxes = [...document.querySelectorAll('[data-asset-select]')];
+  const all = document.getElementById('asset-all');
+  const count = document.getElementById('asset-count');
+  const review = document.getElementById('asset-review');
+  const operation = document.getElementById('asset-operation');
+  const dialog = assetForm.closest('dialog');
+  const selected = () => boxes.filter(box => box.checked);
+  const update = () => {
+    const n = selected().length;
+    all.checked = n === boxes.length;
+    all.indeterminate = n > 0 && n < boxes.length;
+    count.value = count.dataset.format.replace('{n}', n);
+    review.disabled = !n;
+  };
+  all.addEventListener('change', () => {
+    boxes.forEach(box => { box.checked = all.checked; });
+    update();
+  });
+  boxes.forEach(box => box.addEventListener('change', update));
+  window.addEventListener('pageshow', update);
+  update();
+
+  review.addEventListener('click', () => {
+    const action = operation.value;
+    const title = operation.selectedOptions[0].textContent;
+    const submit = assetForm.querySelector('[type=submit]');
+    assetForm.elements.namedItem('action').value = action;
+    assetForm.elements.namedItem('confirm_delete').checked = false;
+    assetForm.querySelectorAll('[data-operation]').forEach(section => {
+      section.hidden = section.dataset.operation !== action;
+      section.querySelectorAll('input, select, textarea').forEach(field => { field.disabled = section.hidden; });
+    });
+    const selection = selected();
+    document.getElementById('asset-title').textContent = title + ' (' + selection.length + ')';
+    const list = assetForm.querySelector('.asset-preview');
+    list.replaceChildren();
+    selection.forEach(box => {
+      const item = document.createElement('li');
+      item.textContent = box.dataset.label;
+      if (action === 'assign' && box.dataset.imageName) {
+        const name = document.createElement('input');
+        name.type = 'hidden';
+        name.name = 'image_names';
+        name.value = box.dataset.imageName;
+        item.append(name);
+      }
+      list.append(item);
+    });
+    const warning = document.getElementById('asset-no-name');
+    if (warning) {
+      warning.hidden = action !== 'assign' || selection.every(box => box.dataset.imageName);
+      submit.disabled = !warning.hidden;
+    }
+    submit.textContent = title;
+    submit.className = action === 'delete' ? 'btn btn-danger' : 'btn btn-primary';
+    dialog.showModal();
+    list.scrollTop = 0;
+    if (action === 'delete') assetForm.querySelector('[data-modal-close]').focus();
+  });
+}

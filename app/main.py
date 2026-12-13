@@ -34,6 +34,7 @@ from app import (
     routes_export,
     routes_findings,
     routes_health,
+    routes_asset_bulk,
     routes_hosts,
     routes_infra,
     routes_my_resources,
@@ -87,6 +88,7 @@ app.include_router(routes_repos.router)
 app.include_router(routes_export.router)
 app.include_router(routes_findings.router)
 app.include_router(routes_infra.router)
+app.include_router(routes_asset_bulk.router)
 app.include_router(routes_hosts.router)
 app.include_router(routes_secrets.router)
 app.include_router(routes_audit.router)

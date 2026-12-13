@@ -10,13 +10,15 @@ from typing import Dict, List
 
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import RedirectResponse
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession, defer
 from starlette.requests import Request
 
 from app.i18n import N_, gettext as _, safe_next
 from app.time_display import local_window_to_utc, utc_window_to_local
+from app.asset_deletion import remove_host
+from app.routes_asset_bulk import bulk_context, cancel_pending_jobs
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.finding_queries import finding_query
@@ -26,19 +28,17 @@ from app.list_sort import resolve_sort
 from app.routes_export import csv_response, json_response
 from app.pagination import Page
 from app.infra_queries import container_assessments, open_counts_by_digest
-from core.access import KIND_HOST, delete_resource_owners, owner_names_by_key, scope_for_user
+from core.access import KIND_HOST, owner_names_by_key, scope_for_user
 from core.config import load_settings
 from core.eol import eol_status
 from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
 from core.host_collector import CURRENT_COLLECTOR_VERSION
 from core.host_schedule import limit_remaining
 from core.host_validation import ENVIRONMENTS, validate_host_input
-from core.image_model import resolve_for_removed_host
-from core.image_usage import digests_in_use
 from core.netbox_client import NetboxError, load_credentials as netbox_credentials, search_servers
 from core.rhel_gate import rhel_blocked, rhel_unverified
 from core.models import (
-    CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, ImageInstance, RawCollection, ScanRun, User,
+    CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, ImageInstance, User,
 )
 from core.settings_store import DEFAULT_HOST_SCHEDULE, HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, get_setting, set_setting
 from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
@@ -92,7 +92,8 @@ def servers(request: Request, db: DbSession = Depends(get_db), user: User = Depe
         query = query.where(Host.enabled.is_(True), Host.last_collect_status == "failed")
     elif collection == "never":
         query = query.where(Host.enabled.is_(True), Host.last_success_scan_at.is_(None))
-    hosts = db.scalars(query.order_by(Host.environment.desc(), Host.hostname, Host.id)).all()
+    page = Page.from_params(request.query_params, "host_page", db.scalar(select(func.count()).select_from(query.subquery())))
+    hosts = db.scalars(page.apply(query.order_by(Host.environment.desc(), Host.hostname, Host.id))).all()
     counts: Dict[int, Dict[str, int]] = {}
     for hid, total, patch, kev, actionable in db.execute(
         select(HostFinding.host_id, func.count(), func.count().filter(HostFinding.fix_status == "PATCH_AVAILABLE"),
@@ -104,6 +105,7 @@ def servers(request: Request, db: DbSession = Depends(get_db), user: User = Depe
         request, "infra_servers.html",
         {"flash_error": _("Tarama sürüyor. Silmek için taramanın bitmesini bekleyin.")
          if request.query_params.get("delete_busy") else None,
+         **bulk_context(db, user, request.query_params), "host_page": page,
          "hosts": hosts, "counts": counts, "owners": owner_names_by_key(db, KIND_HOST, (h.id for h in hosts)),
          "kill": kill_switch_state(db),
          "dry": _settings.host_dry_inventory, "enabled": _settings.host_scan_enabled,
@@ -202,11 +204,6 @@ def server_create(
                  {"hostname": host.hostname, "ip": host.ip, "environment": host.environment, "credential_ref": host.credential_ref,
                   "host_key_fingerprint": host.host_key_fingerprint})
     return RedirectResponse(f"/infra/servers/{host.id}", status_code=303)
-
-
-def _cancel_pending_jobs(db: DbSession, host_id: int, reason: str) -> None:
-    for job in db.execute(select(CollectionJob).where(CollectionJob.host_id == host_id, CollectionJob.status == "pending")).scalars():
-        job.status, job.error, job.finished_at = "cancelled", reason, dt.datetime.now(dt.timezone.utc)
 
 
 def _host_or_404(db: DbSession, host_id: int) -> Host:
@@ -337,7 +334,7 @@ def server_edit(
         db.refresh(host)
         return _edit_page(db, request, host, form, [_("Bu sunucu adı zaten kayıtlı.")], user, 400)
     if any(name in changes for name in (*_IDENTITY_FIELDS, "credential_ref", "environment")):
-        _cancel_pending_jobs(db, host.id, "host_edited")  # eski baglanti bilgisiyle is calismasin
+        cancel_pending_jobs(db, host.id, "host_edited")  # eski baglanti bilgisiyle is calismasin
         host.last_collect_error = None
     record_audit(db, user, "host_updated", "host", str(host.id), {"hostname": host.hostname, "changes": changes})
     return RedirectResponse(f"/infra/servers/{host_id}", status_code=303)
@@ -352,7 +349,7 @@ def server_toggle(
     host = _host_or_404(db, host_id)
     host.enabled = not host.enabled
     if not host.enabled:
-        _cancel_pending_jobs(db, host.id, "host_disabled")
+        cancel_pending_jobs(db, host.id, "host_disabled")
     record_audit(db, user, "host_enabled_changed", "host", str(host.id), {"hostname": host.hostname, "enabled": host.enabled})
     return RedirectResponse(safe_next(next) if next else f"/infra/servers/{host_id}", status_code=303)
 
@@ -398,32 +395,9 @@ def server_delete(host_id: int, db: DbSession = Depends(get_db), user: User = De
     host = db.get(Host, host_id, with_for_update=True)
     if host is None:
         raise HTTPException(404, detail="sunucu bulunamadi")
-    jobs = db.scalars(select(CollectionJob.status).where(CollectionJob.host_id == host_id,
-                      CollectionJob.status.in_(("pending", "running"))).with_for_update()).all()
-    if "running" in jobs:
+    detail = remove_host(db, host)
+    if detail is None:
         return RedirectResponse("/infra/servers?delete_busy=1", status_code=303)
-    detail = {"hostname": host.hostname, "ip": host.ip}
-    db.execute(delete(ScanRun).where(ScanRun.run_type == "host_scan", ScanRun.details["host_id"].astext == str(host_id)))
-    scan_ids = db.execute(select(HostScan.id).where(HostScan.host_id == host_id)).scalars().all()
-    finding_ids = db.execute(select(HostFinding.id).where(HostFinding.host_id == host_id)).scalars().all()
-    if finding_ids:
-        db.query(HostFindingEvent).filter(HostFindingEvent.finding_id.in_(finding_ids)).delete(synchronize_session=False)
-        db.query(HostFinding).filter(HostFinding.host_id == host_id).delete(synchronize_session=False)
-    if scan_ids:
-        db.query(HostScan).filter(HostScan.host_id == host_id).delete(synchronize_session=False)
-    job_ids = db.execute(select(CollectionJob.id).where(CollectionJob.host_id == host_id)).scalars().all()
-    if job_ids:
-        db.query(RawCollection).filter(RawCollection.job_id.in_(job_ids)).delete(synchronize_session=False)
-        db.query(CollectionJob).filter(CollectionJob.host_id == host_id).delete(synchronize_session=False)
-    used = db.execute(
-        select(ImageInstance.platform_digest, ImageInstance.held_digest).where(ImageInstance.host_id == host_id)
-    ).all()
-    db.query(ImageInstance).filter(ImageInstance.host_id == host_id).delete(synchronize_session=False)
-    db.flush()
-    orphaned = {d for row in used for d in row if d} - digests_in_use(db)
-    detail["image_findings_closed"] = resolve_for_removed_host(db, orphaned)
-    detail["owners_removed"] = delete_resource_owners(db, KIND_HOST, host_id)
-    db.delete(host)
     record_audit(db, user, "host_deleted", "host", str(host_id), detail)
     return RedirectResponse("/infra/servers", status_code=303)
 

@@ -27,6 +27,7 @@ from app.infra_queries import (
     running_by_digest, running_counts,
 )
 from core.digest import image_labels
+from app.routes_asset_bulk import bulk_context
 from app.image_inventory import image_inventory
 from core.access import KIND_IMAGE, owner_names_by_key, scope_for_user
 from core.config import load_settings
@@ -132,7 +133,7 @@ def infra_images(request: Request, db: DbSession = Depends(get_db), user: User =
               for digest, names in names_by_digest.items()}
     return render_page(
         request, "infra_images.html",
-        {**inventory, "counts": open_counts_by_digest(db, digests), "owners": owners, "running": running_counts(db, digests, scope)},
+        {**inventory, **bulk_context(db, user, request.query_params), "counts": open_counts_by_digest(db, digests), "owners": owners, "running": running_counts(db, digests, scope)},
         user=user,
     )
 

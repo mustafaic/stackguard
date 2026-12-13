@@ -1,9 +1,14 @@
 """Transactional, panel-only removal. Source systems and shared image names stay intact."""
+import datetime as dt
+
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from core.access import KIND_REPO, delete_resource_owners
+from core.image_model import resolve_for_removed_host
+from core.image_usage import digests_in_use
+from core.access import KIND_HOST, KIND_REPO, delete_resource_owners
 from core.models import (
+    CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, RawCollection,
     ComponentSnapshot, Finding, FindingEvent, FindingSource, GithubConnectionRepo, Image,
     ImageFinding, ImageFindingEvent, ImageInstance, Job, ManifestDependency, RepoCredential,
     RepoImageRef, RepoOnboardingRequest, RepoRef, Repository, ScanRun, ScanTrigger,
@@ -51,3 +56,34 @@ def remove_image(db: Session, image: Image) -> dict:
     db.execute(update(ImageInstance).where(ImageInstance.held_digest == digest).values(held_digest=None))
     db.delete(image)
     return {"findings_removed": count}
+
+
+def remove_host(db: Session, host: Host) -> dict | None:
+    host_id = host.id
+    jobs = db.scalars(select(CollectionJob.status).where(CollectionJob.host_id == host_id,
+                      CollectionJob.status.in_(("pending", "running"))).with_for_update()).all()
+    if "running" in jobs:
+        return None
+    detail = {"hostname": host.hostname, "ip": host.ip}
+    db.execute(delete(ScanRun).where(ScanRun.run_type == "host_scan", ScanRun.details["host_id"].astext == str(host_id)))
+    scan_ids = db.execute(select(HostScan.id).where(HostScan.host_id == host_id)).scalars().all()
+    finding_ids = db.execute(select(HostFinding.id).where(HostFinding.host_id == host_id)).scalars().all()
+    if finding_ids:
+        db.query(HostFindingEvent).filter(HostFindingEvent.finding_id.in_(finding_ids)).delete(synchronize_session=False)
+        db.query(HostFinding).filter(HostFinding.host_id == host_id).delete(synchronize_session=False)
+    if scan_ids:
+        db.query(HostScan).filter(HostScan.host_id == host_id).delete(synchronize_session=False)
+    job_ids = db.execute(select(CollectionJob.id).where(CollectionJob.host_id == host_id)).scalars().all()
+    if job_ids:
+        db.query(RawCollection).filter(RawCollection.job_id.in_(job_ids)).delete(synchronize_session=False)
+        db.query(CollectionJob).filter(CollectionJob.host_id == host_id).delete(synchronize_session=False)
+    used = db.execute(
+        select(ImageInstance.platform_digest, ImageInstance.held_digest).where(ImageInstance.host_id == host_id)
+    ).all()
+    db.query(ImageInstance).filter(ImageInstance.host_id == host_id).delete(synchronize_session=False)
+    db.flush()
+    orphaned = {d for row in used for d in row if d} - digests_in_use(db)
+    detail["image_findings_closed"] = resolve_for_removed_host(db, orphaned)
+    detail["owners_removed"] = delete_resource_owners(db, KIND_HOST, host_id)
+    db.delete(host)
+    return detail

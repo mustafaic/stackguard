@@ -74,7 +74,7 @@ document.addEventListener('DOMContentLoaded', function () {
   document.addEventListener('input', markDirty);
 
   function typing() {
-    if (dirty) return true;
+    if (dirty || document.querySelector('[data-asset-select]:checked')) return true;
     if (document.querySelector('dialog[open]')) return true;
     var active = document.activeElement;
     return !!(active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
@@ -104,14 +104,16 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   function swap(doc) {
+    var incoming = new Map();
+    doc.querySelectorAll('[data-live]').forEach(function (node) {
+      incoming.set(node.dataset.live, node);
+    });
     document.querySelectorAll('[data-live]').forEach(function (node) {
-      var key = node.getAttribute('data-live');
-      var fresh = doc.querySelector('[data-live="' + (window.CSS && CSS.escape ? CSS.escape(key) : key) + '"]');
+      var fresh = incoming.get(node.dataset.live);
       if (!fresh || fresh.innerHTML === node.innerHTML) return;
       node.innerHTML = fresh.innerHTML;
-      node.classList.remove('is-updated');
-      void node.offsetWidth; // animasyonu yeniden baslat
       node.classList.add('is-updated');
+      node.onanimationend = function () { node.classList.remove('is-updated'); };
     });
   }
 

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% from "_macros.html" import asset_delete, assets_nav, confirm_action, connection_status %}
+{% from "_macros.html" import section_pages, asset_delete, assets_nav, confirm_action, connection_status %}
+{% from "_asset_bulk.html" import asset_check, bulk_tools with context %}
 {% block content %}
 <div class="page-header"><h1>{{ _("Tüm varlıklar") if user.role == "admin" else _("Erişebildiğiniz varlıklar") }}</h1></div>
 {{ assets_nav("/repositories") }}
@@ -135,8 +136,22 @@
   {% if scan_policy.mode == "scheduled" and scan_policy.next %} · {{ _("Sonraki kontrol:") }} {{ scan_policy.next | when }}{% endif %}
   · <a href="/schedule#repo-policy">{{ _("Tarama planı") }}</a>
 </p>
+<div id="repo-list">
+<form method="get" action="/repositories#repo-list" class="filter-bar">
+  <label for="repo-query">{{ _("Repo ara") }}</label>
+  <input id="repo-query" type="search" name="q" value="{{ q }}">
+  <label for="repo-size">{{ _("Sayfa başına") }}</label>
+  <select id="repo-size" name="size">
+    {% for size in (25, 50, 100) %}<option value="{{ size }}"{% if size == repo_page.size %} selected{% endif %}>{{ size }}</option>{% endfor %}
+  </select>
+  <button class="btn" type="submit">{{ _("Uygula") }}</button>
+  {% if q %}<a href="/repositories?size={{ repo_page.size }}#repo-list">{{ _("Aramayı temizle") }}</a>{% endif %}
+</form>
+{{ section_pages(repo_page, "repo-list", _("Repolar")) }}
+</div>
+{% if user.role == "admin" and repos %}{{ bulk_tools("repo") }}{% endif %}
 <div class="table-wrap" id="repo-table"{% if auto_refresh %} data-auto-refresh="3" data-live-done="{{ _('Arka plandaki taramalar tamamlandı; tablo güncellendi.') }}"{% endif %}>
-<table data-responsive>
+<table class="mobile-rows">
   <thead>
     <tr>
       <th class="col-num">#</th>
@@ -153,17 +168,19 @@
   <tbody>
     {% for r in repos %}
     <tr>
-      <td class="col-num">{{ loop.index }}</td>
-      <td>{{ r.full_name }}</td>
-      <td class="asset-owners" data-live="repo-owners-{{ r.github_repo_id }}">{{ owners.get(r.github_repo_id | string, []) | join(", ") or "—" }}</td>
-      <td>
+      <td class="col-num">{{ repo_page.offset + loop.index }}</td>
+      <td class="mobile-title">{% if user.role == "admin" %}{{ asset_check(r.github_repo_id, r.full_name) }}{% endif %}{{ r.full_name }}
+        <span class="repo-meta muted">{{ r.visibility }} · {{ _("Varsayılan dal") }} {{ r.default_branch }}</span>
+      </td>
+      <td data-label="{{ _('Sorumlular') }}" class="asset-owners" data-live="repo-owners-{{ r.github_repo_id }}">{{ owners.get(r.github_repo_id | string, []) | join(", ") or "—" }}</td>
+      <td data-label="{{ _('Kaynak') }}">
         {% if r.discovered_via == "connection" %}<span class="badge badge-neutral" title="{{ _('GitHub bağlantısıyla eklendi') }}">{{ connection_names.get(r.connection_id) or _("Bağlantı (silinmiş)") }}</span>
         {% elif r.discovered_via == "manual_pat" %}<span class="badge badge-neutral" title="{{ _('Eski yöntemle tek bir token ile eklendi. Aynı token ile bir GitHub bağlantısı kurup bu repoyu seçerseniz repo bağlantıya taşınır.') }}">{{ _("Manuel (PAT)") }}</span>
         {% else %}<span class="badge badge-neutral" title="{{ _('GitHub App org-wide keşfi') }}">{{ _("GitHub App") }}</span>{% endif %}
       </td>
-      <td>{{ r.visibility }}</td>
-      <td>{{ r.default_branch }}</td>
-      <td data-live="repo-status-{{ r.github_repo_id }}">
+      <td data-label="{{ _('Görünürlük') }}">{{ r.visibility }}</td>
+      <td data-label="{{ _('Varsayılan dal') }}">{{ r.default_branch }}</td>
+      <td data-label="{{ _('Tarama durumu') }}" data-live="repo-status-{{ r.github_repo_id }}">
         {# Tarama politikasi + canli tarama durumu AYNI konuya ait -- ayri
            sutunlara dagitmak yerine tek bir dikey yiginda. #}
         <div class="cell-stack">
@@ -192,11 +209,12 @@
           {% endif %}
         </div>
       </td>
-      <td data-live="repo-open-{{ r.github_repo_id }}">{% set n = trigger_status.get(r.github_repo_id, {}).get("open_findings", 0) %}{% if n %}<a href="/findings?repo={{ r.github_repo_id }}&amp;view=all" title="{{ _('Bu reponun tüm açık bulguları') }}"><strong>{{ n | num }}</strong></a>{% else %}<span class="muted">0</span>{% endif %}</td>
+      <td data-label="{{ _('Açık bulgu') }}" data-live="repo-open-{{ r.github_repo_id }}">{% set n = trigger_status.get(r.github_repo_id, {}).get("open_findings", 0) %}{% if n %}<a href="/findings?repo={{ r.github_repo_id }}&amp;view=all" title="{{ _('Bu reponun tüm açık bulguları') }}"><strong>{{ n | num }}</strong></a>{% else %}<span class="muted">0</span>{% endif %}</td>
       <td class="cell-actions">
         <div class="row-actions">
           {% if can_trigger and r.is_active and not r.scan_excluded %}
           <form method="post" action="/repositories/{{ r.github_repo_id }}/trigger" class="inline">
+            <input type="hidden" name="next" value="{{ url_with(page=repo_page.number, checked=r.github_repo_id, delete_busy=none) }}#repo-list">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button class="btn" type="submit" title="{{ _('Yeni commit olmasa da bağımlılıklar en güncel açık verisiyle yeniden eşleştirilir ve secret taraması yapılır') }}">{{ _("Şimdi tara") }}</button>
           </form>
@@ -205,6 +223,7 @@
           {% if r.scan_excluded %}
           <form method="post" action="/repositories/{{ r.github_repo_id }}/unexclude" class="inline" data-confirm="{{ _('Taramaya yeniden dahil edilsin mi?') }}" data-confirm-body="{{ _('Bir sonraki tarama turunda yeniden taranır ve bulguları güncellenir.') }}" data-confirm-label="{{ _('Dahil et') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="next" value="{{ url_with(page=repo_page.number, checked=none, delete_busy=none) }}#repo-list">
             <button class="btn" type="submit">{{ _("Taramaya dahil et") }}</button>
           </form>
           {% endif %}
@@ -233,6 +252,7 @@
                    title=_("Bu repo taramadan çıkarılsın mı?"),
                    body=_("%(repo)s bundan sonra taranmaz; mevcut bulguları listede kalır ama güncellenmez. Gerekçe denetim kaydına yazılır.", repo=r.full_name),
                    confirm_label=_("Hariç tut")) %}
+                <input type="hidden" name="next" value="{{ url_with(page=repo_page.number, checked=none, delete_busy=none) }}#repo-list">
                 <label for="exclude-reason-{{ r.github_repo_id }}">{{ _("Gerekçe (zorunlu)") }}</label>
                 <input type="text" id="exclude-reason-{{ r.github_repo_id }}" name="reason"
                        placeholder="{{ _('örn. arşivlendi, artık geliştirilmiyor') }}" required>
@@ -256,9 +276,10 @@
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="9">{{ _("Henüz keşfedilmiş repo yok.") }}{% if user.role == "admin" %} {{ _("Yukarıdan bir GitHub bağlantısı ekleyerek başlayın.") }}{% endif %}</td></tr>
+    <tr><td colspan="9">{% if q %}{{ _("Aramayla eşleşen repo yok.") }}{% else %}{{ _("Henüz keşfedilmiş repo yok.") }}{% if user.role == "admin" %} {{ _("Yukarıdan bir GitHub bağlantısı ekleyerek başlayın.") }}{% endif %}{% endif %}</td></tr>
     {% endfor %}
   </tbody>
 </table>
 </div>
+{% if repo_page.total > repo_page.size %}{{ section_pages(repo_page, "repo-list", _("Repolar")) }}{% endif %}
 {% endblock %}

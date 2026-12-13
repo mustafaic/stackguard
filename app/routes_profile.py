@@ -89,22 +89,22 @@ def _resource_links(db, keys) -> dict:
 
 
 def _profile(request, db, user, target, *, error=None, saved=False, entered=None):
-    scope = scope_for_user(db, user)
+    self_view = user.id == target.id
+    can_follow = self_view or user.role == "admin"
     keys = owned_keys(db, target.id)
-    if not scope.unrestricted and target.id != user.id:
-        visible = owned_keys(db, user.id)
-        keys = {kind: values & visible[kind] for kind, values in keys.items()}
     repos = []
     if target.github_login:
-        repos = db.execute(
+        # Other members' public summaries contain names and counts only.
+        query = (
             select(Repository.github_repo_id, Repository.full_name, RepoContributor.contributions)
             .join(RepoContributor, RepoContributor.repo_id == Repository.github_repo_id)
-            .where(func.lower(RepoContributor.login) == target.github_login.lower(),
-                   scope.repo_clause(Repository.github_repo_id))
-            .order_by(RepoContributor.contributions.desc(), Repository.full_name).limit(10)
-        ).all()
+            .where(func.lower(RepoContributor.login) == target.github_login.lower())
+        )
+        if self_view:
+            query = query.where(scope_for_user(db, user).clause(Repository))
+        repos = db.execute(query.order_by(RepoContributor.contributions.desc(), Repository.full_name).limit(10)).all()
     return render_page(request, "profile.html", {
-        "target": target, "self_view": user.id == target.id, "resources": _resource_links(db, keys),
+        "target": target, "self_view": self_view, "can_follow": can_follow, "resources": _resource_links(db, keys),
         "repos": repos, "entered": entered or target, "flash_error": error,
         "flash_ok": _("Değişiklikler kaydedildi.") if saved else None,
     }, user=user, status_code=400 if error else 200)

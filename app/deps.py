@@ -53,7 +53,7 @@ def url_with(**changes: Any) -> str:
     request = _current_request.get()
     if request is None:
         return "?" + urlencode({k: v for k, v in changes.items() if v not in (None, "")})
-    params = {k: v for k, v in request.query_params.items()}
+    params = {k: v for k, v in request.query_params.items() if k not in ("bulk_count", "bulk_error")}
     if "page" not in changes:
         params.pop("page", None)
     for key, value in changes.items():

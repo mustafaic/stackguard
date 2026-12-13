@@ -454,6 +454,7 @@ def test_directory_respects_resource_scope_and_profile_privacy(db):
     _assign(db, alice, mine)
     set_owned(db, bob.id, KIND_REPO, ["1", "2"])
     set_owned(db, bob.id, KIND_HOST, [str(other)])
+    set_owned(db, bob.id, KIND_IMAGE, ["reg.corp/team/api"])
     db.add_all([RepoContributor(repo_id=1, login="bob-dev", contributions=1),
                 RepoContributor(repo_id=2, login="BOB-dev", contributions=42)])
     db.commit()
@@ -463,12 +464,16 @@ def test_directory_respects_resource_scope_and_profile_privacy(db):
     assert path in directory and "bob@corp.example" not in directory and "new-user" not in directory
     page = client.get(path).text
     assert "acme/mine" in page and "1 commit" in page and "Bob-Dev" in page
-    for private in ("web-theirs", "acme/theirs", "42 commit", "bob@corp.example", "current_password"):
+    assert "web-theirs" in page and "acme/theirs" in page and "reg.corp/team/api" in page
+    assert page.index("42 commit") < page.index("1 commit")
+    for private in ("bob@corp.example", "current_password", 'href="/findings?repo=',
+                    'href="/infra/host-findings?host=', 'href="/infra/findings?image='):
         assert private not in page
     assert client.get(f"/users/{admin.id}/resources").status_code == 403
     assert client.get("/users/9999999/profile").status_code == 404
     page = _login("admin").get(path).text
     assert "bob@corp.example" in page and "web-theirs" in page
+    assert 'href="/findings?repo=2' in page and 'href="/infra/host-findings?host=' in page
     assert page.index("42 commit") < page.index("1 commit")
 
 
@@ -780,3 +785,95 @@ def test_user_identity_and_assignment_forms_save_independently(db):
     db.refresh(member)
     scope = scope_for_user(db, member)
     assert member.github_login == "demo" and scope.can_repo(2) and not scope.can_repo(1)
+
+
+def test_inventory_summary_pagination_and_filtered_access(db):
+    _user(db, "admin", "admin")
+    viewer = _user(db, "viewer")
+    mine, _ = _seed(db)
+    _assign(db, viewer, mine)
+    db.add(Image(digest="sha256:" + "4" * 64, status="pending"))
+    for i in range(3, 101):
+        db.add(Repository(github_repo_id=i, full_name=f"extra/repo-{i:03}", owner="extra",
+                          name=f"repo-{i:03}", default_branch="main", visibility="private"))
+    db.commit()
+    admin = _login("admin")
+    dashboard = admin.get("/")
+    assert dashboard.context["images"]["images"] == admin.get("/infra/images").context["images_total"] == 4
+    assert dashboard.context["images"]["scanned"] == 3
+    assert "Repo bağla" not in dashboard.text.split('id="summary-images"')[1].split("</section>")[0]
+    first = admin.get("/repositories").context
+    assert len(first["repos"]) == 25 and first["repo_page"].total == 100
+    assert len(admin.get("/repositories?size=100").context["repos"]) == 100
+    last = admin.get("/repositories?q=EXTRA&page=99").context
+    assert last["repo_page"].number == 4 and len(last["repos"]) == 23
+    assert admin.get("/repositories?q=%25").context["repo_page"].total == 0
+    other = _login("viewer")
+    assert other.get("/repositories?q=extra").context["repo_page"].total == 0
+    assert other.get("/").context["images"]["images"] == 2
+    for path in ("/repositories", "/infra/servers", "/infra/images"):
+        assert "data-asset-select" not in other.get(path).text
+
+
+def test_atomic_bulk_assets_and_authorization(db):
+    from core.access import owned_keys
+    from core.models import Job
+
+    admin = _user(db, "admin", "admin")
+    person = _user(db, "person")
+    inactive = _user(db, "inactive")
+    inactive.is_active = False
+    mine, theirs = _seed(db)
+    _assign(db, admin, mine)
+    client = _login("admin")
+    viewer = _login("person")
+    payload = {"action": "delete", "keys": ["1", "2"], "confirm_delete": "yes"}
+    assert client.post("/assets/repo/bulk", data=payload).status_code == 403
+    assert viewer.post("/assets/repo/bulk", data={**payload, "csrf_token": _csrf(viewer)}).status_code == 403
+    csrf = _csrf(client)
+
+    def apply(kind, keys, action, **params):
+        response = client.post(f"/assets/{kind}/bulk", data={
+            "csrf_token": csrf, "keys": keys, "action": action, **params,
+        }, follow_redirects=False)
+        assert response.status_code == 303
+        db.expire_all()
+        if "bulk_count" in response.headers["location"]:
+            assert "flash-ok" in client.get(response.headers["location"]).text
+        return response.headers["location"]
+
+    repos = ["1", "2"]
+    hosts = [str(mine), str(theirs)]
+    images = [D_OWN, D_HOST]
+    names = ["reg.corp/team/api", "reg.corp/infra/redis"]
+    assert "bulk_error" in apply("repo", repos, "delete")
+    assert "bulk_error" in apply("repo", ["1", "9999"], "delete", confirm_delete="yes")
+    assert "bulk_error" in apply("repo", repos, "assign", owner_id=inactive.id)
+    assert "bulk_error" in apply("image", images, "assign", owner_id=person.id, image_names=names[::-1])
+    assert not any(owned_keys(db, person.id).values())
+    for kind, keys in (("repo", repos), ("host", hosts), ("image", images)):
+        extra = {"image_names": names} if kind == "image" else {}
+        assert "bulk_count=2" in apply(kind, keys, "assign", owner_id=person.id, **extra)
+        assert owned_keys(db, person.id)[kind] == set(names if kind == "image" else keys)
+        assert len(owned_keys(db, admin.id)[kind]) == 1
+        assert "bulk_error" in apply(kind, keys, "exclude", reason="  ")
+        assert "bulk_count=2" in apply(kind, keys, "exclude", reason="Testing")
+        model = {"repo": Repository, "host": Host, "image": Image}[kind]
+        assets = [db.get(model, k if kind == "image" else int(k)) for k in keys]
+        assert all(not a.enabled if kind == "host" else a.scan_excluded for a in assets)
+        assert "bulk_count=2" in apply(kind, keys, "include")
+        assert all(a.enabled if kind == "host" else not a.scan_excluded for a in assets)
+
+    job = Job(repo_id=2, job_type="repo_check", status="running", idempotency_key="bulk-busy")
+    db.add(job)
+    db.commit()
+    assert "bulk_error=busy" in apply("repo", repos, "delete", confirm_delete="yes")
+    assert db.get(Repository, 1) and db.get(Repository, 2)
+    assert db.scalar(select(Finding).where(Finding.repo_id == 1))
+    assert not db.scalar(select(AuditLog).where(AuditLog.action == "repository_deleted"))
+    job.status = "done"
+    db.commit()
+    for kind, keys in (("repo", repos), ("host", hosts), ("image", images)):
+        assert "bulk_count=2" in apply(kind, keys, "delete", confirm_delete="yes")
+    assert not db.scalar(select(Repository)) and not db.scalar(select(Host))
+    assert db.get(Image, D_OTHER) and not db.get(Image, D_HOST) and not db.get(Image, D_OWN)

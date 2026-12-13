@@ -70,19 +70,19 @@
     {% if items %}
     <details class="disclosure" {% if items | length <= 5 %}open{% endif %}>
       <summary>{{ label }} <span class="muted">({{ items | length }})</span></summary>
-      {% for item in items %}<div class="profile-entry">{% if item.href %}<a href="{{ item.href }}">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %}</div>{% endfor %}
+      {% for item in items %}<div class="profile-entry">{% if can_follow and item.href %}<a href="{{ item.href }}">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %}</div>{% endfor %}
     </details>
     {% else %}
     {#- Bos grup: ok yok, tiklanmaz (acilacak icerik yok). -#}
     <div class="disclosure-empty">{{ label }} <span class="muted">(0)</span></div>
     {% endif %}
     {% endfor %}
-    {% if user.role != "admin" %}<p class="hint">{{ _("Yalnızca erişebildiğiniz kaynaklar gösterilir.") }}</p>{% endif %}
+    {% if not can_follow %}<p class="hint">{{ _("Bu profilde kaynak adları ve katkılar yalnızca görüntülenebilir.") }}</p>{% endif %}
   </section>
   <section class="card">
     <h2>{{ _("En çok katkı sağladığınız repolar") if self_view else _("En çok katkı sağladığı repolar") }}</h2>
     {% for r in repos %}
-    <div class="profile-entry"><a href="/findings?repo={{ r.github_repo_id }}&amp;view=all">{{ r.full_name }}</a>
+    <div class="profile-entry">{% if can_follow %}<a href="/findings?repo={{ r.github_repo_id }}&amp;view=all">{{ r.full_name }}</a>{% else %}<span>{{ r.full_name }}</span>{% endif %}
       <span class="nowrap">{{ _("%(n)s commit", n=r.contributions | num) }}</span></div>
     {% else %}
     <p class="muted">{% if target.github_login %}{{ _("Eşleşen GitHub hesabının katkı verdiği taranmış repo henüz yok.") }}

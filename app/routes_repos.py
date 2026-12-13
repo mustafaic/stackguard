@@ -27,10 +27,12 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.i18n import N_, gettext as _, safe_next
+from app.routes_asset_bulk import bulk_context
 from app.asset_deletion import remove_repo
 from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import get_db, render_page, require_admin, require_user
+from app.pagination import Page
 from app.time_display import utc_hour_to_local
 from core.backup_crypto import encrypt_bytes, load_fernet_key
 from core.access import KIND_REPO, owner_names_by_key, scope_for_user
@@ -61,16 +63,17 @@ def _trigger_status_by_repo(db: DbSession, repo_ids: list[int]) -> dict[int, dic
     if not repo_ids:
         return {}
     status: dict[int, dict] = {}
-    recent_triggers = db.execute(
-        select(ScanTrigger).where(ScanTrigger.repo_id.in_(repo_ids)).order_by(ScanTrigger.created_at.desc()).limit(500)
-    ).scalars().all()
-    for trig in recent_triggers:
-        if trig.repo_id not in status:
-            status[trig.repo_id] = {
-                "last_trigger_at": trig.created_at,
-                "queued": trig.consumed_at is None,
-                "manual": trig.source == "manual",
-            }
+    recent_triggers = (
+        select(ScanTrigger.repo_id, ScanTrigger.created_at, ScanTrigger.consumed_at, ScanTrigger.source)
+        .where(ScanTrigger.repo_id.in_(repo_ids)).distinct(ScanTrigger.repo_id)
+        .order_by(ScanTrigger.repo_id, ScanTrigger.created_at.desc(), ScanTrigger.id.desc())
+    )
+    for trig in db.execute(recent_triggers):
+        status[trig.repo_id] = {
+            "last_trigger_at": trig.created_at,
+            "queued": trig.consumed_at is None,
+            "manual": trig.source == "manual",
+        }
     active_jobs = db.execute(
         select(Job.repo_id).where(Job.repo_id.in_(repo_ids), Job.status.in_(["pending", "running"]))
     ).scalars().all()
@@ -79,14 +82,16 @@ def _trigger_status_by_repo(db: DbSession, repo_ids: list[int]) -> dict[int, dic
     latest_check_ids = (
         select(func.max(Job.id)).where(Job.repo_id.in_(repo_ids), Job.job_type == "repo_check").group_by(Job.repo_id)
     )
-    for job in db.execute(select(Job).where(Job.id.in_(latest_check_ids))).scalars():
+    for job in db.execute(select(Job.repo_id, Job.status, Job.attempts, Job.max_attempts)
+                          .where(Job.id.in_(latest_check_ids))):
         if job.status == "failed" and job.attempts >= job.max_attempts:
             status.setdefault(job.repo_id, {})["failed"] = True
     latest_run_ids = (
         select(func.max(ScanRun.id)).where(ScanRun.repo_id.in_(repo_ids), ScanRun.run_type == "extraction")
         .group_by(ScanRun.repo_id)
     )
-    for run in db.execute(select(ScanRun).where(ScanRun.id.in_(latest_run_ids))).scalars():
+    for run in db.execute(select(ScanRun.repo_id, ScanRun.started_at, ScanRun.status)
+                          .where(ScanRun.id.in_(latest_run_ids))):
         entry = status.setdefault(run.repo_id, {})
         entry["last_run"] = run
         trig_at = entry.get("last_trigger_at")
@@ -174,10 +179,19 @@ def _scan_policy_summary(db: DbSession, now: dt.datetime) -> dict:
     }
 
 
-def _repositories_context(db: DbSession, user: User) -> dict:
+def _repositories_context(db: DbSession, user: User, params=None) -> dict:
     scope = scope_for_user(db, user)
     now = dt.datetime.now(dt.timezone.utc)
-    repos = db.execute(select(Repository).where(scope.clause(Repository)).order_by(Repository.full_name)).scalars().all()
+    params = params or {}
+    q = params.get("q", "").strip()
+    size = {"50": 50, "100": 100}.get(params.get("size"), 25)
+    filters = [scope.clause(Repository)]
+    if q:
+        filters.append(Repository.full_name.icontains(q, autoescape=True))
+    total = db.scalar(select(func.count()).select_from(Repository).where(*filters))
+    page = Page.from_params(params, "page", total, size=size)
+    repos = db.scalars(page.apply(select(Repository).where(*filters)
+                                  .order_by(Repository.full_name, Repository.github_repo_id))).all()
     viewer_trigger = {**DEFAULT_VIEWER_TRIGGER, **(get_setting(db, VIEWER_TRIGGER_KEY) or {})}
     can_trigger = user.role == "admin" or viewer_trigger.get("enabled", False)
     trigger_status = _trigger_status_by_repo(db, [r.github_repo_id for r in repos])
@@ -196,6 +210,8 @@ def _repositories_context(db: DbSession, user: User) -> dict:
     ).all()) if connection_ids else {}
     connection_pending = any(connection_busy(s["conn"]) for s in connections)
     return {
+        **bulk_context(db, user, params),
+        "repo_page": page, "q": q,
         "repos": repos, "owners": owner_names_by_key(db, KIND_REPO, (r.github_repo_id for r in repos)),
         "can_trigger": can_trigger, "trigger_status": trigger_status,
         "pending_requests": pending_requests, "manual_repo_ids": manual_repo_ids,
@@ -213,7 +229,7 @@ def _repositories_context(db: DbSession, user: User) -> dict:
 def list_repositories(
     request: Request, checked: Optional[int] = None, db: DbSession = Depends(get_db), user: User = Depends(require_user),
 ):
-    context = _repositories_context(db, user)
+    context = _repositories_context(db, user, request.query_params)
     if request.query_params.get("delete_busy"):
         context["flash_error"] = _("Tarama sürüyor. Silmek için taramanın bitmesini bekleyin.")
     if checked is not None:
@@ -322,6 +338,7 @@ def remove_repository_credential(
 @router.post("/repositories/{repo_id}/trigger")
 def trigger_repository(
     repo_id: int,
+    next: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_user),
     _csrf: None = Depends(require_csrf),
@@ -349,7 +366,7 @@ def trigger_repository(
 
     db.add(ScanTrigger(repo_id=repo_id, source="manual", note=f"panel:{user.username}"))
     record_audit(db, user, "repo_manual_trigger", "repository", str(repo_id))
-    return RedirectResponse(f"/repositories?checked={repo_id}", status_code=303)
+    return RedirectResponse(safe_next(next) if next else f"/repositories?checked={repo_id}", status_code=303)
 
 
 @router.post("/repositories/{repo_id}/exclude")

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% from "_macros.html" import asset_delete, assets_nav, confirm_action %}
+{% from "_macros.html" import section_pages, asset_delete, assets_nav, confirm_action %}
+{% from "_asset_bulk.html" import asset_check, bulk_tools with context %}
 {% block content %}
 <div class="page-header">
   <h1>{{ _("Tüm varlıklar") if user.role == "admin" else _("Erişebildiğiniz varlıklar") }}</h1>
@@ -38,6 +39,8 @@
 </div>
 {% endif %}
 
+<div id="host-list">{{ section_pages(host_page, "host-list", _("Sunucular")) }}</div>
+{% if user.role == "admin" and hosts %}{{ bulk_tools("host") }}{% endif %}
 <div class="table-wrap">
 <table data-responsive>
   <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("Sorumlular") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("İşletim sistemi") }}</th><th>{{ _("Son toplama") }}</th><th>{{ _("Açık bulgu") }}</th><th title="{{ _('CVSS 7 ve üzeri, yayınlanmış yaması olan açık bulgular') }}">{{ _("Aksiyon alınabilir") }}</th><th>{{ _("Durum") }}</th>{% if user.role == "admin" %}<th><span class="visually-hidden">{{ _("İşlemler") }}</span></th>{% endif %}</tr></thead>
@@ -45,8 +48,8 @@
     {% for h in hosts %}
     {% set c = counts.get(h.id) %}
     <tr class="row-link" data-href="/infra/servers/{{ h.id }}">
-      <td class="col-num">{{ loop.index }}</td>
-      <td><a class="row-link-target" href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a><div class="muted">{{ h.ip }}</div></td>
+      <td class="col-num">{{ host_page.offset + loop.index }}</td>
+      <td>{% if user.role == "admin" %}{{ asset_check(h.id, h.hostname ~ " · " ~ h.ip) }}{% endif %}<a class="row-link-target" href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a><div class="muted">{{ h.ip }}</div></td>
       <td class="asset-owners">{{ owners.get(h.id | string, []) | join(", ") or "—" }}</td>
       <td><span class="badge {% if h.environment == 'prod' %}badge-warning{% else %}badge-neutral{% endif %}">{{ h.environment }}</span></td>
       <td>{% if h.os_id %}{{ h.os_pretty or h.os_id }}{% if h.eosl or eol.get(h.id) == 'eol' %} <span class="badge badge-warning" title="{{ _('İşletim sistemi destek ömrünü doldurmuş: bu host için sonuçlar güvenilir değil') }}">{{ _("EOL") }}</span>{% elif eol.get(h.id) == 'unknown' %} <span class="badge badge-warning">{{ _("EOL_UNKNOWN") }}</span>{% endif %}{% else %}<span class="muted">{{ _("bilinmiyor") }}</span>{% endif %}</td>

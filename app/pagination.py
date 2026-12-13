@@ -11,13 +11,13 @@ class Page:
     size: int = 100
 
     @classmethod
-    def from_params(cls, params, key, total):
+    def from_params(cls, params, key, total, *, size=100):
         try:
             requested = int(params.get(key, 1))
         except (ValueError, TypeError):
             requested = 1
-        last = max(1, (total + cls.size - 1) // cls.size)
-        return cls(total, min(last, max(1, requested)), key)
+        last = max(1, (total + size - 1) // size)
+        return cls(total, min(last, max(1, requested)), key, size)
 
     @property
     def offset(self):
