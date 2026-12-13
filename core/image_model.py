@@ -171,7 +171,7 @@ def ingest_asset_findings(
             session.flush()
             session.add(event_model(
                 finding_id=row.id, event_type="CREATED", to_status=STATUS_OPEN,
-                reason="baseline" if is_baseline else "new_finding",
+                reason="baseline" if is_baseline else "new_finding", scan_run_id=scan_run_id,
             ))
             by_key[(group, v.vuln_id)] = row
             by_group.setdefault(group, []).append(row)
@@ -198,7 +198,7 @@ def ingest_asset_findings(
         if row.lifecycle_status == STATUS_RESOLVED:
             session.add(event_model(
                 finding_id=row.id, event_type="REOPENED", from_status=STATUS_RESOLVED, to_status=STATUS_REOPENED,
-                reason="seen_again",
+                reason="seen_again", scan_run_id=scan_run_id,
             ))
             row.lifecycle_status, row.resolved_at, row.resolved_reason = STATUS_REOPENED, None, None
             stats.reopened += 1
@@ -214,7 +214,7 @@ def ingest_asset_findings(
                 continue
             session.add(event_model(
                 finding_id=row.id, event_type="RESOLVED", from_status=row.lifecycle_status, to_status=STATUS_RESOLVED,
-                reason=REASON_NOT_PRESENT,
+                reason=REASON_NOT_PRESENT, scan_run_id=scan_run_id,
             ))
             row.lifecycle_status, row.resolved_at, row.resolved_reason = STATUS_RESOLVED, now, REASON_NOT_PRESENT
             row.last_scan_run_id = scan_run_id

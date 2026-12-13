@@ -32,7 +32,7 @@ from univers.versions import PypiVersion, SemverVersion
 
 from adapters.osv_scanner import NormalizedVulnerability
 from core.finding_model import (
-    FIX_UNKNOWN, NEEDS_REVIEW, BuiltFinding, FixRecommendation, SeverityResult, compute_severity,
+    FIX_UNKNOWN, MANIFEST_REASON_PREFIX as REASON_PREFIX, NEEDS_REVIEW, BuiltFinding, FixRecommendation, SeverityResult, compute_severity,
     ingest_lockfile_findings, normalize_name_for_ecosystem,
 )
 from core.manifest_parser import _normalize_pep440_spec
@@ -41,7 +41,6 @@ from core.models import DEFAULT_REF, Finding, ManifestDependency, ScanRun
 LOG = logging.getLogger(__name__)
 
 OVERLAP, NONE, UNDETERMINED = "overlap", "none", "undetermined"
-REASON_PREFIX = "POSSIBLY_AFFECTED_MANIFEST"
 
 _ECOSYSTEM_CLASSES = {
     "npm": (NpmVersionRange, SemverVersion),
@@ -187,6 +186,7 @@ class ManifestMatchStats:
     undetermined: int = 0
     findings_created: int = 0
     resolved: int = 0
+    reopened: int = 0
 
 
 def run_manifest_match(session: Session, db_cache_dir: Path, db_is_fresh: bool) -> Tuple[ScanRun, ManifestMatchStats]:
@@ -251,14 +251,17 @@ def run_manifest_match(session: Session, db_cache_dir: Path, db_is_fresh: bool) 
         unique = {(b.purl, b.version, b.canonical_vulnerability_id): b for b in built}
         for b in unique.values():
             b.lockfile_path = path
-        s, created = ingest_lockfile_findings(session, repo_id, path, run.id, ingest_status, list(unique.values()), False, ref=ref)
+        s, created = ingest_lockfile_findings(
+            session, repo_id, path, run.id, ingest_status, list(unique.values()), False, ref=ref, manifest=True,
+        )
         stats.findings_created += s["created"]
         stats.resolved += s["resolved"]
+        stats.reopened += s["reopened"]
     stats.manifests = len(per_manifest)
     run.status = "success" if not failed else "needs_review"
     run.details = {"manifests": stats.manifests, "dependencies": stats.dependencies, "overlap": stats.overlap,
                    "undetermined": stats.undetermined, "created": stats.findings_created, "resolved": stats.resolved,
-                   "db_fresh": db_is_fresh}
+                   "reopened": stats.reopened, "db_fresh": db_is_fresh}
     run.finished_at = dt.datetime.now(dt.timezone.utc)
     return run, stats
 

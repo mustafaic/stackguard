@@ -163,11 +163,12 @@ document.addEventListener('DOMContentLoaded', function () {
   // Scroll over the heading or controls should move the list, never the page below.
   picker.addEventListener('wheel', function (event) {
     var list = content.querySelector('.check-list');
-    if (!list || event.ctrlKey || !event.deltaY || list.contains(event.target) || event.target === picker) return;
-    if (picker.scrollHeight > picker.clientHeight || event.target.scrollHeight > event.target.clientHeight) return;
+    if (!list || event.ctrlKey || !event.deltaY || event.target === picker) return;
+    var scroller = list.scrollHeight > list.clientHeight ? list : content.querySelector('.owner-fields');
+    if (scroller.contains(event.target) || scroller.scrollHeight <= scroller.clientHeight) return;
     event.preventDefault();
-    var unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientHeight : 1;
-    list.scrollTop += event.deltaY * unit;
+    var unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1;
+    scroller.scrollTop += event.deltaY * unit;
   }, { passive: false });
   var latest = 0;
   document.addEventListener('click', async function (event) {

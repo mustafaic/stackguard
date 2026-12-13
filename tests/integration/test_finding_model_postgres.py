@@ -185,6 +185,7 @@ def test_finding_events_are_append_only_audit_trail(engine):
     with session_factory() as session:
         events = session.query(FindingEvent).order_by(FindingEvent.id).all()
     assert [e.event_type for e in events] == ["CREATED", "RESOLVED"]
+    assert [e.scan_run_id for e in events] == [run1, run2]
 
 
 def test_different_repos_do_not_resolve_each_others_findings(engine):

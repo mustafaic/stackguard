@@ -1,10 +1,6 @@
-"""Tarama gecmisi: `scan_runs` tablosunun repo/imaj/sunucu kategorilerine gore
-birlesik zaman cizelgesi gorunumu (kullanici istegi: ana sayfa "gecmise donuk
-tarama verisi yok" geri bildirimi). YENI BIR TABLO/MIGRATION YOK -- scan_runs
-zaten run_type/status/started_at/finished_at/details tasiyor, bu sadece sunum
-katmani. Satir bazinda severity dagilimi TUTULMUYOR (orchestrator sadece
-created/resolved/reopened/findings sayar, bkz. orchestrator/hosts.py::
-match_host_scan) -- icat etmek yerine var olan gercek veri kullanilir."""
+"""Repo, imaj ve sunucu taramalarının zaman çizelgesi ve özetleri.
+Bulgu bazındaki değişiklikler için bkz. app/scan_changes.py.
+"""
 
 from __future__ import annotations
 
@@ -18,7 +14,7 @@ from core.access import image_name_index
 from core.digest import image_labels
 from app.i18n import N_, gettext as _
 from core.access import AccessScope, FULL_ACCESS
-from core.models import CollectionJob, Host, Image, Job, Repository, ScanRun, ScanTrigger
+from core.models import CollectionJob, FindingEvent, Host, Image, Job, Repository, ScanRun, ScanTrigger
 
 CATEGORY_RUN_TYPES: dict[str, tuple[str, ...]] = {
     "repo": ("extraction", "immediate_match", "daily_match", "secret_scan"),
@@ -65,13 +61,22 @@ def annotate(db: DbSession, runs: list[ScanRun]) -> list[dict]:
         host_names = dict(rows)
     digests = {(run.details or {}).get("digest") for run in runs if run.run_type == "image_scan"}
     labels = image_labels(db, sorted(d for d in digests if isinstance(d, str) and d)) if digests else {}
+    legacy = [r.id for r in runs if r.scanner_name == "manifest-range" and "reopened" not in (r.details or {})]
+    reopened = {}
+    if legacy:
+        reopened = dict(db.execute(
+            select(FindingEvent.scan_run_id, func.count())
+            .where(FindingEvent.scan_run_id.in_(legacy), FindingEvent.event_type == "REOPENED")
+            .group_by(FindingEvent.scan_run_id)
+        ).all())
     out = []
     for run in runs:
         details = run.details or {}
         out.append({
             "run": run, "category": run_category(run.run_type), "target": _target_label(run, repo_names, host_names),
             "image_name": labels.get(details.get("digest")) if run.run_type == "image_scan" else None,
-            "created": details.get("created"), "resolved": details.get("resolved"), "reopened": details.get("reopened"),
+            "created": details.get("created"), "resolved": details.get("resolved"),
+            "reopened": details.get("reopened", reopened.get(run.id)),
             "findings": details.get("findings"),
         })
     return out

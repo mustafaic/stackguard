@@ -2052,5 +2052,18 @@
  "İmaj dağılımı": "Image breakdown",
  "Durum kodları": "Status codes",
  "Değerlendirilemedi": "Not assessed",
- "Destek süresi bitti": "End of life"
+ "Destek süresi bitti": "End of life",
+ "Yeni": "New",
+ "Kapandı": "Closed",
+ "Güncel durum": "Current status",
+ "Tüm değişiklikler": "All changes",
+ "Bağlı bulgular": "Linked findings",
+ "Bu taramada ilk kez bulunanlar": "First detected in this scan",
+ "Bu taramada kapananlar": "Closed in this scan",
+ "Bu taramada yeniden açılanlar": "Reopened in this scan",
+ "Bu taramadaki değişiklikler": "Changes in this scan",
+ "Yalnızca bu grubu göster": "Show only this group",
+ "Eski tarama aynı dosyadaki farklı bir tarama türüne ait bulguları da kapatmış. Bu kayıtlar açığın giderildiğini doğrulamaz.": "This older scan also closed findings from a different scan type for the same file. These records do not confirm a fix.",
+ "Tarama özetinde %(count)s bulgu var. Geçmiş kayıtlardan %(found)s tanesi doğrulanabildi.": "The scan reported %(count)s findings. The history confirms %(found)s of them.",
+ "Bu taramada bulgularda değişiklik olmadı.": "There were no changes to findings in this scan."
 }

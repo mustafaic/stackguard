@@ -79,7 +79,7 @@ def filter_local_date(query, column, value: str):
 
 def section_href(key, number):
     params = _current_request.get().query_params
-    return url_with(**{key: number, "page": params.get("page")})
+    return url_with(**{"page": params.get("page"), key: number})
 
 
 templates.env.globals["section_href"] = section_href

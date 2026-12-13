@@ -1,0 +1,102 @@
+"""Finding changes recorded by a scan, independent of the current finding status."""
+from sqlalchemy import func, select
+
+from app.pagination import Page
+from core.finding_model import MANIFEST_REASON_PREFIX
+from core.models import (
+    Finding, FindingEvent, FindingSource, HostFinding, HostFindingEvent, ImageFinding, ImageFindingEvent,
+    Repository, SecretFinding, SecretFindingEvent,
+)
+
+_TYPES = ("created", "resolved", "reopened")
+
+
+def _source(run):
+    details = run.details or {}
+    if run.run_type == "host_scan":
+        return HostFinding, HostFindingEvent, HostFinding.host_id == details.get("host_id"), "/infra/host-findings/"
+    if run.run_type == "image_scan":
+        return ImageFinding, ImageFindingEvent, ImageFinding.image_digest == details.get("digest"), "/infra/findings/"
+    if run.run_type == "secret_scan":
+        return SecretFinding, SecretFindingEvent, SecretFinding.repo_id == run.repo_id, "/secrets/"
+    target = Finding.repo_id == run.repo_id if run.repo_id is not None else run.run_type == "daily_match"
+    return Finding, FindingEvent, target, "/findings/"
+
+
+def _linked(model, run):
+    if model is Finding:
+        return model.id.in_(select(FindingSource.finding_id).where(FindingSource.scan_run_id == run.id))
+    return model.last_scan_run_id == run.id
+
+
+def _legacy(model, run, kind):
+    """Additional evidence for old runs if the event link could not be recovered."""
+    if kind == "resolved" and model is Finding:
+        return Finding.resolved_scan_run_id == run.id
+    if kind == "created" and model is Finding:
+        # The first source is inserted with the finding, later scans append sources.
+        first = (select(FindingSource.scan_run_id).where(FindingSource.finding_id == Finding.id)
+                 .order_by(FindingSource.id).limit(1).scalar_subquery())
+        return _linked(model, run) & (first == run.id)
+    if kind == "created" and run.finished_at:
+        return model.first_seen_at.between(run.started_at, run.finished_at)
+    if kind == "resolved" and model in (HostFinding, ImageFinding):
+        return _linked(model, run) & (model.resolved_reason == "not_present_in_latest_successful_scan")
+    return None
+
+
+def _change_query(db, run, model, event, base, kind, expected):
+    key = event.secret_finding_id if model is SecretFinding else event.finding_id
+    events = select(key).where(event.scan_run_id == run.id, event.event_type == kind.upper())
+    query = base.where(model.id.in_(events))
+    count = db.scalar(query.with_only_columns(func.count(model.id)))
+    if count >= expected:
+        return query, count
+    condition = _legacy(model, run, kind)
+    if condition is None:
+        return query, count
+    candidates = base.where(model.id.in_(events) | condition)
+    found = db.scalar(candidates.with_only_columns(func.count(model.id)))
+    # Time ranges alone are ambiguous if more than one scan contributed
+    # findings. Never silently add a larger batch than the recorded total.
+    if found > expected or (kind == "created" and model is not Finding and found != expected):
+        return query, count
+    return candidates, found
+
+
+def scan_findings(db, row, scope, params):
+    """Each group has its own page so new findings never crowd out closures."""
+    run = row["run"]
+    model, event, target, href = _source(run)
+    base = select(model).where(scope.clause(model), target)
+    expected = {key: row[key] for key in _TYPES if row[key]}
+    change = params.get("change")
+    if change == "linked" and model is not SecretFinding:
+        kinds = ["linked"]
+    elif change in expected:
+        kinds = [change]
+    else:
+        change = "all"
+        kinds = list(expected)
+    groups = []
+    for kind in kinds:
+        if kind == "linked":
+            query = base.where(_linked(model, run))
+            total = db.scalar(query.with_only_columns(func.count(model.id)))
+        else:
+            query, total = _change_query(db, run, model, event, base, kind, expected[kind])
+        page_key = f"{kind}_page" if change == "all" else "page"
+        page = Page.from_params(params, page_key, total)
+        items = db.scalars(page.apply(query.order_by(model.id))).all()
+        # Earlier matchers sometimes closed one another's findings for the same file.
+        cross_match = (kind == "resolved" and model is Finding and run.scanner_name in ("manifest-range", "osv-scanner")
+                       and any((f.needs_review_reason or "").startswith(MANIFEST_REASON_PREFIX)
+                               != (run.scanner_name == "manifest-range") for f in items))
+        groups.append(dict(kind=kind, findings=items, page=page, reported=expected.get(kind, total),
+                           cross_match=cross_match))
+    repos = {}
+    if model is Finding and run.repo_id is None and groups:
+        repo_ids = {f.repo_id for group in groups for f in group["findings"]}
+        repos = dict(db.execute(select(Repository.github_repo_id, Repository.full_name)
+                                .where(Repository.github_repo_id.in_(repo_ids))).all())
+    return dict(groups=groups, finding_href=href, change=change, repo_names=repos)

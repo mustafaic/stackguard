@@ -93,6 +93,28 @@ def test_overlap_and_undetermined_become_needs_review_never_verified_and_disjoin
     assert by_path["web/package.json"].needs_review_reason.endswith("undetermined")
 
 
+def test_matchers_only_close_their_own_findings_on_a_shared_path(engine, tmp_path):
+    from core.finding_model import ingest_lockfile_findings
+
+    _write_db(tmp_path, "npm", [_advisory("GHSA-aaaa-bbbb-cccc", "left-pad", "0", "2.0.0")])
+    with sessionmaker(bind=engine)() as s:
+        _dep(s, "left-pad", "^1.2.0")
+        exact = Finding(repo_id=1, lockfile_path="package.json", ecosystem="npm", package_name="other",
+                        purl="pkg:npm/other@1", version="1", canonical_vulnerability_id="CVE-2099-1234",
+                        verification_status="VERIFIED", lifecycle_status="OPEN")
+        s.add(exact)
+        s.commit()
+        _, stats = run_manifest_match(s, tmp_path, db_is_fresh=True)
+        assert stats.findings_created == 1 and stats.resolved == 0 and exact.lifecycle_status == "OPEN"
+        run = ScanRun(run_type="daily_match", scanner_name="osv-scanner", status="success")
+        s.add(run)
+        s.flush()
+        result, _ = ingest_lockfile_findings(s, 1, "package.json", run.id, "success", [], False)
+        assert result["resolved"] == 1 and exact.lifecycle_status == "RESOLVED"
+        _, stats = run_manifest_match(s, tmp_path, db_is_fresh=True)
+        assert stats.reopened == stats.resolved == 0
+
+
 def test_lifecycle_resolves_only_when_safe(engine, tmp_path):
     _write_db(tmp_path, "npm", [_advisory("GHSA-aaaa-bbbb-cccc", "left-pad", "0", "2.0.0")])
     sf = sessionmaker(bind=engine, future=True, expire_on_commit=False)

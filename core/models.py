@@ -356,6 +356,7 @@ class FindingEvent(Base):
 
     __tablename__ = "finding_events"
 
+    scan_run_id: Mapped[Optional[int]] = mapped_column(BigInteger, index=True)
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     finding_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     event_type: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -581,6 +582,7 @@ class SecretFindingEvent(Base):
 
     __tablename__ = "secret_finding_events"
 
+    scan_run_id: Mapped[Optional[int]] = mapped_column(BigInteger, index=True)
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     secret_finding_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     event_type: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -954,6 +956,7 @@ class ImageFinding(Base):
 class ImageFindingEvent(Base):
     __tablename__ = "image_finding_events"
 
+    scan_run_id: Mapped[Optional[int]] = mapped_column(BigInteger, index=True)
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     finding_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     event_type: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -1192,6 +1195,7 @@ class ImageInstance(Base):
 class HostFindingEvent(Base):
     __tablename__ = "host_finding_events"
 
+    scan_run_id: Mapped[Optional[int]] = mapped_column(BigInteger, index=True)
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     finding_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     event_type: Mapped[str] = mapped_column(String(50), nullable=False)

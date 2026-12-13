@@ -47,6 +47,7 @@ from core.lockfile_parser import (
 
 VERIFIED = "VERIFIED"
 NEEDS_REVIEW = "NEEDS_REVIEW"
+MANIFEST_REASON_PREFIX = "POSSIBLY_AFFECTED_MANIFEST"
 
 FIX_PATCH_AVAILABLE = "PATCH_AVAILABLE"
 FIX_NO_FIX_YET = "NO_FIX_YET"
@@ -239,6 +240,8 @@ def ingest_lockfile_findings(
     built_findings: List["BuiltFinding"],
     is_baseline: bool,
     ref: str = DEFAULT_REF,
+    *,
+    manifest: bool = False,
 ) -> Tuple[Dict[str, int], List[Finding]]:
     """Bir lockfile'in TUM bilesenlerinden uretilen BuiltFinding listesini
     upsert eder ve RESOLVED/REOPENED reconciliation'ini yapar.
@@ -304,7 +307,7 @@ def ingest_lockfile_findings(
             session.add(
                 FindingEvent(
                     finding_id=finding.id,
-                    event_type="CREATED",
+                    event_type="CREATED", scan_run_id=scan_run_id,
                     to_status=STATUS_OPEN,
                     reason="baseline" if is_baseline else "new_finding",
                 )
@@ -342,7 +345,7 @@ def ingest_lockfile_findings(
                 session.add(
                     FindingEvent(
                         finding_id=existing.id, event_type="REOPENED", from_status=from_status, to_status=STATUS_REOPENED,
-                        reason="component_vulnerability_seen_again",
+                        reason="component_vulnerability_seen_again", scan_run_id=scan_run_id,
                     )
                 )
                 stats["reopened"] += 1
@@ -371,6 +374,10 @@ def ingest_lockfile_findings(
             )
         ).scalars().all()
         for existing in stale_findings:
+            # The same file can supply exact versions and version ranges. Each
+            # matcher can only establish absence for the findings it owns.
+            if (existing.needs_review_reason or "").startswith(MANIFEST_REASON_PREFIX) != manifest:
+                continue
             key = (existing.purl, existing.version, existing.canonical_vulnerability_id)
             if key in current_keys:
                 continue
@@ -381,7 +388,7 @@ def ingest_lockfile_findings(
             session.add(
                 FindingEvent(
                     finding_id=existing.id, event_type="RESOLVED", from_status=from_status, to_status=STATUS_RESOLVED,
-                    reason="not_present_in_latest_successful_scan",
+                    reason="not_present_in_latest_successful_scan", scan_run_id=scan_run_id,
                 )
             )
             stats["resolved"] += 1

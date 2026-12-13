@@ -154,6 +154,25 @@ def _assign(db, user, mine_host):
 # --- kapsam cekirdegi ------------------------------------------------------------------------------------------
 
 
+def test_secret_scan_changes_are_scoped_and_never_include_secret_values(db):
+    from core.models import SecretFindingEvent
+
+    mine, _ = _seed(db)
+    user = _user(db, "scan-viewer")
+    _assign(db, user, mine)
+    run = ScanRun(run_type="secret_scan", repo_id=1, status="success", details={"created": 1})
+    db.add(run)
+    db.flush()
+    for finding in db.scalars(select(SecretFinding)):
+        # Even an incorrect event link must not bypass the target or access scope.
+        finding.secret_content_hash = "sensitive-hash-" + str(finding.id)
+        db.add(SecretFindingEvent(secret_finding_id=finding.id, scan_run_id=run.id, event_type="CREATED"))
+    db.commit()
+    page = _login(user.username).get(f"/scan-history/{run.id}?change=created").text
+    assert "mine.env" in page and "aws-key" in page and "/secrets/" in page
+    assert "theirs.env" not in page and "sensitive-hash" not in page
+
+
 def test_image_owner_name_strips_tag_and_digest():
     assert image_owner_name("reg.corp/team/api:1.2") == "reg.corp/team/api"
     assert image_owner_name(f"reg.corp:5000/team/api@{D_OWN}") == "reg.corp:5000/team/api"

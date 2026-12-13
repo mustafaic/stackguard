@@ -9,20 +9,19 @@ from __future__ import annotations
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.deps import get_db, render_page, require_user
 from app.i18n import N_
+from app.scan_changes import scan_findings
 from app.scan_history import CATEGORY_LABELS, CATEGORY_RUN_TYPES, active_scans, annotate, list_runs, run_allowed, run_category
 from core.access import scope_for_user
 from core.config import load_settings
-from core.models import Finding, FindingSource, HostFinding, ImageFinding, ScanRun, User
+from core.models import ScanRun, User
 
 router = APIRouter()
 PAGE_SIZE = 50
-_DETAIL_FINDING_LIMIT = 200
 _settings = load_settings()
 _SCAN_TYPES = {
     "extraction": N_("Bağımlılık envanteri"),
@@ -63,24 +62,6 @@ def scan_history_detail(request: Request, run_id: int, db: DbSession = Depends(g
         raise HTTPException(status_code=404, detail="tarama bulunamadi")
     [row] = annotate(db, [run])
     category = run_category(run.run_type)
-    findings: list = []
-    finding_href = ""
-    if category == "host":
-        findings = db.execute(
-            select(HostFinding).where(HostFinding.last_scan_run_id == run_id, scope.clause(HostFinding)).limit(_DETAIL_FINDING_LIMIT)
-        ).scalars().all()
-        finding_href = "/infra/host-findings/{id}"
-    elif category == "image":
-        findings = db.execute(
-            select(ImageFinding).where(ImageFinding.last_scan_run_id == run_id, scope.clause(ImageFinding)).limit(_DETAIL_FINDING_LIMIT)
-        ).scalars().all()
-        finding_href = "/infra/findings/{id}"
-    elif run.run_type != "secret_scan":
-        findings = db.execute(
-            select(Finding).join(FindingSource, FindingSource.finding_id == Finding.id)
-            .where(FindingSource.scan_run_id == run_id, scope.clause(Finding)).limit(_DETAIL_FINDING_LIMIT)
-        ).scalars().all()
-        finding_href = "/findings/{id}"
     current_href = ""
     if category == "host" and scope.can_host((run.details or {}).get("host_id")):
         host_id = (run.details or {}).get("host_id")
@@ -92,7 +73,7 @@ def scan_history_detail(request: Request, run_id: int, db: DbSession = Depends(g
             current_href = f"/infra/images/{digest}?view=all#findings"
     return render_page(
         request, "scan_history_detail.html",
-        {"row": row, "current_href": current_href, "findings": findings, "finding_href": finding_href, "finding_limit": _DETAIL_FINDING_LIMIT,
+        {"row": row, "current_href": current_href, **scan_findings(db, row, scope, request.query_params),
          "categories": CATEGORY_LABELS, "scan_type": _SCAN_TYPES.get(run.run_type, run.run_type),
          "asset_href": _ASSET_LINKS.get(category, "/scan-history")},
         user=user,

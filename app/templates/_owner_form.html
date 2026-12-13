@@ -1,23 +1,25 @@
 <form data-guard method="post" action="/users/resource-owners" class="card owner-selection">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="resource" value="{{ resource }}">
-  <h2 class="modal-title">{{ selected.label }}</h2>
-  <input type="hidden" name="return_to" value="">
-  <strong>{{ _("Sorumlular") }}</strong>
-  {% from "_macros.html" import selection_tools %}
-  {{ selection_tools(_("Kullanıcı ara")) }}
-  <div class="check-list" role="group" aria-label="{{ _('Sorumlular') }}" tabindex="0">
-    {% for person in people %}
-    <label class="checkbox-row">
-      <input type="checkbox" name="user_id" value="{{ person.id }}" {% if person.id in assigned %}checked{% endif %}>
-      <span>{{ person.username }}{% if person.full_name %} · {{ person.full_name }}{% endif %}{% if person.github_login %} <span class="muted">@{{ person.github_login }}</span>{% endif %}</span>
-      {% if is_repo %}<span class="hint nowrap">{{ _("%(n)s commit", n=commits[person.id] | num) }}</span>{% endif %}
-      {% if assigned.get(person.id) == "auto" %}<span class="badge badge-info">{{ _("otomatik") }}</span>{% endif %}
-      {% if not person.is_active %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}
-    </label>
-    {% else %}<p>{{ _("Henüz kullanıcı yok.") }}</p>{% endfor %}
+  <div class="owner-fields">
+    <h2 class="modal-title" title="{{ selected.label }}">{{ selected.label }}</h2>
+    <input type="hidden" name="return_to" value="">
+    <strong>{{ _("Sorumlular") }}</strong>
+    {% from "_macros.html" import selection_tools %}
+    {{ selection_tools(_("Kullanıcı ara")) }}
+    <div class="check-list" role="group" aria-label="{{ _('Sorumlular') }}" tabindex="0">
+      {% for person in people %}
+      <label class="checkbox-row">
+        <input type="checkbox" name="user_id" value="{{ person.id }}" {% if person.id in assigned %}checked{% endif %}>
+        <span>{{ person.username }}{% if person.full_name %} · {{ person.full_name }}{% endif %}{% if person.github_login %} <span class="muted">@{{ person.github_login }}</span>{% endif %}</span>
+        {% if is_repo %}<span class="hint nowrap">{{ _("%(n)s commit", n=commits[person.id] | num) }}</span>{% endif %}
+        {% if assigned.get(person.id) == "auto" %}<span class="badge badge-info">{{ _("otomatik") }}</span>{% endif %}
+        {% if not person.is_active %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}
+      </label>
+      {% else %}<p>{{ _("Henüz kullanıcı yok.") }}</p>{% endfor %}
+    </div>
+    <p class="hint">{{ _("Birden fazla kişi seçebilirsiniz. Kaydedilen seçim elle atama olarak kullanılır.") }}</p>
   </div>
-  <p class="hint">{{ _("Birden fazla kişi seçebilirsiniz. Kaydedilen seçim elle atama olarak kullanılır.") }}</p>
   <div class="modal-actions">
     <button type="button" class="btn" data-owner-close hidden>{{ _("Vazgeç") }}</button>
     <button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button>

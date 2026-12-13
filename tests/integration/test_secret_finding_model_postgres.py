@@ -13,7 +13,7 @@ from sqlalchemy.orm import sessionmaker
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from adapters.gitleaks import NormalizedSecretFinding  # noqa: E402
-from core.models import ScanRun, SecretFinding  # noqa: E402
+from core.models import ScanRun, SecretFinding, SecretFindingEvent  # noqa: E402
 from core.secret_finding_model import (  # noqa: E402
     STATUS_OPEN,
     STATUS_ROTATED,
@@ -70,6 +70,7 @@ def test_new_secret_finding_created_as_open(engine):
     assert stats == {"created": 1, "updated": 0, "marked_absent": 0}
     with session_factory() as session:
         finding = session.query(SecretFinding).one()
+        assert session.query(SecretFindingEvent).one().scan_run_id == run_id
         assert finding.lifecycle_status == STATUS_OPEN
         assert finding.present_in_current_code is True
         assert finding.baseline is True

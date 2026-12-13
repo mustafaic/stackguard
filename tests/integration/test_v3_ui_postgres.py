@@ -23,7 +23,7 @@ if DATABASE_URL:
     from app.csrf import CSRF_COOKIE_NAME
     from app.main import app
     from core import auth
-    from core.models import AdvisoryMirrorSync, Finding, Repository, ScanRun, User
+    from core.models import AdvisoryMirrorSync, Finding, FindingEvent, FindingSource, Repository, ScanRun, User
 
 PASSWORD = "Str0ng!Passw0rd#2026"
 
@@ -140,6 +140,62 @@ def test_scan_history_lists_runs_by_category_and_detail_shows_change_counts(engi
     assert client.get("/scan-history/999999").status_code == 404
     home = client.get("/").text
     assert "Son taramalar" in home and "acme/sh" in home
+
+
+def test_scan_details_filter_and_paginate_changes_and_recover_legacy_links(engine):
+    with sessionmaker(bind=engine)() as db:
+        old = ScanRun(run_type="immediate_match", repo_id=9, status="success")
+        run = ScanRun(run_type="immediate_match", repo_id=9, status="success", details={"created": 201, "resolved": 1})
+        db.add_all([old, run])
+        db.flush()
+        unchanged = _finding(9, "GHSA-unchanged", 6)
+        legacy = _finding(9, "GHSA-legacy", 7)
+        closed = _finding(9, "GHSA-closed", 8)
+        closed.lifecycle_status, closed.resolved_scan_run_id = "RESOLVED", run.id
+        created = [_finding(9, f"GHSA-new-{n:03d}", 7) for n in range(200)]
+        db.add_all([*created, unchanged, legacy, closed])
+        db.flush()
+        db.add_all(FindingEvent(finding_id=f.id, scan_run_id=run.id, event_type="CREATED") for f in created)
+        for f, source in [(unchanged, old), (unchanged, run), (legacy, run)]:
+            db.add(FindingSource(finding_id=f.id, scan_run_id=source.id, raw_vulnerability_id=f.canonical_vulnerability_id))
+        url = f"/scan-history/{run.id}"
+        db.commit()
+    client = _login_client(engine)
+    combined = client.get(url).text
+    assert 'created_page=2#created' in combined and 'id="resolved"' in combined
+    assert "GHSA-closed" in combined and "GHSA-unchanged" not in combined
+    assert "GHSA-closed" in client.get(url + "?created_page=3").text
+    first = client.get(url + "?change=created").text
+    assert "GHSA-new-000" in first and "GHSA-new-100" not in first and "GHSA-closed" not in first
+    assert "change=created&amp;page=2#findings" in first
+    last = client.get(url + "?change=created&page=3").text
+    assert "GHSA-legacy" in last and "GHSA-unchanged" not in last
+    resolved = client.get(url + "?change=resolved").text
+    assert "GHSA-closed" in resolved and "GHSA-legacy" not in resolved
+    assert "GHSA-unchanged" in client.get(url + "?change=linked").text
+
+
+def test_new_findings_are_not_labelled_resolved_by_a_later_scan(engine):
+    with sessionmaker(bind=engine)() as db:
+        run = ScanRun(run_type="immediate_match", repo_id=9, status="success", details={"created": 18, "resolved": 0})
+        later = ScanRun(run_type="daily_match", status="success", details={"created": 0, "resolved": 18})
+        items = [_finding(9, f"CVE-2099-{i}", 7.5) for i in range(1000, 1018)]
+        db.add_all([run, later, *items])
+        db.flush()
+        for item in items:
+            item.lifecycle_status = "RESOLVED"
+            item.resolved_scan_run_id = later.id
+            db.add(FindingEvent(finding_id=item.id, scan_run_id=run.id, event_type="CREATED"))
+            db.add(FindingEvent(finding_id=item.id, scan_run_id=later.id, event_type="RESOLVED"))
+        urls = [f"/scan-history/{r.id}" for r in (run, later)]
+        db.commit()
+    client = _login_client(engine)
+    first, last = (client.get(url).text for url in urls)
+    assert "18 yeni" in first and "0 kapandı" in first and 'id="resolved"' not in first
+    assert "18 kapandı" in last and 'id="created"' not in last
+    for page in (first, last):
+        assert page.count('class="row-link"') == 18
+        assert "Çözüldü" not in page and "badge-RESOLVED" not in page
 
 
 def test_actionable_default_view_and_column_filters(engine):

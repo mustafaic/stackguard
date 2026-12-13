@@ -84,7 +84,7 @@ def ingest_secret_findings(
             session.add(
                 SecretFindingEvent(
                     secret_finding_id=finding.id, event_type="CREATED", to_status=STATUS_OPEN,
-                    reason="baseline" if is_baseline else "new_finding",
+                    reason="baseline" if is_baseline else "new_finding", scan_run_id=scan_run_id,
                 )
             )
             stats["created"] += 1

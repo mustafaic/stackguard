@@ -1,27 +1,36 @@
 {% extends "base.html" %}
+{% from "_macros.html" import section_pages %}
 {% set r = row.run %}
 {% block content %}
+{% set secret = r.run_type == 'secret_scan' %}
+{% set labels = {'created': _("Yeni"), 'resolved': _("Kapandı"), 'reopened': _("Yeniden açıldı")} %}
+{% set titles = {'created': _("Bu taramada ilk kez bulunanlar"), 'resolved': _("Bu taramada kapananlar"),
+                 'reopened': _("Bu taramada yeniden açılanlar"), 'linked': _("Bağlı bulgular")} %}
+{% set has_summary = row.created is not none or row.resolved is not none or row.reopened is not none %}
 <div class="page-header">
   <h1>{{ _("Tarama #") }}{{ r.id }}</h1>
-  <div class="page-actions"><a class="btn" href="{{ detail_return("/scan-history") }}" data-list-return>{{ _("Tarama geçmişi") }}</a></div>
+  <div class="page-actions"><a class="btn" href="{{ detail_return('/scan-history') }}" data-list-return>{{ _("Tarama geçmişi") }}</a></div>
 </div>
 
-<div class="card">
-  <h2>{{ _("Tarama sonucu") }}</h2>
-  <div class="table-wrap">
-  <table class="kv">
-    <tbody>
-      <tr><td>{{ _("Kategori") }}</td><td>{{ tr(categories.get(row.category, row.category)) }}</td></tr>
-      <tr><td>{{ _("Hedef") }}</td><td>{% if row.image_name %}{{ row.image_name }} · {% endif %}{{ row.target }}</td></tr>
-      <tr><td>{{ _("Tür") }}</td><td>{{ tr(scan_type) }}</td></tr>
-      <tr><td>{{ _("Durum") }}</td><td>{{ r.status | run_status_badge }}</td></tr>
-      <tr><td>{{ _("Başladı / bitti") }}</td><td>{{ r.started_at | ts }} / {% if r.finished_at %}{{ r.finished_at | ts }}{% else %}-{% endif %}</td></tr>
-      {% if row.created is not none or row.resolved is not none %}
-      <tr><td>{{ _("Değişim") }}</td><td>{{ row.created | num if row.created is not none else 0 }} {{ _("yeni ·") }} {{ row.resolved | num if row.resolved is not none else 0 }} {{ _("kapandı") }}{% if row.reopened %} · {{ row.reopened | num }} {{ _("yeniden açıldı") }}{% endif %}</td></tr>
-      {% endif %}
-    </tbody>
-  </table>
+<section class="card scan-overview">
+  <div class="card-head">
+    <h2>{{ tr(categories.get(row.category, row.category)) }} · {% if row.image_name %}{{ row.image_name }} · {% endif %}{{ row.target }}</h2>
+    {{ r.status | run_status_badge }}
   </div>
+  <p class="hint">{{ tr(scan_type) }} · {{ r.started_at | ts }}{% if r.finished_at %} – {{ r.finished_at | ts }}{% endif %}</p>
+  {% if has_summary %}
+  <nav class="scan-counts" aria-label="{{ _('Bu taramadaki değişiklikler') }}">
+    {% for kind, label in labels.items() if row[kind] or kind == 'created' or (kind == 'resolved' and not secret) %}
+      {% if row[kind] %}
+      <a class="scan-count scan-{{ kind }}" href="{{ '' if change == 'all' else url_with(change=none) }}#{{ kind }}" aria-label="{{ titles[kind] }} ({{ row[kind] | num }})">
+        <span>{{ row[kind] | num }} {{ label | lower }}</span><span aria-hidden="true">↓</span>
+      </a>
+      {% else %}
+      <span class="scan-count muted">0 {{ label | lower }}</span>
+      {% endif %}
+    {% endfor %}
+  </nav>
+  {% endif %}
   {% if r.status != "success" %}
   <p>{{ _("Tarama kapsamını kontrol edin.") }}</p>
   <div class="links"><a class="btn" href="{{ asset_href }}">{{ _("Varlıkları aç") }}</a> <a class="btn" href="/coverage">{{ _("Tarama kapsamı") }}</a></div>
@@ -37,40 +46,70 @@
       <tr><td><code>{{ key }}</code></td><td>{{ value }}</td></tr>
       {% endfor %}
     </tbody></table></div>
+    {% if not secret and has_summary and change != 'linked' %}
+    <a href="{{ url_with(change='linked') }}#findings">{{ _("Bağlı bulgular") }}</a>
+    {% endif %}
   </details>
-</div>
+</section>
 
-{% if r.run_type == "secret_scan" and r.repo_id %}
-<div class="card">
-  <h2>{{ _("Sızan anahtarlar ve parolalar") }}</h2>
-  <a class="btn" href="/secrets?repo={{ r.repo_id }}">{{ _("Reponun güncel bulgularını aç") }}</a>
+<div id="findings">
+  {% if change != 'all' %}<a class="btn" href="{{ url_with(change=none) }}#findings">{{ _("Tüm değişiklikler") }}</a>{% endif %}
+  {% for group in groups %}
+  {% set kind = group.kind %}
+  {% set title = titles[kind] %}
+  <section class="card scan-group scan-{{ kind }}" id="{{ kind }}" aria-labelledby="{{ kind }}-title">
+    <div class="card-head">
+      <h2 id="{{ kind }}-title">{{ title }} <span class="badge">{{ group.reported | num }}</span></h2>
+      {% if change == 'all' and groups | length > 1 %}
+      <a href="{{ url_with(change=kind) }}#findings">{{ _("Yalnızca bu grubu göster") }}</a>
+      {% endif %}
+    </div>
+    {% if group.cross_match %}
+    <p class="scan-warning">{{ _("Eski tarama aynı dosyadaki farklı bir tarama türüne ait bulguları da kapatmış. Bu kayıtlar açığın giderildiğini doğrulamaz.") }}</p>
+    {% endif %}
+    {% if group.page.total != group.reported %}
+    <p class="scan-warning">{{ _("Tarama özetinde %(count)s bulgu var. Geçmiş kayıtlardan %(found)s tanesi doğrulanabildi.", count=group.reported | num, found=group.page.total | num) }}</p>
+    {% endif %}
+    {% if group.findings %}
+    {% set anchor = kind if change == 'all' else 'findings' %}
+    {% if group.page.total > group.page.size %}{{ section_pages(group.page, anchor, title) }}{% endif %}
+    <div class="table-wrap">
+      <table data-responsive class="wrap-cells">
+        <thead><tr>
+          <th class="col-num">#</th>
+          {% if secret %}<th>{{ _("Kural") }}</th><th>{{ _("Dosya") }}</th>
+          {% else %}<th>{{ _("Zafiyet") }}</th><th>{{ _("Paket") }}</th><th>{{ _("Sürüm") }}</th><th>{{ _("CVSS") }}</th>{% endif %}
+        </tr></thead>
+        <tbody>
+        {% for f in group.findings %}
+          {% set href = detail_href(finding_href ~ f.id) %}
+          <tr class="row-link" data-href="{{ href }}">
+            <td class="col-num">{{ group.page.offset + loop.index }}</td>
+            <td><a class="row-link-target" href="{{ href }}">{{ f.rule_id if secret else f.canonical_vulnerability_id | cve_id(f.aliases) }}</a></td>
+            {% if secret %}
+            <td>{{ f.file_path }}{% if f.line_number %}:{{ f.line_number }}{% endif %}</td>
+            {% else %}
+            <td>{{ f.package_name }}
+              {% if row.category == 'repo' %}
+              <div class="hint">{% if not r.repo_id %}{{ repo_names.get(f.repo_id, f.repo_id) }} · {% endif %}{{ f.lockfile_path }}</div>
+              {% endif %}
+            </td>
+            <td>{{ f.version }}</td>
+            <td>{{ f.severity_cvss_score | severity_badge }}</td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if group.page.total > group.page.size %}{{ section_pages(group.page, anchor, title) }}{% endif %}
+    {% elif kind == 'linked' %}<p class="hint">{{ _("Bu taramaya bağlı bulgu yok.") }}</p>{% endif %}
+  </section>
+  {% else %}
+    {% if has_summary %}<p class="card">{{ _("Bu taramada bulgularda değişiklik olmadı.") }}</p>{% endif %}
+  {% endfor %}
 </div>
-{% elif finding_href %}
-<div class="card">
-  <div class="card-head">
-    <h2>{{ _("Bu taramadan kaynaklanan bulgular") }}</h2>
-  {% if r.repo_id %}<a href="/findings?repo={{ r.repo_id }}&amp;view=all">{{ _("Reponun güncel bulgularını aç") }}</a>
-  {% elif current_href %}<a href="{{ current_href }}">{{ _("Güncel durumu aç") }}</a>{% endif %}
-  </div>
-  {% if findings | length == finding_limit %}<p class="hint">{{ _("İlk") }} {{ finding_limit }} {{ _("bulgu gösterilir.") }}</p>{% endif %}
-  <div class="table-wrap">
-  <table>
-    <thead><tr><th class="col-num">#</th><th>{{ _("Paket") }}</th><th>{{ _("Zafiyet") }}</th><th>{{ _("CVSS") }}</th><th>{{ _("Durum") }}</th></tr></thead>
-    <tbody>
-      {% for f in findings %}
-      <tr class="row-link" data-href="{{ detail_href(finding_href | replace('{id}', f.id | string)) }}">
-        <td class="col-num">{{ loop.index }}</td>
-        <td><a class="row-link-target" href="{{ detail_href(finding_href | replace('{id}', f.id | string)) }}">{{ f.package_name }}</a></td>
-        <td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
-        <td>{{ f.severity_cvss_score | severity_badge }}</td>
-        <td>{{ f.lifecycle_status | status_badge }}</td>
-      </tr>
-      {% else %}
-      <tr><td colspan="5">{{ _("Bu taramaya bağlı bulgu yok.") }} {{ _("Varlığın başka taramalardan açık bulguları olabilir.") }}</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
-</div>
-{% endif %}
+{% if secret and r.repo_id %}<a class="btn" href="/secrets?repo={{ r.repo_id }}">{{ _("Reponun güncel bulgularını aç") }}</a>
+{% elif r.repo_id %}<a class="btn" href="/findings?repo={{ r.repo_id }}&amp;view=all">{{ _("Reponun güncel bulgularını aç") }}</a>
+{% elif current_href %}<a class="btn" href="{{ current_href }}">{{ _("Güncel durumu aç") }}</a>{% endif %}
 {% endblock %}

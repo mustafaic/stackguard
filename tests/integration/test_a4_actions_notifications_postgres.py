@@ -28,7 +28,7 @@ from core.digest import build_digest, digest_counts  # noqa: E402
 from core.infra_notifications import notify_infra  # noqa: E402
 from core.models import (  # noqa: E402
     ApiToken, AuditLog, Finding, Host, HostFinding, HostFindingEvent, HostScan, Image, ImageFinding, ImageFindingEvent, ImageInstance,
-    NotificationLog, Repository, User,
+    NotificationLog, Repository, ScanRun, User,
 )
 from core.notifications import SmtpSettings, TeamsSettings  # noqa: E402
 from cryptography.fernet import Fernet  # noqa: E402
@@ -104,6 +104,47 @@ def _client(session, role="admin"):
 
 def _csrf(client, path="/"):
     return client.get(path).text.split('name="csrf_token" value="')[1].split('"')[0]
+
+
+@pytest.mark.parametrize("asset", ["host", "image"])
+def test_scan_changes_survive_later_scans(session, asset):
+    if asset == "host":
+        host = _host(session)
+        target = {"host_id": host.id}
+    else:
+        session.add(Image(digest=DIGEST, status="ready"))
+        target = {"digest": DIGEST}
+
+    def scan(*ids):
+        run = ScanRun(run_type=asset + "_scan", status="success", details=target)
+        session.add(run)
+        session.flush()
+        vulns = [_vuln(f"CVE-2099-{i}") for i in ids]
+        if asset == "host":
+            stats, _ = ingest_host_findings(session, host.id, run.id, True, vulns, False,
+                                             fix_fn=host_fix_fn("debian"), engines_ok={"trivy"})
+        else:
+            stats, _ = ingest_image_findings(session, DIGEST, run.id, True, vulns, False)
+        run.details = {**target, **vars(stats)}
+        session.commit()
+        return f"/scan-history/{run.id}"
+
+    scan(1001, 1002)
+    changed = scan(1002, 1003)
+    reopened = scan(1001, 1002, 1003)
+    client = _client(session)
+    page = client.get(changed).text
+    assert "CVE-2099-1002" not in page and "CVE-2099-1001" in page and "CVE-2099-1003" in page
+    assert "1 yeni" in page and "1 kapandı" in page
+    assert 'href="#created"' in page and 'href="#resolved"' in page
+    created, closed = page.split('id="created"')[1].split('id="resolved"')
+    assert "CVE-2099-1003" in created and "CVE-2099-1001" not in created
+    assert "CVE-2099-1001" in closed and "CVE-2099-1003" not in closed
+    assert ">Güncel durum<" not in page and "Çözüldü" not in page and "badge-REOPENED" not in page
+    for url, kind, expected in [(changed, "created", 1003), (changed, "resolved", 1001), (reopened, "reopened", 1001)]:
+        filtered = client.get(url + "?change=" + kind).text
+        assert f"CVE-2099-{expected}" in filtered and filtered.count("CVE-2099-") == 1
+    assert "CVE-2099-1002" in client.get(reopened + "?change=linked").text
 
 
 # --- elle durum -------------------------------------------------------------------------------------
