@@ -1430,9 +1430,15 @@ a.btn-icon { text-decoration: none; }
 }
 
 /* ---- Bulgu araması ve isteğe bağlı filtreler ---- */
-.filter-bar.filter-bar-findings { align-items: flex-end; gap: 0.5rem; padding: 0.5rem; }
-.filter-bar-findings > .filter-row { flex: 0 1 30rem; min-width: 0; }
-.filter-bar-findings .advanced-filters[open] { flex: 1 0 100%; min-width: 0; }
+/* "Filtreler" dugmesi arama satirinin sagina MUTLAK konumlu sabitlenir: <details> acilip
+   kapansa da dugme yerinden oynamaz (::details-content/display:contents gerektirmez). */
+.filter-bar.filter-bar-findings {
+  --fb-pt: 0.5rem; --fb-pi: 0.5rem; --fb-btn: 7.5rem;
+  display: block; position: relative; padding: var(--fb-pt) var(--fb-pi);
+}
+.filter-bar-findings > .filter-row { min-width: 0; margin-inline-end: calc(var(--fb-btn) + 0.75rem); }
+.filter-bar-findings .advanced-filters { min-width: 0; }
+.filter-bar-findings .advanced-filters[open] { margin-top: 0.75rem; }
 .filter-bar-findings input[type=hidden] { display: none; }
 .filter-bar-findings .advanced-filters .filter-row { padding-block: 0.5rem 0; }
 .filter-bar-findings .filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; }
@@ -1442,13 +1448,14 @@ a.btn-icon { text-decoration: none; }
 .filter-bar-findings .filter-grow input[type=text] { max-width: none; min-width: 0; width: 100%; }
 .filter-bar-findings select { max-width: 260px; }
 .filter-bar-findings .input-cvss { width: 6.5rem; max-width: 6.5rem; }
-.filter-bar-findings .advanced-filters > summary { cursor: pointer; width: fit-content; font-weight: 600; }
-.filter-bar-findings .advanced-filters[open] > summary { margin-bottom: 0.7rem; }
+.filter-bar-findings .advanced-filters > summary {
+  cursor: pointer; font-weight: 600; box-sizing: border-box; text-align: center;
+  position: absolute; top: var(--fb-pt); inset-inline-end: var(--fb-pi); width: var(--fb-btn);
+}
 .filter-bar-findings .filter-submit { margin-top: 0.65rem; }
 .filter-bar-findings .filter-field select, .filter-bar-findings .filter-field input { flex: none; }
 @media (max-width: 1099px) {
   .filter-bar-findings .filter-field { flex: 1 1 140px; }
-  .filter-bar-findings > .filter-row { flex-basis: 100%; }
   .filter-bar-findings select, .filter-bar-findings .input-cvss { max-width: 100%; width: 100%; }
 }
 /* Sayisal sutunlar (Kaynaklarim vb.): saga yasli, tabular rakam. */
@@ -1738,25 +1745,14 @@ dialog.photo-viewer::backdrop { backdrop-filter: blur(8px); -webkit-backdrop-fil
   .server-edit .server-options { margin-block: 1.25rem .5rem; }
   #server-window[hidden] { display: none; }
   #server-window input { min-width: 0; min-height: var(--control-h); padding: .3rem .55rem; font: inherit; font-size: var(--fs-sm); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); }
-  /* Summary stays beside search. Only the expanded controls span both columns. */
-  .filter-bar.filter-bar-findings {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-    gap: .75rem;
-    padding: .85rem 1rem;
-  }
+  .filter-bar.filter-bar-findings { --fb-pt: .85rem; --fb-pi: 1rem; }
   .filter-bar-findings > .filter-row { gap: .75rem; }
-  .filter-bar-findings .advanced-filters { display: contents; }
-  .filter-bar-findings .advanced-filters::details-content { grid-column: 1 / -1; }
-  .filter-bar-findings .advanced-filters:not([open])::details-content { display: none; }
-  .filter-bar-findings .advanced-filters > :not(summary) { grid-column: 1 / -1; }
   .filter-bar-findings > .filter-row select { max-width: clamp(8rem, 12vw, 13rem); }
   .filter-bar-findings .advanced-filters .filter-row { gap: .85rem 1rem; }
   .filter-bar-findings #sort { max-width: 100%; }
   .filter-bar-findings .filter-field { gap: .45rem; }
   .filter-bar-findings .filter-field label { font-size: var(--fs-sm); }
-  .filter-bar-findings .advanced-filters[open] > summary { margin-bottom: 0; border-color: var(--brand); color: var(--brand); }
+  .filter-bar-findings .advanced-filters[open] > summary { border-color: var(--brand); color: var(--brand); }
   .filter-bar-findings .filter-submit { margin-top: 1rem; }
   .card .filter-bar-findings + .view-tabs { margin-top: 1rem; }
   .card label .badge, h2 .badge { margin-inline-start: .35rem; }

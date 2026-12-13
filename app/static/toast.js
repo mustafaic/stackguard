@@ -123,8 +123,19 @@
   window.showToast = showToast;
 
   document.addEventListener('DOMContentLoaded', function () {
+    /* Kapatilabilir uyari seridi: kapatma bu sekme oturumu boyunca hatirlanir (sayfalar arasi
+       gezinirken geri gelmez). data-dismissible degeri durum imzasidir -- sorun sayisi vb.
+       degisirse serit yeniden gorunur; yeni oturumda da yeniden gorunur. */
+    function store() { try { return window.sessionStorage; } catch (e) { return null; } }
     document.querySelectorAll('.flash[data-dismissible]').forEach(function (banner) {
-      banner.appendChild(closeButton(function () { banner.remove(); }));
+      var key = 'sg-dismissed:' + (banner.id || banner.className) + ':' + banner.getAttribute('data-dismissible');
+      var ss = store();
+      if (ss && ss.getItem(key)) { banner.remove(); return; }
+      banner.appendChild(closeButton(function () {
+        var s2 = store();
+        if (s2) { try { s2.setItem(key, '1'); } catch (e) { /* kota dolu: yalniz bu sayfada kapanir */ } }
+        banner.remove();
+      }));
     });
     document.querySelectorAll('.flash[data-toast]').forEach(function (flash) {
       var kind = flash.classList.contains('flash-error') ? 'error'

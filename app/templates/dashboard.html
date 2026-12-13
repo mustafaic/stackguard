@@ -58,10 +58,10 @@
 {% endif %}
 
 {% if health.canary_failed %}
-<div class="flash flash-error" role="alert" id="canary-alert" data-dismissible>{{ i_warn }}<div><strong>{{ _("Canary testi başarısız:") }}</strong> {{ _("sentetik advisory ile uçtan uca test bulgu üretemedi; hat yeni bulguları kaçırıyor olabilir.") }} <a href="/health">{{ _("Sistem sağlığı") }}</a></div></div>
+<div class="flash flash-error" role="alert" id="canary-alert" data-dismissible="1">{{ i_warn }}<div><strong>{{ _("Canary testi başarısız:") }}</strong> {{ _("sentetik advisory ile uçtan uca test bulgu üretemedi; hat yeni bulguları kaçırıyor olabilir.") }} <a href="/health">{{ _("Sistem sağlığı") }}</a></div></div>
 {% endif %}
 {% if health.problems %}
-<div class="flash flash-error" id="health-banner" data-dismissible>{{ i_warn }}<div>{{ _("Sistem sağlığında") }} <strong>{{ health.problems | length }}</strong> {{ _("sorun var. Sonuçlar eksik olabilir.") }} <a href="/health">{{ _("Ayrıntılar") }}</a></div></div>
+<div class="flash flash-error" id="health-banner" data-dismissible="{{ health.problems | length }}">{{ i_warn }}<div>{{ _("Sistem sağlığında") }} <strong>{{ health.problems | length }}</strong> {{ _("sorun var. Sonuçlar eksik olabilir.") }} <a href="/health">{{ _("Ayrıntılar") }}</a></div></div>
 {% endif %}
 
 {# Katman 1: risk (3 kutu) + ilerleme (1 kutu). Yesil YALNIZ "Kapatilan"; aksiyon = amber; KEV = kirmizi. #}
