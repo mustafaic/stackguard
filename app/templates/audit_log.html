@@ -1,13 +1,26 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="page-header">
-  <h2>{{ _("Denetim kaydı") }}</h2>
+  <h1>{{ _("Denetim kaydı") }}</h1>
   <div class="page-actions">
-    <a class="btn" href="/audit-log/export.csv">{{ _("CSV indir") }}</a>
+    <a class="btn" href="{{ download_href('csv') }}">{{ _("CSV indir") }}</a>
   </div>
 </div>
+<form method="get" class="filter-bar" action="/audit-log">
+  <label for="actor">{{ _("Aktör") }}</label>
+  <input type="search" name="actor" id="actor" value="{{ params.get('actor', '') }}">
+  <label for="action">{{ _("Eylem") }}</label>
+  <select name="action" id="action">
+    <option value="">{{ _("Tümü") }}</option>
+    {% for code in actions %}<option value="{{ code }}"{% if code == params.get('action') %} selected{% endif %}>{{ tr(labels.get(code, code)) }}</option>{% endfor %}
+  </select>
+  <label for="date">{{ _("Tarih") }}</label>
+  <input type="date" id="date" name="date" value="{{ params.get('date', '') }}">
+  <button class="btn btn-primary">{{ _("Ara") }}</button><a href="/audit-log">{{ _("Temizle") }}</a>
+</form>
+<p class="hint">{{ _("CSV seçilen filtrelerdeki en yeni 5.000 kaydı içerir.") }}</p>
 <div class="table-wrap">
-<table>
+<table data-responsive>
   <thead><tr><th class="col-num">#</th><th>{{ _("Zaman") }}</th><th>{{ _("Aktör") }}</th><th>{{ _("Eylem") }}</th><th>{{ _("Hedef") }}</th><th>{{ _("Detay") }}</th></tr></thead>
   <tbody>
     {% for e in entries %}
@@ -15,9 +28,9 @@
       <td class="col-num">{{ loop.index0 + 1 + (page - 1) * page_size }}</td>
       <td>{{ e.created_at | ts }}</td>
       <td>{{ e.actor_username or "-" }}</td>
-      <td>{{ e.action }}</td>
-      <td>{% if e.target_type %}{{ e.target_type }}:{{ e.target_id }}{% else %}-{% endif %}</td>
-      <td>{{ e.detail or "-" }}</td>
+      <td>{{ tr(labels.get(e.action, e.action)) }}</td>
+      <td>{% if e.target_type == "user" and e.target_id in names %}{{ names[e.target_id] }}{% elif e.target_type %}{{ e.target_type }}:{{ e.target_id }}{% else %}-{% endif %}</td>
+      <td><details><summary>{{ _("Detay") }}</summary><code>{{ e.action }} · {{ e.target_type or "-" }}:{{ e.target_id or "-" }}</code><p>{{ e.detail or "-" }}</p></details></td>
     </tr>
     {% else %}
     <tr><td colspan="6">{{ _("Henüz denetim kaydı yok.") }}</td></tr>
@@ -26,7 +39,7 @@
 </table>
 </div>
 <p>
-  {% if page > 1 %}<a href="/audit-log?page={{ page - 1 }}">{{ _("&larr; Önceki") }}</a>{% endif %}
-  {% if has_more %} | <a href="/audit-log?page={{ page + 1 }}">{{ _("Sonraki &rarr;") }}</a>{% endif %}
+  {% if page > 1 %}<a href="{{ url_with(page=page - 1) }}">{{ _("&larr; Önceki") }}</a>{% endif %}
+  {% if has_more %} | <a href="{{ url_with(page=page + 1) }}">{{ _("Sonraki &rarr;") }}</a>{% endif %}
 </p>
 {% endblock %}

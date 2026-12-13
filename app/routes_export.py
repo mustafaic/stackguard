@@ -13,11 +13,11 @@ from typing import Any, Iterable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
-from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
 from app import remediation_brief
 from app.auth_service import record_audit
+from app.routes_audit import audit_query
 from app.finding_queries import finding_query, secret_query
 from app.health_queries import build_health
 from app.deps import get_db, get_repo_names, require_admin, require_user
@@ -113,7 +113,7 @@ def _finding_rows(request: Request, db: DbSession, user: User):
 
 def _secret_rows(request: Request, db: DbSession, user: User):
     params = request.query_params
-    query, _ = secret_query(db, scope_for_user(db, user), params.get("status", ""), params.get("repo", ""))
+    query, _ = secret_query(db, scope_for_user(db, user), params.get("status", ""), params.get("repo", ""), params.get("q", ""))
     order = [SecretFinding.first_seen_at.desc(), SecretFinding.id]
     if "filtered" in params or "repo" in params:
         order.insert(0, SecretFinding.present_in_current_code.desc())
@@ -148,8 +148,8 @@ def export_secrets_json(request: Request, db: DbSession = Depends(get_db), user:
 
 
 @router.get("/audit-log/export.csv")
-def export_audit_log_csv(db: DbSession = Depends(get_db), user: User = Depends(require_admin)):
-    entries = db.execute(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(5000)).scalars().all()
+def export_audit_log_csv(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_admin)):
+    entries = db.execute(audit_query(request.query_params).limit(5000)).scalars().all()
     rows = [_audit_row(a) for a in entries]
     return csv_response(_AUDIT_FIELDS, rows, "audit_log.csv")
 

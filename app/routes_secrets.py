@@ -28,9 +28,9 @@ _MANUAL_ALLOWED_STATUSES = {"OPEN", "ROTATED", "FALSE_POSITIVE", "ACCEPTED_RISK"
 
 
 @router.get("/secrets")
-def list_secrets(request: Request, status: str = "", repo: str = "", page: int = 1, db: DbSession = Depends(get_db),
+def list_secrets(request: Request, status: str = "", repo: str = "", q: str = "", page: int = 1, db: DbSession = Depends(get_db),
                  user: User = Depends(require_user)):
-    query, source = secret_query(db, scope_for_user(db, user), status, repo)
+    query, source = secret_query(db, scope_for_user(db, user), status, repo, q)
     total = db.execute(select(func.count()).select_from(query.subquery())).scalar_one()
     page = clamp_page(page, PAGE_SIZE, total)
     query = query.order_by(SecretFinding.present_in_current_code.desc(), SecretFinding.first_seen_at.desc(), SecretFinding.id)
@@ -38,7 +38,7 @@ def list_secrets(request: Request, status: str = "", repo: str = "", page: int =
     repo_names = get_repo_names(db, [s.repo_id for s in secrets_list])
     return render_page(
         request, "secret_findings.html",
-        {"secrets": secrets_list, "repo_names": repo_names, "status_filter": status, "source": source,
+        {"q": q, "secrets": secrets_list, "repo_names": repo_names, "status_filter": status, "source": source,
          "allowed_statuses": sorted(_MANUAL_ALLOWED_STATUSES), "page": page, "page_size": PAGE_SIZE,
          "total": total},
         user=user,
@@ -75,10 +75,12 @@ def update_secret_status(
 ):
     if new_status not in _MANUAL_ALLOWED_STATUSES:
         raise HTTPException(status_code=400, detail="gecersiz durum")
-    secret = db.get(SecretFinding, secret_id)
+    secret = db.get(SecretFinding, secret_id, with_for_update=True)
     if secret is None:
         raise HTTPException(status_code=404, detail="secret bulgusu bulunamadi")
 
+    if new_status == secret.lifecycle_status:
+        return RedirectResponse(status_redirect(f"/secrets/{secret_id}", return_to), status_code=303)
     old_status = secret.lifecycle_status
     secret.lifecycle_status = new_status
     secret.updated_at = dt.datetime.now(dt.timezone.utc)

@@ -231,7 +231,7 @@ def _target_or_404(db: DbSession, user_id: int) -> User:
 def user_resources(request: Request, user_id: int, saved: int = 0, db: DbSession = Depends(get_db),
                    user: User = Depends(require_admin)):
     target = _target_or_404(db, user_id)
-    return _resources_page(request, db, user, target, flash_ok=_("Kaynaklar kaydedildi.") if saved else None)
+    return _resources_page(request, db, user, target, flash_ok=_("İletişim bilgileri kaydedildi.") if saved == 2 else _("Kaynaklar kaydedildi.") if saved else None)
 
 
 @router.post("/users/{user_id}/resources")
@@ -243,24 +243,28 @@ def update_user_resources(
     repo: List[str] = Form([]),
     host: List[str] = Form([]),
     image: List[str] = Form([]),
+    section: str = Form("all"),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
 ):
-    """Kullanicinin e-posta adresi + sahip oldugu repo / sunucu / imaj adlari TEK formda (tam liste; isaretli
-    olmayan kaldirilir). Yonetici zaten her seyi gordugu icin atama yalniz goruntuleyicilerde anlamlidir ama
-    rol sonradan degisirse kaybolmasin diye engellenmez."""
+    """Allow separate saves while retaining the original combined form contract."""
     target = _target_or_404(db, user_id)
-    clean_email, email_error = _clean_email(email)
+    if section not in {"all", "profile", "assignments"}:
+        raise HTTPException(status_code=400, detail="invalid section")
+    if section == "assignments":
+        github_login = None
+    clean_email, email_error = (target.email, None) if section == "assignments" else _clean_email(email)
     if email_error:
         return _resources_page(request, db, user, target, error=email_error, status_code=400)
-    valid = {kind: {c["key"] for c in rows} for kind, rows in resource_choices(db).items()}
-    current = owned_keys(db, target.id)
     changes = {}
-    for kind, submitted in ((KIND_REPO, repo), (KIND_HOST, host), (KIND_IMAGE, image)):
-        # Yalniz bilinen kaynaklar eklenebilir; mevcut (artik gorulmeyen) atama korunabilir.
-        wanted = [k for k in submitted if k in valid[kind] or k in current[kind]]
-        changes[kind] = set_owned(db, target.id, kind, wanted, created_by=user.id)
+    if section != "profile":
+        valid = {kind: {c["key"] for c in rows} for kind, rows in resource_choices(db).items()}
+        current = owned_keys(db, target.id)
+        for kind, submitted in ((KIND_REPO, repo), (KIND_HOST, host), (KIND_IMAGE, image)):
+            # Yalniz bilinen kaynaklar eklenebilir; mevcut (artik gorulmeyen) atama korunabilir.
+            wanted = [k for k in submitted if k in valid[kind] or k in current[kind]]
+            changes[kind] = set_owned(db, target.id, kind, wanted, created_by=user.id)
     email_changed = (target.email or None) != clean_email
     target.email = clean_email
     login_changed = False
@@ -278,7 +282,8 @@ def update_user_resources(
     if login_changed:
         for change in run_auto_assignment(db, user.id):
             record_audit(db, user, "owner_assigned", "repo", str(change["repo_id"]), change)
-    return RedirectResponse(f"/users/{target.id}/resources?saved=1", status_code=303)
+    result = "2#identity" if section == "profile" else "1#assignments" if section == "assignments" else "1"
+    return RedirectResponse(f"/users/{target.id}/resources?saved={result}", status_code=303)
 
 
 @router.get("/users/resource-owners")

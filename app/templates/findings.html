@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% from "_macros.html" import export_menu, findings_nav, finding_filter_bar, view_tabs, active_filters, sort_th, package_cell, vuln_cell, severity_cell, action_cell, result_pagination %}
+{% from "_macros.html" import empty_search %}
 {% block content %}
 <div class="page-header">
-  <h2>{{ _("Bulgular") }}</h2>
+  <h1>{{ _("Bulgular") }}</h1>
   <div class="page-actions">
     {{ export_menu(5000, brief_href="/remediation-brief.md?source=repo") }}
   </div>
@@ -12,7 +13,7 @@
 {{ view_tabs(filters) }}
 {{ active_filters(filters, status_filter) }}
 <div class="table-wrap">
-<table>
+<table data-responsive>
   <thead>
     <tr>
       <th class="col-num">#</th><th>{{ _("Repo") }}</th>
@@ -41,7 +42,7 @@
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="7">{{ _("Bu filtreye uyan bulgu yok.") }}</td></tr>
+    <tr><td colspan="7">{{ _("Bu filtreye uyan bulgu yok.") }} {{ empty_search(filters.q, filters.view != "all") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

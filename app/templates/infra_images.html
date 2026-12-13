@@ -1,14 +1,17 @@
 {% extends "base.html" %}
-{% from "_macros.html" import asset_delete, assets_nav %}
+{% from "_macros.html" import asset_delete, assets_nav, image_filters %}
 {% block content %}
-<div class="page-header"><h2>{{ _("Tüm varlıklar") }}</h2></div>
+<div class="page-header"><h1>{{ _("Tüm varlıklar") if user.role == "admin" else _("Erişebildiğiniz varlıklar") }}</h1></div>
 {{ assets_nav("/infra/images") }}
+<div id="image-list">
+{{ image_filters(image_page, image_q, image_state, running_filter, "/infra/images") }}
+</div>
 <div class="table-wrap">
-<table>
+<table data-responsive>
   <thead><tr>
     <th>{{ _("İmaj") }}</th><th>{{ _("Sorumlular") }}</th><th>{{ _("Çalışan") }}</th>
     <th>{{ _("Açık bulgu") }}</th><th>{{ _("Durum") }}</th>
-{% if user.role == "admin" %}<th></th>{% endif %}</tr></thead>
+{% if user.role == "admin" %}<th><span class="visually-hidden">{{ _("İşlemler") }}</span></th>{% endif %}</tr></thead>
   <tbody>
     {% for i in images %}
     {% set c = counts.get(i.digest) %}
@@ -24,7 +27,8 @@
       </td>
       <td class="asset-owners">{{ owners.get(i.digest, []) | join(", ") or "—" }}</td>
       <td>{% if h %}{{ h.hosts }} {{ _("sunucu /") }} {{ h.containers }} {{ _("container") }}{% else %}<span class="muted">—</span>{% endif %}</td>
-      <td>{{ c.open | num if c else 0 }}{% if c and c.kev %} {{ kev_badge(c.kev) }}{% endif %}</td>
+      <td>{% if c and c.open %}<a href="/infra/images/{{ i.digest }}?view=all#findings">{{ c.open | num }}</a>{% else %}0{% endif %}
+        {% if c and c.kev %}<a href="/infra/images/{{ i.digest }}?view=all&amp;kev=1#findings">{{ kev_badge(c.kev) }}</a>{% endif %}</td>
       <td><div class="cell-stack">
         {% if i.scan_excluded %}<span class="badge badge-ACCEPTED_RISK" title="{{ i.scan_exclude_reason or '' }}">{{ _("hariç") }}</span>
         {% elif i.status == 'not_assessed' %}<span class="badge badge-warning" title="{{ i.not_assessed_reason | image_reason }}">{{ _("Taranamadı") }}</span>
@@ -36,8 +40,9 @@
       </div></td>
       {% if user.role == "admin" %}<td class="cell-actions">{{ asset_delete("image", i.digest, (names[0] ~ " · " if names else "") ~ i.digest[:19], csrf_token) }}</td>{% endif %}
     </tr>
-    {% else %}
-    <tr><td colspan="{{ 6 if user.role == 'admin' else 5 }}">{{ _("Henüz imaj yok.") }}</td></tr>
+    {% else %}{% if not images_total %}
+    <tr><td colspan="{{ 6 if user.role == 'admin' else 5 }}">{{ _("Henüz imaj yok.") }} {{ _("İmajlar repo referanslarından ve sunucu envanterinden gelir.") }}
+      {% if user.role == "admin" %}<a href="/repositories#add-connection">{{ _("Repo bağla") }}</a> · <a href="/infra/servers/new">{{ _("Sunucu ekle") }}</a>{% endif %}</td></tr>{% endif %}
     {% endfor %}
   </tbody>
 </table>

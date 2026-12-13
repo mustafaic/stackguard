@@ -28,7 +28,7 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
     (goruntuleyici yalniz kendi sunucularini gorur); bilesen/kuyruk sagligi sistem geneli ve isimsizdir."""
     now = now or dt.datetime.now(dt.timezone.utc)
     heartbeats = {h.component: h for h in db.execute(select(SystemHeartbeat)).scalars()}
-    problems: List[str] = []
+    issues: List[tuple[str, str]] = []
 
     orchestrator = heartbeats.get("orchestrator")
     age = _age(now, orchestrator.last_success_at if orchestrator else None)
@@ -37,7 +37,7 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
     rows = [{"name": "orchestrator", "label": _ORCHESTRATOR_LABEL, "age": age, "status": status,
              "limit": settings.heartbeat_stale_threshold_seconds}]
     if status != STATUS_OK:
-        problems.append(_("{label} yanıt vermiyor: taramalar işlenmiyor olabilir.").format(label=_(_ORCHESTRATOR_LABEL)))
+        issues.append((_("{label} yanıt vermiyor: taramalar işlenmiyor olabilir.").format(label=_(_ORCHESTRATOR_LABEL)), "#services"))
     schedule = effective_scan_schedule(db, settings)
     digest_hours, _source = effective_digest_interval_hours(db, settings)
     loop_components = components(settings, schedule, digest_hours)
@@ -48,11 +48,11 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
         rows.append({"name": component.name, "label": component.label, "age": age, "status": status,
                      "limit": int(component.stale_after_seconds)})
         if status == STATUS_STALE:
-            problems.append(_("{label} gecikmiş.").format(label=_(component.label)))
+            issues.append((_("{label} gecikmiş.").format(label=_(component.label)), "#services"))
 
     canary_failed = "canary_failed" in heartbeats
     if canary_failed:
-        problems.insert(0, _("Canary testi başarısız: hat yeni bulguları kaçırıyor olabilir."))
+        issues.insert(0, (_("Canary testi başarısız: hat yeni bulguları kaçırıyor olabilir."), "#canary-alert"))
 
     latest = func.max(AdvisoryMirrorSync.synced_at)
     syncs = db.execute(
@@ -68,9 +68,9 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
         stale = timed and (age is None or age > settings.advisory_max_age_seconds)
         mirrors.append({"source": source, "age": age, "failing": failing, "stale": stale})
         if stale:
-            problems.append(_("Advisory verisi bayat: {source} (bu veriyle bulgu kapanmaz).").format(source=source))
+            issues.append((_("Advisory verisi bayat: {source} (bu veriyle bulgu kapanmaz).").format(source=source), "#advisory-freshness"))
         elif failing:
-            problems.append(_("Son senkron başarısız: {source}.").format(source=source))
+            issues.append((_("Son senkron başarısız: {source}.").format(source=source), "#advisory-freshness"))
 
     databases = []
     wanted = {"mirror_trivy": ("Trivy", settings.trivy_db_max_age_seconds),
@@ -83,7 +83,7 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
         stale = enabled.get(name, False) and (age is None or age > limit)
         databases.append({"label": label, "age": age, "limit": limit, "enabled": enabled.get(name, False), "stale": stale})
         if stale and age is not None:
-            problems.append(_("{label} veritabanı bayat (bulgu kapanmaz).").format(label=label))
+            issues.append((_("{label} veritabanı bayat (bulgu kapanmaz).").format(label=label), "#db-updates"))
 
     kill = get_setting(db, HOST_KILL_SWITCH_KEY, default={}) or {}
     failed_hosts = db.execute(
@@ -91,12 +91,12 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
         .order_by(Host.hostname)
     ).scalars().all()
     if kill.get("stopped"):
-        problems.append(_("Kill-switch açık: sunucu taramaları durdurulmuş."))
+        issues.append((_("Kill-switch açık: sunucu taramaları durdurulmuş."), "/infra/servers"))
     mismatched = [h for h in failed_hosts if h.last_collect_error == "host_key_mismatch"]
     if mismatched:
-        problems.append(_("{n} sunucuda host anahtarı uyuşmuyor.").format(n=len(mismatched)))
+        issues.append((_("{n} sunucuda host anahtarı uyuşmuyor.").format(n=len(mismatched)), "#collection"))
     if len(failed_hosts) > len(mismatched):
-        problems.append(_("{n} sunucudan envanter alınamıyor.").format(n=len(failed_hosts) - len(mismatched)))
+        issues.append((_("{n} sunucudan envanter alınamıyor.").format(n=len(failed_hosts) - len(mismatched)), "#collection"))
 
     day_ago = now - dt.timedelta(hours=24)
 
@@ -110,6 +110,6 @@ def build_health(db: DbSession, settings: Any, now: Optional[dt.datetime] = None
 
     return {
         "components": rows, "mirrors": mirrors, "databases": databases, "canary_failed": canary_failed,
-        "problems": problems, "kill_switch": bool(kill.get("stopped")), "failed_hosts": failed_hosts,
+        "problems": [message for message, _link in issues], "issues": issues, "kill_switch": bool(kill.get("stopped")), "failed_hosts": failed_hosts,
         "repo_jobs": queue(Job, Job.updated_at), "collect_jobs": queue(CollectionJob, CollectionJob.finished_at),
     }

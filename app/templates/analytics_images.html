@@ -2,18 +2,19 @@
 {% from "_charts.html" import stat, donut, hbar_card, trend_card, sla_card, analytics_nav %}
 {% block content %}
 <div class="page-header">
-  <h2>{{ _("Analiz") }}</h2>
+  <h1>{{ _("Analiz") }}</h1>
   <div class="page-actions"><a class="btn" href="/infra/images">{{ _("İmaj listesi") }}</a><a class="btn" href="/infra/findings">{{ _("İmaj bulguları") }}</a></div>
 </div>
 {{ analytics_nav("/analytics/images") }}
 
-<div class="stat-grid animate-in">
+<a href="#priority">{{ _("Aksiyon alınabilir bulgular") }}</a>
+<div class="stat-grid animate-in analytics-stats">
   {{ stat(data.actionable, _("Aksiyon alınabilir (CVSS ≥ 7 ve yama var)"), "action", href="/infra/findings?view=actionable") }}
   {{ stat(data.open, _("Açık imaj bulgusu"), "primary", href="/infra/findings?view=all") }}
-  {{ stat(data.kev, _("KEV (aktif sömürülen)"), "alert") }}
+  {{ stat(data.kev, _("KEV (aktif sömürülen)"), "alert", href="/infra/findings?view=all&kev=1") }}
   {{ stat(data.epss_high, _("Yüksek istismar olasılığı (EPSS ≥ %%10)"), "alert") }}
   {{ stat(data.patchable, _("Yeniden build ile kapanabilir")) }}
-  {{ stat(data.overdue, _("SLA'sı geçmiş bulgu"), "alert") }}
+  {{ stat(data.overdue, _("SLA'sı geçmiş bulgu"), "alert", href="/infra/findings?view=all&sla=overdue") }}
 </div>
 <div class="stat-grid">
   {{ stat(image_count, _("Kullanımdaki imaj")) }}
@@ -32,9 +33,9 @@
 {{ sla_card(sla_rows) }}
 
 <div class="card">
-  <h3>{{ _("En riskli 10 imaj") }}</h3>
+  <h2>{{ _("En riskli 10 imaj") }}</h2>
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th class="col-num">#</th><th>{{ _("İmaj") }}</th><th>{{ _("Kritik + Yüksek + KEV") }}</th><th>{{ _("Açık") }}</th><th>{{ _("KEV") }}</th><th>{{ _("Yaması olan") }}</th><th>{{ _("Sunucu / container") }}</th></tr></thead>
     <tbody>
       {% for r in image_rows %}
@@ -61,16 +62,16 @@
 <p class="hint">{{ _("Java arşivleri (JAR/WAR/EAR/PAR) taranmaz; imajlardaki Java kütüphaneleri bu sayılarda yoktur.") }}</p>
 
 <div class="card" id="priority">
-  <h3>{{ _("Aksiyon alınabilir bulgular") }}</h3>
+  <h2>{{ _("Aksiyon alınabilir bulgular") }}</h2>
   <p class="hint">{{ _("Yaması olan açık bulgular · CVSS ≥ 7") }} <a href="/infra/findings?view=actionable">{{ _("Listede tümünü gör") }}</a></p>
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th class="col-num">#</th><th>{{ _("Paket") }}</th><th>{{ _("Zafiyet") }}</th><th>{{ _("CVSS") }}</th><th>{{ _("KEV") }}</th><th>{{ _("Yama") }}</th><th>{{ _("İmaj") }}</th></tr></thead>
     <tbody>
       {% for f in priority %}
-      <tr class="row-link" data-href="/infra/findings/{{ f.id }}">
+      <tr class="row-link" data-href="{{ detail_href("/infra/findings/" ~ f.id) }}">
         <td class="col-num">{{ loop.index }}</td>
-        <td><a class="row-link-target" href="/infra/findings/{{ f.id }}">{{ f.package_name }} {{ f.version }}</a></td>
+        <td><a class="row-link-target" href="{{ detail_href("/infra/findings/" ~ f.id) }}">{{ f.package_name }} {{ f.version }}</a></td>
         <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
         <td>{% if f.kev %}{{ kev_badge() }}{% endif %}</td>

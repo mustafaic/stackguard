@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import asset_delete, assets_nav, confirm_action, connection_status %}
 {% block content %}
-<div class="page-header"><h2>{{ _("Tüm varlıklar") }}</h2></div>
+<div class="page-header"><h1>{{ _("Tüm varlıklar") if user.role == "admin" else _("Erişebildiğiniz varlıklar") }}</h1></div>
 {{ assets_nav("/repositories") }}
 {% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 
@@ -9,11 +9,13 @@
 {#- GitHub baglantilari (2026-12-11): tek token'la cok repo. Repolar nasil eklenirse eklensin AYNI kurala gore
     taranir (Tarama plani > Repo tarama politikasi). Panel GitHub'a baglanmaz; dogrulama orchestrator'dadir. -#}
 <div class="card" id="connections">
-  <h3>{{ _("GitHub bağlantıları") }}</h3>
-  <p class="hint">{{ _("Tek token ile birden fazla repo ekleyin.") }}</p>
+  <div class="card-head">
+    <h2>{{ _("GitHub bağlantıları") }}</h2>
+    <a href="/settings#integrations">{{ _("GitHub API ayarları") }}</a>
+  </div>
   {% if connections %}
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th class="col-num">#</th><th>{{ _("Bağlantı") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Taranan repo") }}</th><th>{{ _("Token") }}</th><th>{{ _("Son senkron") }}</th></tr></thead>
     <tbody>
     {% for s in connections %}{% set c = s.conn %}
@@ -43,33 +45,42 @@
 </div>
 
 {% set f = connection_form or {} %}
-<details class="card disclosure" id="add-connection"{% if connection_error %} open{% endif %}>
+<details class="card disclosure" id="add-connection"{% if connection_error or (not repos and not connections) %} open{% endif %}>
   <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{ _("GitHub bağlantısı ekle") }}</summary>
   {% if connection_error %}<div class="flash flash-error" role="alert">{{ tr(connection_error) }}</div>{% endif %}
   {% if not repo_token_crypto_ready %}
-  <div class="flash flash-error">{{ _("Sunucuda REPO_TOKEN_ENCRYPTION_KEY_PATH yapılandırılmamış -- token kaydedilemez. Bkz. deploy/secrets/README.md.") }}</div>
+  <div class="flash flash-error">{{ _("Token kaydı için REPO_TOKEN_ENCRYPTION_KEY_PATH gerekli.") }}</div>
   {% endif %}
   <form method="post" action="/repositories/connections" class="conn-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="conn-name">{{ _("Bağlantı adı") }}</label>
-    <input class="input-md" type="text" id="conn-name" name="name" maxlength="200" value="{{ f.name or '' }}" placeholder="{{ _('ör. acme-platform') }}" required>
-    <label for="conn-token">{{ _("GitHub token") }}</label>
-    <input class="input-md" type="password" id="conn-token" name="token" placeholder="{{ _('ghp_... veya github_pat_...') }}" autocomplete="off" required>
-    <p class="hint">{{ _("Yalnız okuma izni yeter. Fine-grained token: Contents ve Metadata için Read-only. Classic token: repo yetkisi. Organizasyon SSO kullanıyorsa token'ı GitHub'da SSO için yetkilendirin. Token sunucuda şifreli saklanır, bir daha ekranda gösterilmez.") }}</p>
+    <div class="field-grid">
+      <div>
+        <label for="conn-name">{{ _("Bağlantı adı") }}</label>
+        <input class="input-md" type="text" id="conn-name" name="name" maxlength="200" value="{{ f.name or '' }}" placeholder="{{ _('ör. acme-platform') }}" required>
+      </div>
+      <div>
+        <label for="conn-token">{{ _("GitHub token") }}</label>
+        <input class="input-md" type="password" id="conn-token" name="token" placeholder="{{ _('ghp_... veya github_pat_...') }}" autocomplete="off" required>
+      </div>
+    </div>
+    <details class="inline-disclosure">
+      <summary>{{ _("Token izinleri") }}</summary>
+      <p class="hint">{{ _("Contents ve Metadata için okuma izni verin. SSO kullanıyorsanız token’ı kuruluş için yetkilendirin.") }}</p>
+    </details>
     <fieldset class="checkbox-list">
       <legend>{{ _("Hangi repolar eklensin?") }}</legend>
-      <label class="checkbox-row"><input type="radio" name="mode" value="discover"{% if f.mode != "list" %} checked{% endif %}> {{ _("Token'ın gördüğü repoları listele, taranacakları ben seçeyim") }}</label>
-      <label class="checkbox-row"><input type="radio" name="mode" value="list"{% if f.mode == "list" %} checked{% endif %}> {{ _("Yalnız yazdığım repolar") }}</label>
+      <label class="checkbox-row"><input type="radio" name="mode" value="discover"{% if f.mode != "list" %} checked{% endif %}> {{ _("Listeden seç") }}</label>
+      <label class="checkbox-row"><input type="radio" name="mode" value="list"{% if f.mode == "list" %} checked{% endif %}> {{ _("Repo adreslerini gir") }}</label>
     </fieldset>
     <div class="mode-discover">
       <label for="conn-owner">{{ _("Yalnız şu organizasyonlar (isteğe bağlı)") }}</label>
       <input class="input-md" type="text" id="conn-owner" name="owner_filter" value="{{ f.owner_filter or '' }}" placeholder="{{ _('ör. acme-platform, acme-mobile') }}">
-      <p class="hint">{{ _("Boş bırakılırsa token'ın erişebildiği tüm repolar listelenir.") }}</p>
+
       <fieldset class="checkbox-list">
         <legend>{{ _("Seçenekler") }}</legend>
-        <label class="checkbox-row"><input type="checkbox" name="auto_add_new" value="true"{% if not f or f.auto_add_new %} checked{% endif %}> {{ _("Sonradan açılan repoları kendiliğinden ekle") }}</label>
-        <label class="checkbox-row"><input type="checkbox" name="skip_archived" value="true"{% if not f or f.skip_archived %} checked{% endif %}> {{ _("Arşivlenmiş repoları işaretleme") }}</label>
-        <label class="checkbox-row"><input type="checkbox" name="skip_forks" value="true"{% if not f or f.skip_forks %} checked{% endif %}> {{ _("Fork'ları işaretleme") }}</label>
+        <label class="checkbox-row"><input type="checkbox" name="auto_add_new" value="true"{% if not f or f.auto_add_new %} checked{% endif %}> {{ _("Yeni repoları otomatik ekle") }}</label>
+        <label class="checkbox-row"><input type="checkbox" name="skip_archived" value="true"{% if not f or f.skip_archived %} checked{% endif %}> {{ _("Arşivleri atla") }}</label>
+        <label class="checkbox-row"><input type="checkbox" name="skip_forks" value="true"{% if not f or f.skip_forks %} checked{% endif %}> {{ _("Fork’ları atla") }}</label>
       </fieldset>
     </div>
     <div class="mode-list">
@@ -77,16 +88,16 @@
       <textarea class="input-md" id="conn-list" name="repo_list" rows="6" placeholder="acme-platform/api&#10;acme-platform/web">{{ f.repo_list or '' }}</textarea>
     </div>
     <p class="form-actions"><button class="btn btn-primary" type="submit">{{ _("Bağlantıyı kaydet") }}</button>
-      <span class="hint">{{ _("Token bir dakika içinde doğrulanır; ardından taranacak repoları seçersiniz.") }}</span></p>
+      <span class="hint">{{ _("Doğrulama bir dakika sürebilir.") }}</span></p>
   </form>
 </details>
 
 {% if pending_requests %}
 <div class="card">
-  <h3>{{ _("Bekleyen proje ekleme istekleri") }}</h3>
+  <h2>{{ _("Bekleyen proje ekleme istekleri") }}</h2>
   <div class="table-wrap">
-  <table>
-    <thead><tr><th class="col-num">#</th><th>{{ _("Repo") }}</th><th>{{ _("Durum") }}</th><th>{{ _("İstenme zamanı") }}</th><th></th></tr></thead>
+  <table data-responsive>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Repo") }}</th><th>{{ _("Durum") }}</th><th>{{ _("İstenme zamanı") }}</th><th><span class="visually-hidden">{{ _("İşlemler") }}</span></th></tr></thead>
     <tbody>
       {% for req in pending_requests %}
       <tr>
@@ -120,16 +131,12 @@
 {#- Repo tarama politikasi (core/repo_scan_policy.py): yeni commit'ler ne zaman taranir -- repo nasil eklenirse
     eklensin ayni. -#}
 <p class="hint" id="scan-policy-line">
-  {%- if scan_policy.mode == "scheduled" -%}
-  {{ _("Yeni commit'ler %(every)s kontrol edilir; değişen repolar o kontrolde taranır.", every=scan_policy.interval_hours | every) }}
-  {%- if scan_policy.hour_local %} {{ _("Kontrol saati: %(h)s (%(tz)s).", h=scan_policy.hour_local, tz=tz_label()) }}{% endif %}
-  {%- if scan_policy.next %} {{ _("Sonraki kontrol:") }} {{ scan_policy.next | when }}.{% endif %}
-  {%- else -%}
-  {{ _("Yeni commit'ler %(every)s kontrol edilir; yeni commit'i olan repo hemen taranır.", every=scan_policy.poll_hours | every) }}
-  {%- endif %} {{ _("\"Şimdi tara\" her zaman hemen tarar.") }} <a href="/schedule#repo-policy">{{ _("Tarama planı") }}</a>
+  {{ _("Commit kontrolü") }} · {{ (scan_policy.interval_hours if scan_policy.mode == "scheduled" else scan_policy.poll_hours) | every }}
+  {% if scan_policy.mode == "scheduled" and scan_policy.next %} · {{ _("Sonraki kontrol:") }} {{ scan_policy.next | when }}{% endif %}
+  · <a href="/schedule#repo-policy">{{ _("Tarama planı") }}</a>
 </p>
 <div class="table-wrap" id="repo-table"{% if auto_refresh %} data-auto-refresh="3" data-live-done="{{ _('Arka plandaki taramalar tamamlandı; tablo güncellendi.') }}"{% endif %}>
-<table>
+<table data-responsive>
   <thead>
     <tr>
       <th class="col-num">#</th>
@@ -140,7 +147,7 @@
       <th>{{ _("Varsayılan dal") }}</th>
       <th>{{ _("Tarama durumu") }}</th>
       <th>{{ _("Açık bulgu") }}</th>
-      <th></th>
+      <th><span class="visually-hidden">{{ _("İşlemler") }}</span></th>
     </tr>
   </thead>
   <tbody>

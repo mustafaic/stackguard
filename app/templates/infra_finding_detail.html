@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% from "_macros.html" import engine_badges, status_form %}
 {% block content %}
+{% set back = detail_return("/infra/findings", "/infra/images/sha256:[0-9a-f]{64}") %}
 <div class="page-header">
-  <h2>{{ finding.canonical_vulnerability_id | cve_id(finding.aliases) }}</h2>
-  <div class="page-actions"><a class="btn" href="{{ detail_return("/infra/findings", "/infra/images/sha256:[0-9a-f]{64}") }}">{{ _("Listeye dön") }}</a></div>
+  <h1>{{ finding.canonical_vulnerability_id | cve_id(finding.aliases) }}</h1>{% if label %}<strong class="image-label">{{ label }}</strong>{% endif %}
+  <div class="page-actions"><a class="btn" href="{{ back }}" data-list-return>{{ return_label(back) }}</a></div>
 </div>
 <div class="card">
   <div class="table-wrap">
@@ -23,26 +24,26 @@
   </div>
 </div>
 <div class="card" id="affected-hosts">
-  <h3>{{ _("Etkilenen sunucular") }} <span class="badge badge-success">{{ _("kaynak: sunucuda çalışan / kesin") }}</span></h3>
+  <h2>{{ _("Etkilenen sunucular") }} <span class="badge badge-success">{{ _("kaynak: sunucuda çalışan / kesin") }}</span></h2>
   <ul>
     {% for c, h in running %}<li><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> {{ _("— container") }} <code>{{ c.container_name }}</code> (<code>{{ c.image_ref }}</code>)</li>
-    {% else %}<li>{{ _("Bu imajı çalıştıran (bilinen) container yok.") }}</li>{% endfor %}
+    {% else %}<li>{{ _("Çalışan örnek görünmüyor") }}</li>{% endfor %}
   </ul>
 </div>
 <div class="card">
-  <h3>{{ _("Referans veren repolar") }} <span class="badge badge-neutral">{{ _("kaynak: repo / yaklaşık") }}</span></h3>
+  <h2>{{ _("Referans veren repolar") }} <span class="badge badge-neutral">{{ _("kaynak: repo / yaklaşık") }}</span></h2>
   <ul>
     {% for r in refs %}<li>{{ repo_names.get(r.repo_id, r.repo_id) }} — {{ r.path }}:{{ r.line_no }} <code>{{ r.image_name }}</code></li>
     {% else %}<li>{{ _("Bu imaja referans veren repo yok.") }}</li>{% endfor %}
   </ul>
 </div>
 {% if user.role == "admin" %}
-{{ status_form("/infra/findings/" ~ finding.id ~ "/status", manual_statuses, finding.lifecycle_status, csrf_token, request.query_params.get('return_to', '')) }}
+{{ status_form("/infra/findings/" ~ finding.id ~ "/status", manual_statuses, finding.lifecycle_status, csrf_token, request.state.return_to | default(request.query_params.get('return_to', '')), request.state.decision | default(none)) }}
 {% endif %}
 <div class="card">
-  <h3>{{ _("Olay geçmişi") }}</h3>
+  <h2>{{ _("Olay geçmişi") }}</h2>
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th>{{ _("Zaman") }}</th><th>{{ _("Olay") }}</th><th>{{ _("Geçiş") }}</th><th>{{ _("Kim") }}</th><th>{{ _("Neden") }}</th></tr></thead>
     <tbody>
       {% for e in events %}

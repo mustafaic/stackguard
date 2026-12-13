@@ -1,14 +1,16 @@
 {% extends "base.html" %}
 {% block content %}
 <a class="back-link" href="/users">{{ _("&larr; Kullanıcılar") }}</a>
-<div class="page-header"><h2>{{ target.username }}</h2><a class="btn" href="/users/{{ target.id }}/profile">{{ _("Kullanıcı profili") }}</a></div>
+<div class="page-header"><h1>{{ target.username }}</h1><a class="btn" href="/users/{{ target.id }}/profile">{{ _("Kullanıcı profili") }}</a></div>
 
 {% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 
 {% macro resource_card(kind, title, rows) -%}
 <div class="card">
-  <h3>{{ title }} <span class="muted">({{ owned[kind] | length }} / {{ rows | length }})</span></h3>
+  <h2>{{ title }} <span class="muted">(<span data-selected-count>{{ owned[kind] | length }}</span> / {{ rows | length }})</span></h2>
   {% if rows %}
+  {% from "_macros.html" import selection_tools %}
+  {{ selection_tools(_("Kaynak ara")) }}
   <div class="check-list">
     {% for r in rows %}
     <label class="checkbox-row"><input type="checkbox" name="{{ kind }}" value="{{ r.key }}" {% if r.key in owned[kind] %}checked{% endif %}> {{ r.label }}{% if kind == "repo" and r.key in auto_repos %} <span class="badge badge-info" title="{{ _('Otomatik atama açıksa kaldırılan kişi bir sonraki eşleştirmede yeniden atanabilir.') }}">{{ _("otomatik") }}</span>{% endif %}{% if r.missing %} <span class="badge badge-neutral" title="{{ _('Kaynak artık bulunamıyor (silinmiş ya da artık kullanılmıyor). İşareti kaldırarak atamayı silebilirsiniz.') }}">{{ _("bulunamadı") }}</span>{% endif %}</label>
@@ -20,10 +22,11 @@
 </div>
 {%- endmacro %}
 
-<form class="user-resources-form" method="post" action="/users/{{ target.id }}/resources">
+<form data-guard class="user-resources-form" method="post" action="/users/{{ target.id }}/resources">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <div class="card">
-    <h3>{{ _("Profil") }}</h3>
+  <input type="hidden" name="section" value="profile">
+  <div class="card" id="identity">
+    <h2>{{ _("İletişim ve GitHub eşleştirmesi") }}</h2>
     <div class="profile-fields">
       <div><label for="email">{{ _("E-posta") }}</label>
         <input type="email" id="email" name="email" value="{{ target.email or '' }}" autocomplete="off">
@@ -32,13 +35,20 @@
       <div><label for="github_login">{{ _("GitHub kullanıcı adı") }}</label>
         <input type="text" id="github_login" name="github_login" value="{{ target.github_login or '' }}" maxlength="200" placeholder="@kullanici" autocomplete="off">
       </div>
+      <button class="btn" type="submit">{{ _("İletişimi kaydet") }}</button>
     </div>
+    <p class="hint">{{ _("GitHub adını değiştirmek otomatik atamaları yeniden değerlendirir.") }}</p>
   </div>
+</form>
+<form data-guard class="user-resources-form" id="assignments" method="post" action="/users/{{ target.id }}/resources">
+  <input type="hidden" name="section" value="assignments">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if auto_repos %}<p class="hint">{{ _("Otomatik atama açıksa kaldırılan kişi bir sonraki eşleştirmede yeniden atanabilir.") }}</p>{% endif %}
   <div class="analytics-grid">
     {{ resource_card("repo", _("Repolar"), choices.repo) }}
     {{ resource_card("host", _("Sunucular"), choices.host) }}
     {{ resource_card("image", _("Docker imajları"), choices.image) }}
   </div>
-  <p><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
+  <p class="save-bar"><a href="/users">{{ _("Vazgeç") }}</a> <button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
 </form>
 {% endblock %}

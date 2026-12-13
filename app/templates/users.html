@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% from "_macros.html" import confirm_action %}
 {% block content %}
-<div class="page-header"><h2>{{ _("Kullanıcılar") }}</h2>
+<div class="page-header"><h1>{{ _("Kullanıcılar") }}</h1>
   {% if admin %}<button class="btn btn-primary" type="button" data-modal-open="new-user">{{ _("Kullanıcı ekle") }}</button>{% endif %}
 </div>
 {% if admin %}
 {% if error and not create_open %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 <dialog class="modal" id="new-user" aria-labelledby="new-user-title"{% if create_open %} data-show-modal{% endif %}>
   <form class="modal-form" method="post" action="/users">
-    <h3 class="modal-title" id="new-user-title">{{ _("Yeni kullanıcı oluştur") }}</h3>
+    <h2 class="modal-title" id="new-user-title">{{ _("Yeni kullanıcı oluştur") }}</h2>
     {% if create_open %}<p class="flash flash-error" role="alert">{{ tr(error) }}</p>{% endif %}
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="username">{{ _("Kullanıcı adı") }}</label>
@@ -35,7 +35,7 @@
   <form method="post" action="/owners/map">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="table-wrap">
-    <table>
+    <table data-responsive>
       <thead><tr><th>{{ _("GitHub kullanıcı adı") }}</th><th class="num">{{ _("Lider olduğu repo") }}</th><th class="num">{{ _("Repo") }}</th><th class="num">{{ _("Commit") }}</th><th>{{ _("Panel kullanıcısı") }}</th></tr></thead>
       <tbody>
       {% for a in unmapped %}
@@ -68,8 +68,13 @@
 {% endif %}
 
 <div class="table-wrap">
-<table id="user-list">
-  <thead><tr><th class="col-num">#</th><th>{{ _("Kullanıcı adı") }}</th><th>{{ _("Rol") }}</th><th>{{ _("GitHub") }}</th>{% if admin %}<th>{{ _("Kaynaklar") }}</th>{% endif %}<th>{{ _("Durum") }}</th>{% if admin %}<th></th>{% endif %}</tr></thead>
+<div class="filter-bar" hidden data-directory>
+  <label for="directory-search">{{ _("Kullanıcı ara") }}</label>
+  <input type="search" id="directory-search">
+  <output for="directory-search"></output>
+</div>
+<table data-responsive id="user-list">
+  <thead><tr><th class="col-num">#</th><th>{{ _("Kullanıcı adı") }}</th><th>{{ _("Rol") }}</th><th>{{ _("GitHub") }}</th>{% if admin %}<th>{{ _("Kaynaklar") }}</th>{% endif %}<th>{{ _("Durum") }}</th>{% if admin %}<th><span class="visually-hidden">{{ _("İşlemler") }}</span></th>{% endif %}</tr></thead>
   <tbody>
     {% for u in users %}
     <tr class="row-link" data-href="/users/{{ u.id }}/profile">
@@ -95,7 +100,8 @@
         <details class="popover row-menu">
           <summary class="btn-icon" title="{{ _('Diğer işlemler') }}" aria-label="{{ _('%(user)s için işlemler', user=u.username) }}">&ctdot;</summary>
           <div class="popover-panel">
-          <a class="menu-option" href="/users/{{ u.id }}/resources">{{ _("Profili düzenle") }}</a>
+          <strong class="menu-name">{{ u.full_name or u.username }} · {{ u.username }}</strong>
+          <a class="menu-option" href="/users/{{ u.id }}/resources">{{ _("Kaynaklarını düzenle") }}</a>
           {% call confirm_action(
                id="reset-pw-" ~ u.id,
                action="/users/" ~ u.id ~ "/reset-password",

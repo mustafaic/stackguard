@@ -8,10 +8,12 @@ document.addEventListener('click', function (event) {
   if (!scope) return;
   event.preventDefault();
   var value = button.getAttribute('data-check') !== 'none';
+  var changedBox;
   scope.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
-    if (!box.disabled && box.checked !== value) {
+    if (!box.disabled && !box.closest('[hidden]') && box.checked !== value) {
       box.checked = value;
-      box.dispatchEvent(new Event('change', { bubbles: true }));
+      changedBox = box;
     }
   });
+  if (changedBox) changedBox.dispatchEvent(new Event('change', { bubbles: true }));
 });

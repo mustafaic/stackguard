@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Form
 from sqlalchemy import select
-from sqlalchemy.orm import Session as DbSession, defer
+from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
 from app.auth_service import record_audit
@@ -24,8 +24,8 @@ from app.time_display import local_hour_to_utc, local_window_to_utc, utc_hour_to
 from core.access import AccessScope, FULL_ACCESS, scope_for_user
 from core.health import components
 from core.host_schedule import PERMANENT_ERRORS, PERMANENT_RETRY_HOURS, TRANSIENT_RETRY_MINUTES
-from core.digest import image_labels
-from core.models import Host, Image, Repository, SystemHeartbeat, User
+from app.image_inventory import image_inventory
+from core.models import Host, Repository, SystemHeartbeat, User
 from core.repo_scan_policy import (
     INTERVAL_CHOICES, INTERVAL_MAX, INTERVAL_MIN, MODE_SCHEDULED, MODES as REPO_POLICY_MODES, SCHEDULED_CHECK_BEAT,
     effective_repo_scan_policy, next_scheduled_check, normalize_policy,
@@ -119,22 +119,19 @@ def _host_rows(db: DbSession, min_interval: float, default_window: str, kill_on:
     return rows
 
 
-def _scope_context(db: DbSession, scope: AccessScope = FULL_ACCESS) -> Dict[str, Any]:
+def _scope_context(db: DbSession, scope: AccessScope = FULL_ACCESS, params=None) -> Dict[str, Any]:
     """"Taranacak kaynaklar" (2026-12-06): repo / imaj / sunucu icin taramadan muaf tutma tek yerde.
     Mekanizmalar mevcut alanlar: repositories.scan_excluded, images.scan_excluded, hosts.enabled.
     Goruntuleyici yalniz kendi kaynaklarini gorur."""
     repos = db.execute(select(Repository).where(scope.clause(Repository))
                        .order_by(Repository.is_active.desc(), Repository.full_name)).scalars().all()
-    images = db.execute(select(Image).options(defer(Image.sbom_gz)).where(scope.clause(Image))
-                        .order_by(Image.scan_excluded.desc(), Image.created_at.desc()).limit(500)).scalars().all()
+    inventory = image_inventory(db, scope, params or {})
     hosts = db.execute(select(Host).where(scope.clause(Host)).order_by(Host.environment.desc(), Host.hostname)).scalars().all()
     return {
         "repos": repos,
         "repos_excluded": sum(1 for r in repos if r.scan_excluded),
         "repos_inactive": sum(1 for r in repos if not r.is_active),
-        "images": images,
-        "image_labels": image_labels(db, [i.digest for i in images]),
-        "images_excluded": sum(1 for i in images if i.scan_excluded),
+        **inventory,
         "hosts": hosts,
         "hosts_excluded": sum(1 for h in hosts if not h.enabled),
     }
@@ -148,7 +145,7 @@ def _window_hours(local_window: str) -> tuple:
     return start, end
 
 
-def _schedule_context(db: DbSession, scope: AccessScope = FULL_ACCESS) -> dict:
+def _schedule_context(db: DbSession, scope: AccessScope = FULL_ACCESS, params=None) -> dict:
     now = dt.datetime.now(dt.timezone.utc)
     sched = effective_scan_schedule(db, _settings)
     beats = _beats(db)
@@ -215,7 +212,7 @@ def _schedule_context(db: DbSession, scope: AccessScope = FULL_ACCESS) -> dict:
         "window_start": window_start,
         "window_end": window_end,
         "hour_options": sorted(hour_options),
-        "scope": _scope_context(db, scope),
+        "scope": _scope_context(db, scope, params),
         "groups": groups,
         "technical": technical,
         "sched": sched,
@@ -241,7 +238,7 @@ def _schedule_context(db: DbSession, scope: AccessScope = FULL_ACCESS) -> dict:
 
 
 def _page(request: Request, db: DbSession, user: User, *, status_code: int = 200, **extra: Any):
-    return render_page(request, "schedule.html", {**_schedule_context(db, scope_for_user(db, user)), **extra}, user=user,
+    return render_page(request, "schedule.html", {**_schedule_context(db, scope_for_user(db, user), request.query_params), **extra}, user=user,
                        status_code=status_code)
 
 
@@ -250,9 +247,15 @@ def schedule_page(request: Request, db: DbSession = Depends(get_db), user: User 
     return _page(request, db, user)
 
 
+async def _schedule_form_keys(request: Request) -> set[str]:
+    # FastAPI maps both an omitted field and the empty "default" option to Form(None).
+    return set(await request.form())
+
+
 @router.post("/settings/scan-schedule")
 def update_scan_schedule(
     request: Request,
+    submitted_keys: set[str] = Depends(_schedule_form_keys),
     repo_poll_interval_minutes: Optional[str] = Form(None),
     hat_b_interval_hours: Optional[str] = Form(None),
     mirror_sync_interval_hours: Optional[str] = Form(None),
@@ -268,11 +271,12 @@ def update_scan_schedule(
         "advisory_db_sync_interval_hours": advisory_db_sync_interval_hours,
         "image_cycle_interval_hours": image_cycle_interval_hours,
     }
-    value = {k: stored_scan_schedule(db).get(k) for k in SCAN_SCHEDULE_FIELDS}
+    stored = stored_scan_schedule(db)
+    value = {k: stored.get(k) for k in SCAN_SCHEDULE_FIELDS}
     for key, raw in submitted.items():
-        if raw is None:
+        if key not in submitted_keys:
             continue
-        parsed, ok = parse_schedule_field(key, raw)
+        parsed, ok = parse_schedule_field(key, raw or "")
         if not ok:
             return _page(request, db, user, status_code=400, error=_FIELD_ERRORS[key])
         value[key] = parsed

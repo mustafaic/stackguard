@@ -50,10 +50,10 @@
 {% endif %}
 {% set confirm_class = {"danger": "btn-danger", "warning": "btn-warning", "success": "btn-success"}.get(v, "btn-primary") %}
 <button type="button" class="{{ trigger_class }}{{ extra_class }}" data-modal-open="{{ id }}">{{ trigger_label }}</button>
-<dialog class="modal" id="{{ id }}" aria-labelledby="{{ id }}-title">
+<dialog class="modal" data-decision id="{{ id }}" aria-labelledby="{{ id }}-title">
   <form class="modal-form" method="post" action="{{ action }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <h3 class="modal-title" id="{{ id }}-title">{{ title }}</h3>
+    <h2 class="modal-title" id="{{ id }}-title">{{ title }}</h2>
     <p class="modal-body">{{ body }}</p>
     {% if caller is defined %}{{ caller() }}{% endif %}
     <div class="modal-actions">
@@ -122,7 +122,10 @@
     <p class="menu-heading">{{ _("Tüm liste (filtresiz)") }}</p>
     <a class="menu-option" href="{{ download_href("csv", everything=True) }}">CSV</a>
     <a class="menu-option" href="{{ download_href("json", everything=True) }}">JSON</a>
-    {% if brief_href %}{{ brief_options(brief_href) }}{% endif %}
+    {% if brief_href %}
+    {{ brief_options(brief_href) }}
+    <p class="menu-heading menu-note">{{ _("Brif, bu kaynak türünde erişebildiğiniz tüm açık kayıtları kapsar. Liste filtreleri uygulanmaz.") }}</p>
+    {% endif %}
     <p class="menu-heading menu-note">{{ _("En fazla %(limit)s kayıt", limit=limit | num) }}</p>
   </div>
 </details>
@@ -145,22 +148,42 @@
 </details>
 {%- endmacro %}
 
+{% macro decision_fields(statuses, current, kind, submitted=none) -%}
+  {% set field = "note" if kind == "secret" else "reason" %}
+  <div class="decision-row">
+    <div>
+      <label for="new_status">{{ _("Yeni durum") }}</label>
+      <select name="new_status" id="new_status" required data-current="{{ current | status_label }}">
+        <option value="">{{ _("Yeni durum seçin") }}</option>
+        {% for s in statuses if s != current %}
+        <option value="{{ s }}"{% if submitted and s == submitted.status %} selected{% endif %}{% if kind == 'infra' and s in reason_statuses %} data-required{% endif %}>{{ s | status_label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="{{ field }}">{{ _("Not") if kind == "secret" else _("Gerekçe") }}
+        <span data-required-label hidden>{{ _("(zorunlu)") }}</span>
+      </label>
+      <input type="text" id="{{ field }}" name="{{ field }}" aria-describedby="reason-help"
+             {% if kind == 'infra' %}maxlength="500"{% endif %}{% if submitted %} autofocus aria-invalid="true" required{% endif %}>
+    </div>
+    <button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button>
+  </div>
+  <p id="reason-help" class="{{ 'field-error' if submitted else 'hint' }}">{% if kind == 'infra' %}
+    {{ _("Yanlış alarm, Etkilenmiyor ve Risk kabul edildi için gerekçe zorunludur.") }}
+    {% else %}{{ _("İsteğe bağlıdır. Denetim kaydına yazılır.") }}{% endif %}</p>
+{%- endmacro %}
+
 {# A4: bulgu durumunu elle degistirme (yalniz admin). RESOLVED secenek degildir. #}
-{% macro status_form(action, statuses, current, csrf_token, return_to="") -%}
+{% macro status_form(action, statuses, current, csrf_token, return_to="", submitted=none) -%}
 <div class="card" id="status-change">
-  <h3>{{ _("Durumu değiştir") }}</h3>
+  <h2>{{ _("Durumu değiştir") }}</h2>
   <form method="post" action="{{ action }}" data-confirm="{{ _('Bulgunun durumu değiştirilsin mi?') }}" data-confirm-body="{{ _('Durum değişikliği listeleri, bildirimleri ve SLA göstergelerini etkiler; gerekçe denetim kaydına yazılır.') }}" data-confirm-label="{{ _('Durumu değiştir') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="return_to" value="{{ return_to }}">
-    <label for="new_status">{{ _("Yeni durum") }}</label>
-    <select name="new_status" id="new_status">
-      {% for s in statuses %}<option value="{{ s }}" {% if s == current %}selected{% endif %}>{{ s | status_label }}</option>{% endfor %}
-    </select>
-    <label for="reason">{{ _("Gerekçe (denetim kaydına yazılır; \"Yanlış alarm\", \"Etkilenmiyor\" ve \"Risk kabul edildi\" için zorunlu)") }}</label>
-    <input type="text" id="reason" name="reason" maxlength="500" placeholder="{{ _('örn. bileşen kullanılmıyor, vendor değerlendirmesi') }}">
-    <p><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
+    {{ decision_fields(statuses, current, "infra", submitted) }}
   </form>
-  <p class="hint">{{ _("\"Çözüldü\" (RESOLVED) panelden ayarlanamaz: yalnız eşleştirme motorları, taze veritabanıyla kapatır.") }}</p>
+  <p class="hint">{{ _("Çözülen bulguları tarama motoru otomatik kapatır.") }}</p>
 </div>
 {%- endmacro %}
 
@@ -225,16 +248,8 @@
 {# Gorunum aciklamasi + aktif filtre cipleri (tiklayinca o filtre kalkar). #}
 {% macro active_filters(filters, status_filter=none) -%}
 {% set hidden = filters.counts.get("all", 0) - filters.counts.get(filters.view, 0) %}
-{% if status_filter is not none or (filters.view != "all" and hidden > 0) or filters.chips %}
+{% if (filters.view != "all" and hidden > 0) or filters.chips %}
 <div class="filter-summary">
-  {% if status_filter is not none %}
-  <p class="hint">
-    {{ _("Durum") }} ·
-    {% if status_filter == "all" %}{{ _("Tüm durumlar") }}
-    {% elif status_filter %}{{ status_filter | status_label }}
-    {% else %}{{ _("Açık bulgular") }}{% endif %}
-  </p>
-  {% endif %}
   {% if filters.view != "all" and hidden > 0 %}
   <p class="hint" id="hidden-findings-note"><strong>{{ hidden | num }}</strong> {{ _("bulgu bu görünümde gizli.") }} <a href="{{ url_with(view='all') }}">{{ _("Tümünü göster") }}</a></p>
   {% endif %}
@@ -305,37 +320,37 @@
       <label for="q" class="visually-hidden">{{ _("Paket adı veya CVE") }}</label>
       <input type="text" name="q" id="q" value="{{ filters.q }}" placeholder="{{ _('Paket adı veya CVE') }}">
     </div>
+    {% if statuses is not none %}
+    <div class="filter-field">
+      <label class="visually-hidden" for="status">{{ _("Durum") }}</label>
+      <select name="status" id="status">
+        <option value="" {% if not status_filter %}selected{% endif %}>{{ status_default }}</option>
+        <option value="all" {% if status_filter == "all" %}selected{% endif %}>{{ _("Tüm durumlar") }}</option>
+        {% for s in statuses %}<option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s | status_label }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    {% if filters.source %}
+    <div class="filter-field">
+      <label class="visually-hidden" for="f-{{ filters.source.param }}">{{ tr(filters.source.name) }}</label>
+      <select name="{{ filters.source.param }}" id="f-{{ filters.source.param }}">
+        <option value="" {% if not filters.source.value %}selected{% endif %}>{{ tr(filters.source.name) }} · {{ _("Tümü") }}</option>
+        {% for value, text in filters.source.options %}<option value="{{ value }}" {% if filters.source.value == value %}selected{% endif %}>{{ text }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    <div class="filter-field">
+      <label class="visually-hidden" for="sev">{{ _("Önem") }}</label>
+      <select name="sev" id="sev">
+        <option value="" {% if not filters.sev %}selected{% endif %}>{{ _("Önem") }} · {{ _("Tümü") }}</option>
+        {% for value, text in filters.sev_options %}<option value="{{ value }}" {% if filters.sev == value %}selected{% endif %}>{{ tr(text) }}</option>{% endfor %}
+      </select>
+    </div>
     <button class="btn" type="submit">{{ _("Ara") }}</button>
   </div>
   <details class="advanced-filters">
-    <summary class="btn">{{ _("Filtreler") }}{% if status_filter or filters.chips %} · {{ (filters.chips | length) + (1 if status_filter else 0) }}{% endif %}</summary>
+    <summary class="btn">{{ _("Filtreler") }}</summary>
     <div class="filter-row">
-      {% if statuses is not none %}
-      <div class="filter-field">
-        <label for="status">{{ _("Durum") }}</label>
-        <select name="status" id="status">
-          <option value="" {% if not status_filter %}selected{% endif %}>{{ status_default }}</option>
-          <option value="all" {% if status_filter == "all" %}selected{% endif %}>{{ _("Tüm durumlar") }}</option>
-          {% for s in statuses %}<option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s | status_label }}</option>{% endfor %}
-        </select>
-      </div>
-      {% endif %}
-      {% if filters.source %}
-      <div class="filter-field">
-        <label for="f-{{ filters.source.param }}">{{ tr(filters.source.name) }}</label>
-        <select name="{{ filters.source.param }}" id="f-{{ filters.source.param }}">
-          <option value="" {% if not filters.source.value %}selected{% endif %}>{{ _("Tümü") }}</option>
-          {% for value, text in filters.source.options %}<option value="{{ value }}" {% if filters.source.value == value %}selected{% endif %}>{{ text }}</option>{% endfor %}
-        </select>
-      </div>
-      {% endif %}
-      <div class="filter-field">
-        <label for="sev">{{ _("Önem") }}</label>
-        <select name="sev" id="sev">
-          <option value="" {% if not filters.sev %}selected{% endif %}>{{ _("Tümü") }}</option>
-          {% for value, text in filters.sev_options %}<option value="{{ value }}" {% if filters.sev == value %}selected{% endif %}>{{ tr(text) }}</option>{% endfor %}
-        </select>
-      </div>
       <div class="filter-field">
         <label for="cvss">{{ _("En az CVSS") }}</label>
         <input type="number" name="cvss" id="cvss" class="input-cvss" min="0.1" max="10" step="0.1" inputmode="decimal" value="{{ filters.cvss_text }}" placeholder="{{ _('ör. 7.5') }}" title="{{ _('Bu skor ve üzerindeki bulgular (skoru olmayanlar gizlenir)') }}">
@@ -407,7 +422,7 @@
 {%- endmacro %}
 
 {% macro owner_button(kind, key) -%}
-<a class="btn" data-owner-picker href="/users/resource-owners?resource={{ kind }}:{{ key | string | urlencode }}" aria-haspopup="dialog">{{ _("Sorumlular") }}</a>
+<a class="btn" data-owner-picker href="/users/resource-owners?resource={{ kind }}:{{ key | string | urlencode }}" aria-haspopup="dialog">{{ _("Sorumluları düzenle") }}</a>
 {%- endmacro %}
 
 {% macro asset_delete(kind, key, name, csrf_token, text_button=false) -%}
@@ -435,4 +450,55 @@
     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/></svg>
   </button>{% endif %}
 </form>
+{%- endmacro %}
+
+{% macro section_pages(p, anchor, label) -%}
+{% if p.total %}
+<nav class="pagination-nav" aria-label="{{ label }}">
+  <span class="hint">{{ label }} · {{ p.offset + 1 }}–{{ [p.offset + p.size, p.total] | min }} / <strong>{{ p.total | num }}</strong></span>
+  <div class="page-btns">
+    {% if p.offset %}<a class="btn" href="{{ section_href(p.key, p.number - 1) }}#{{ anchor }}">{{ _("Önceki") }}</a>{% endif %}
+    {% if p.offset + p.size < p.total %}<a class="btn" href="{{ section_href(p.key, p.number + 1) }}#{{ anchor }}">{{ _("Sonraki") }}</a>{% endif %}
+  </div>
+</nav>
+{% endif %}
+{%- endmacro %}
+
+{% macro image_filters(page, query, state, running, path) %}
+<form class="filter-bar" method="get" action="{{ path }}#image-list">
+  <label for="image_q">{{ _("İmaj adı veya digest") }}</label>
+  <input type="search" name="image_q" id="image_q" value="{{ query }}">
+  <select name="image_state" aria-label="{{ _('Tarama durumu') }}">
+    {% for key, label in [("", _("Tüm durumlar")), ("success", _("Başarılı")), ("partial", _("Kısmi")),
+        ("failed", _("Başarısız")), ("not_assessed", _("Taranamadı")), ("pending", _("Bekliyor")), ("excluded", _("Hariç"))] %}
+    <option value="{{ key }}"{% if key == state %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <select name="running" aria-label="{{ _('Çalışma durumu') }}">
+    {% for key, label in [("", _("Tüm imajlar")), ("yes", _("Çalışıyor")), ("no", _("Çalışan örnek görünmüyor"))] %}
+    <option value="{{ key }}"{% if key == running %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <button class="btn btn-primary">{{ _("Ara") }}</button>
+  {% if query or state or running %}<a href="{{ path }}#image-list">{{ _("Temizle") }}</a>{% endif %}
+</form>
+{{ section_pages(page, "image-list", _("İmajlar")) }}
+{% if not page.total and (query or state or running) %}<p class="hint">{{ _("Filtrelere uyan imaj yok.") }}</p>{% endif %}
+{% endmacro %}
+
+{% macro selection_tools(title) %}
+<div class="selection-tools" hidden>
+  <input type="search" aria-label="{{ title }}" placeholder="{{ title }}" autocomplete="off" data-search>
+  <label class="checkbox-row"><input type="checkbox" data-selected>{{ _("Yalnız seçilenler") }}</label>
+  <button type="button" class="btn-link" data-bulk data-add="{{ _('Görünenleri seç') }}" data-remove="{{ _('Seçimi kaldır') }}"></button>
+  <output aria-live="polite" data-summary="{{ _('Seçili {n} · Eklenen {a} · Çıkarılan {r}') }}"></output>
+  <span class="hint" hidden>{{ _("Eşleşme yok.") }}</span>
+</div>
+{% endmacro %}
+
+{% macro empty_search(query, filtered=true) -%}
+{% if query %}
+  <strong>“{{ query }}”</strong> · <a href="{{ url_with(q=none) }}">{{ _("Aramayı temizle") }}</a>
+  {% if filtered %} · <a href="{{ url_with(view='all') }}">{{ _("Tüm risklerde ara") }}</a>{% endif %}
+{% endif %}
 {%- endmacro %}

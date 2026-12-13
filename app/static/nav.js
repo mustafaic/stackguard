@@ -10,7 +10,7 @@ document.addEventListener('DOMContentLoaded', function () {
   var backdrop = document.getElementById('sidebar-backdrop');
   if (!toggle || !sidebar || !backdrop) return;
 
-  var mobile = window.matchMedia('(max-width: 860px)');
+  var mobile = window.matchMedia('(max-width: 1099px)');
   var main = document.querySelector('main');
 
   function close(restoreFocus) {

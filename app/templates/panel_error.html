@@ -1,11 +1,14 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="card">
-  {% if code == 403 %}
-  <h2>{{ _("Bu sayfaya erişim yetkiniz yok") }}</h2>
+  {% if code in (400, 409, 422) %}
+  <h1>{{ _("İşlem tamamlanamadı") }}</h1>
+  <p>{{ _("Önceki sayfaya dönüp bilgileri kontrol edin. Kayıt değişmişse sayfayı yenileyin.") }}</p>
+  {% elif code == 403 %}
+  <h1>{{ _("Bu sayfaya erişim yetkiniz yok") }}</h1>
   <p>{{ _("Bu sayfaya erişmeniz gerekiyorsa yöneticinizle iletişime geçin.") }}</p>
   {% else %}
-  <h2>{{ _("Sayfa bulunamadı") }}</h2>
+  <h1>{{ _("Sayfa bulunamadı") }}</h1>
   <p>{{ _("Bağlantı eski olabilir. Özet ekranından ilgili sayfaya tekrar ulaşabilirsiniz.") }}</p>
   {% endif %}
   {% if list_href %}<a class="btn btn-primary" href="{{ list_href }}">{{ _("Listeye dön") }}</a>

@@ -27,6 +27,7 @@ from app.deps import get_db, render_page, require_admin, require_user
 from app.i18n import N_, gettext as _
 from app.routes_settings import _settings
 from app.time_display import local_hour_to_utc, utc_hour_to_local
+from app.finding_sources import image_names_in_scope
 from core.access import AccessScope, FULL_ACCESS, owner_counts, owner_recipients, scope_for_user
 from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
 from core.digest import build_digest, digest_counts
@@ -270,6 +271,7 @@ def _notifications_context(db: DbSession, user: Optional[User] = None) -> dict:
     now = dt.datetime.now(dt.timezone.utc)
     is_admin = user is None or user.role == "admin"
     access = FULL_ACCESS if is_admin else scope_for_user(db, user)
+    visible_names = set() if is_admin else set(image_names_in_scope(db, access))
     notifications = {**DEFAULT_NOTIFICATIONS, **(get_setting(db, NOTIFICATIONS_KEY) or {})}
     email_events = {**DEFAULT_NOTIFICATIONS["events"], **(notifications.get("events") or {})}
     teams = {**DEFAULT_TEAMS, **(get_setting(db, TEAMS_KEY) or {})}
@@ -310,7 +312,8 @@ def _notifications_context(db: DbSession, user: Optional[User] = None) -> dict:
         "digest_preview": _digest_preview(db, digest_hours, access),
         "owner_rows": _owner_rows(db, bool(notifications.get("email_enabled"))) if is_admin else [],
         "my_counts": None if is_admin else {
-            "repo": len(access.repo_ids), "host": len(access.host_ids), "image": len(access.image_names)},
+            "repo": len(access.repo_ids), "host": len(access.host_ids), "image": len(visible_names),
+            "direct": len(visible_names & access.image_names), "related": len(visible_names - access.image_names)},
         "panel_url": _panel_url(db),
         "panel_url_stored": (get_setting(db, PANEL_URL_KEY) or {}).get("url"),
         "panel_url_env": _settings.panel_base_url or None,

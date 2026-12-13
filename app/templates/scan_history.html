@@ -1,22 +1,22 @@
 {% extends "base.html" %}
 {% from "_macros.html" import result_pagination %}
 {% block content %}
-<div class="page-header"><h2>{{ _("Tarama geçmişi") }}</h2></div>
+<div class="page-header"><h1>{{ _("Tarama geçmişi") }}</h1></div>
 <p class="hint">{{ _("Sonuçları görmek için bir tarama açın.") }}</p>
 <nav class="subnav" aria-label="{{ _('Tarama kategorileri') }}">
-  <a href="/scan-history" {% if not category %}class="active" aria-current="page"{% endif %}>{{ _("Tümü") }}</a>
+  <a href="{{ url_with(category=none) }}" {% if not category %}class="active" aria-current="page"{% endif %}>{{ _("Tümü") }}</a>
   {% for key, label in categories.items() %}
-  <a href="/scan-history?category={{ key }}" {% if category == key %}class="active" aria-current="page"{% endif %}>{{ tr(label) }}</a>
+  <a href="{{ url_with(category=key) }}" {% if category == key %}class="active" aria-current="page"{% endif %}>{{ tr(label) }}</a>
   {% endfor %}
 </nav>
 <section class="card" aria-labelledby="active-scans-heading">
   <div class="card-head">
-    <h3 id="active-scans-heading">{{ _("Sıradaki ve süren taramalar") }}</h3>
+    <h2 id="active-scans-heading">{{ _("Sıradaki ve süren taramalar") }}</h2>
     <a class="btn btn-ghost" href="{{ url_with(page=page) }}">{{ _("Yenile") }}</a>
   </div>
   {% if pending %}
     <p class="hint">{{ _("İş sayısı: %(n)s", n=pending_total | num) }}{% if pending_total > pending | length %} · {{ _("En yeni 50 iş gösteriliyor.") }}{% endif %}</p>
-    <div class="table-wrap"><table>
+    <div class="table-wrap"><table data-responsive>
       <thead><tr><th>{{ _("Zaman") }}</th><th>{{ _("Kategori") }}</th><th>{{ _("Hedef") }}</th><th>{{ _("Durum") }}</th></tr></thead>
       <tbody>{% for job in pending %}
         <tr><td>{{ job.since | ts }}</td><td>{{ tr(categories[job.category]) }}</td>
@@ -26,8 +26,23 @@
     </table></div>
   {% else %}<p class="muted">{{ _("Bekleyen veya süren iş yok.") }}</p>{% endif %}
 </section>
+<form method="get" class="filter-bar" action="/scan-history">
+  {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
+  <label for="q">{{ _("Hedef") }}</label>
+  <input type="search" name="q" id="q" value="{{ filters.q }}">
+  <label for="status">{{ _("Durum") }}</label>
+  <select name="status" id="status">
+    {% for key, label in [("", _("Tümü")), ("failed", _("Başarısız")), ("partial", _("Kısmi")), ("success", _("Başarılı")), ("needs_review", _("İnceleme gerekli"))] %}
+      <option value="{{ key }}"{% if key == filters.status %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <label for="date">{{ _("Tarih") }}</label>
+  <input type="date" name="date" id="date" value="{{ filters.date }}">
+  <button class="btn btn-primary">{{ _("Ara") }}</button>
+  <a href="{{ url_with(q=none, date=none, status=none) }}">{{ _("Temizle") }}</a>
+</form>
 <div class="table-wrap">
-<table>
+<table data-responsive>
   <thead><tr><th class="col-num">#</th><th>{{ _("Zaman") }}</th><th>{{ _("Kategori") }}</th><th>{{ _("Hedef") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Değişim") }}</th></tr></thead>
   <tbody>
     {% for row in rows %}
@@ -36,7 +51,7 @@
       <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
       <td><a class="row-link-target" href="{{ detail_href("/scan-history/" ~ r.id) }}">{{ r.started_at | ts }}</a></td>
       <td><span class="badge badge-neutral">{{ tr(categories.get(row.category, row.category)) }}</span></td>
-      <td>{{ row.target }}</td>
+      <td>{% if row.image_name %}{{ row.image_name }}<br>{% endif %}{{ row.target }}</td>
       <td>{{ r.status | run_status_badge }}</td>
       <td>
         {% if row.created is not none or row.resolved is not none %}
@@ -45,7 +60,7 @@
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="6">{{ _("Henüz tarama kaydı yok.") }}</td></tr>
+    <tr><td colspan="6">{{ _("Eşleşme yok.") if filters.q or filters.status or filters.date else _("Henüz tarama kaydı yok.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% from "_macros.html" import export_menu, findings_nav, finding_filter_bar, view_tabs, active_filters, sort_th, package_cell, vuln_cell, severity_cell, action_cell, result_pagination %}
+{% from "_macros.html" import empty_search %}
 {% block content %}
 <div class="page-header">
-  <h2>{{ _("Bulgular") }}</h2>
+  <h1>{{ _("Bulgular") }}</h1>
   <div class="page-actions">
     {{ export_menu(20000, brief_href="/remediation-brief.md?source=image") }}
   </div>
@@ -12,7 +13,7 @@
 {{ view_tabs(filters) }}
 {{ active_filters(filters, status_filter) }}
 <div class="table-wrap">
-<table>
+<table data-responsive>
   <thead><tr>
     <th class="col-num">#</th><th>{{ _("İmaj") }}</th>
       {{ sort_th(_("Paket"), "package", "", sort, dir) }}
@@ -25,14 +26,14 @@
     {% set rows = running.get(f.image_digest, []) %}
     <tr class="row-link" data-href="{{ detail_href("/infra/findings/" ~ f.id) }}">
       <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
-      <td class="nowrap"><div class="cell-stack"><a class="row-link-target" href="{{ detail_href("/infra/findings/" ~ f.id) }}"><code>{{ f.image_digest[7:19] }}</code></a>{% set host_names = rows | map(attribute=1) | map(attribute='hostname') | unique | list %}<span class="muted" title="{{ host_names | join(', ') }}">{% if host_names %}{{ host_names[0] }}{% if host_names | length > 1 %} +{{ host_names | length - 1 }}{% endif %}{% else %}{{ _("çalışmıyor") }}{% endif %}</span></div></td>
+      <td class="nowrap"><div class="cell-stack"><a class="row-link-target" href="{{ detail_href("/infra/findings/" ~ f.id) }}">{% if labels.get(f.image_digest) %}{{ labels[f.image_digest] }}<br>{% endif %}<code>{{ f.image_digest[7:19] }}</code></a>{% set host_names = rows | map(attribute=1) | map(attribute='hostname') | unique | list %}<span class="muted" title="{{ host_names | join(', ') }}">{% if host_names %}{{ host_names[0] }}{% if host_names | length > 1 %} +{{ host_names | length - 1 }}{% endif %}{% else %}{{ _("Çalışan örnek görünmüyor") }}{% endif %}</span></div></td>
       <td>{{ package_cell(f.package_name, f.version) }}</td>
       <td>{{ vuln_cell(f) }}</td>
       <td>{{ severity_cell(f) }}</td>
       <td>{{ action_cell(f) }}</td>
     </tr>
     {% else %}
-    <tr><td colspan="6">{{ _("Bu filtreye uyan imaj bulgusu yok.") }}</td></tr>
+    <tr><td colspan="6">{{ _("Bu filtreye uyan imaj bulgusu yok.") }} {{ empty_search(filters.q, filters.view != "all") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

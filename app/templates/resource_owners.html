@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <a class="back-link" href="/owners">{{ _("Kaynak atama") }}</a>
-<div class="page-header"><h2>{{ _("Kaynak atama") }}</h2></div>
+<div class="page-header"><h1>{{ _("Kaynak atama") }}</h1></div>
 <form method="get" action="/users/resource-owners" class="filter-bar">
   <label for="resource">{{ _("Kaynak") }}</label>
   <select id="resource" name="resource" required class="auto-submit">

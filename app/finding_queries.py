@@ -58,11 +58,14 @@ def finding_query(db, model, scope, params, *, export=False):
     return query, filters, status, sort, direction
 
 
-def secret_query(db, scope, status, repo):
+def secret_query(db, scope, status, repo, q=""):
     source = repo_source(db, scope, repo)
     if source.value not in {value for value, _ in source.options}:
         source.value = ""
     query = select(SecretFinding).where(scope.clause(SecretFinding))
+    if q.strip():
+        query = query.where(SecretFinding.rule_id.icontains(q.strip(), autoescape=True)
+                            | SecretFinding.file_path.icontains(q.strip(), autoescape=True))
     chosen = source_clause(source, SecretFinding.repo_id)
     if chosen is not None:
         query = query.where(chosen)

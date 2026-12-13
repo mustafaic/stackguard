@@ -1,15 +1,16 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="page-header"><h2>{{ _("Kaynak atama") }}</h2></div>
+<div class="page-header"><h1>{{ _("Kaynak atama") }}</h1></div>
 <nav class="view-tabs" aria-label="{{ _('Kaynak') }}">
   {% for key, label in (("repo", _("Repolar")), ("host", _("Sunucular")), ("image", _("Docker imajları"))) %}
     <a class="view-tab{% if kind == key %} active{% endif %}" href="/owners?kind={{ key }}"{% if kind == key %} aria-current="true"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>
 {% if kind != "repo" %}
+<p class="hint">{{ _("Sunucu ve imaj sorumluları elle atanır. GitHub eşleştirmesi yalnız repolara uygulanır.") }}</p>
 <div class="table-wrap">
-  <table>
-    <thead><tr><th>{{ _("Sunucu") if kind == "host" else _("İmaj") }}</th><th>{{ _("Sorumlular") }}</th><th></th></tr></thead>
+  <table data-responsive>
+    <thead><tr><th>{{ _("Sunucu") if kind == "host" else _("İmaj") }}</th><th>{{ _("Sorumlular") }}</th><th><span class="visually-hidden">{{ _("İşlemler") }}</span></th></tr></thead>
     <tbody>
     {% for item in items %}
       <tr>
@@ -22,11 +23,10 @@
   </table>
 </div>
 {% else %}
-<p class="page-sub">{{ _("Elle atanan sorumlular önceliklidir.") }}</p>
-<div class="card" id="owner-rule"{% if syncing %} data-auto-refresh="4" data-reload-when-done data-live-done="{{ _('Commit verisi güncellendi.') }}"{% endif %}>
+<details class="card disclosure" id="owner-rule"{% if syncing or error %} open{% endif %}{% if syncing %} data-auto-refresh="4" data-reload-when-done data-live-done="{{ _('Commit verisi güncellendi.') }}"{% endif %}>
+  <summary>{{ _("Atama kuralı") }} · {% if settings.mode == "auto" %}{{ _("Otomatik atama") }}{% else %}{{ _("Öneri") }}{% endif %}</summary>
   <div data-live="owner-rule-state">
-  <h3>{{ _("Kural") }}</h3>
-  <form method="post" action="/owners/settings" class="owner-rule-form">
+  <form data-guard method="post" action="/owners/settings" class="owner-rule-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <fieldset class="checkbox-list">
       <legend>{{ _("Sahip nasıl atansın?") }}</legend>
@@ -40,7 +40,7 @@
       <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
     </div>
   </form>
-  <p class="hint">{{ _("Eşitlikte en çok 3 kişi atanır. Bot commit’leri sayılmaz.") }}</p>
+  <p class="hint">{{ _("Elle atanan sorumlular önceliklidir.") }} {{ _("Eşitlikte en çok 3 kişi atanır. Bot commit’leri sayılmaz.") }}</p>
   <div class="form-actions">
     <form method="post" action="/owners/sync" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -53,11 +53,11 @@
     </span>
   </div>
   </div>
-</div>
+</details>
 
 <div class="card" id="owner-repos">
   <div class="card-head">
-    <h3>{{ _("Repolar") }}</h3>
+    <h2>{{ _("Repolar") }}</h2>
     {% if pending %}
     <form method="post" action="/owners/apply" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -71,8 +71,8 @@
     {% endfor %}
   </nav>
   <div class="table-wrap">
-  <table>
-    <thead><tr><th>{{ _("Repo") }}</th><th>{{ _("En çok commit atanlar") }}</th><th>{{ _("Sahip") }}</th><th>{{ _("Durum") }}</th><th></th></tr></thead>
+  <table data-responsive>
+    <thead><tr><th>{{ _("Repo") }}</th><th>{{ _("En çok commit atanlar") }}</th><th>{{ _("Sahip") }}</th><th>{{ _("Durum") }}</th><th><span class="visually-hidden">{{ _("İşlemler") }}</span></th></tr></thead>
     <tbody>
     {% for p in plans %}
       <tr>

@@ -1,7 +1,8 @@
 {% extends "base.html" %}
+{% from "_macros.html" import section_pages %}
 {% block content %}
-<h2>{{ _("Etki alanı (blast radius)") }}</h2>
-<p class="hint">{{ _("Etkilenen varlıkları CVE veya paket adıyla bulun.") }}</p>
+<h1>{{ _("Etki alanı (blast radius)") }}</h1>
+<p class="hint">{{ _("Bir paket veya CVE nerelerde var? Örneğin openssl ya da bir CVE numarası arayın.") }}</p>
 <form method="get" action="/blast-radius" class="filter-bar">
   <label for="q">{{ _("CVE / GHSA / OSV ID veya paket adı") }}</label>
   <input type="text" id="q" name="q" value="{{ q }}" placeholder="{{ _('örn. lodash veya GHSA-xxxx') }}">
@@ -9,15 +10,21 @@
 </form>
 
 {% if q %}
+<nav class="section-links">
+  <a href="#repo-blast">{{ _("Repolar") }} · {{ repo_count }} / {{ repo_page.total }} {{ _("bulgu") }}</a>
+  <a href="#image-blast">{{ _("İmajlar") }} · {{ image_count }} / {{ image_page.total }} {{ _("bulgu") }}</a>
+  <a href="#host-blast">{{ _("Sunucular") }} · {{ host_count }} / {{ host_page.total }} {{ _("bulgu") }}</a>
+  {% if inventory %}<a href="#inventory-search">{{ _("Kurulu paketler") }}</a>{% endif %}
+</nav>
 {% if inventory %}
 <section class="card" id="inventory-search">
-  <h3>{{ _("Envanterde kurulu (zafiyet bilgisinden bağımsız)") }}</h3>
+  <h2>{{ _("Envanterde kurulu (zafiyet bilgisinden bağımsız)") }}</h2>
   <p class="hint">{{ _("Kurulu paketler adla eşleştirilir. Etkiyi sürüme bakarak doğrulayın.") }} <strong>{{ inventory.host_count }}</strong> {{ _("sunucu,") }} <strong>{{ inventory.image_count }}</strong> {{ _("imaj.") }}</p>
   {% if inventory.hosts_without_inventory %}<p class="text-danger">{{ _("Envanteri olmayan (aranamayan) sunucu:") }} {% for h in inventory.hosts_without_inventory[:10] %}{{ h.hostname }}{% if not loop.last %}, {% endif %}{% endfor %}{% if inventory.hosts_without_inventory | length > 10 %} +{{ inventory.hosts_without_inventory | length - 10 }}{% endif %}</p>{% endif %}
   {% if inventory.unreadable %}<p class="text-danger">{{ _("Envanteri okunamayan imaj:") }} {{ inventory.unreadable }}</p>{% endif %}
   {% if inventory.truncated %}<p class="text-danger">{{ _("Sonuç kesildi: daha dar bir ad arayın.") }}</p>{% endif %}
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("Paket") }}</th><th>{{ _("Sürüm") }}</th><th>{{ _("Kaynak paket") }}</th><th>{{ _("Envanter zamanı") }}</th></tr></thead>
     <tbody>
       {% for r in inventory.hosts %}
@@ -28,13 +35,13 @@
         <td>{{ r.version }}</td><td>{{ r.source or "-" }}</td><td>{{ r.seen | ts }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="6">{{ _("Hiçbir sunucu envanterinde bulunamadı.") }}</td></tr>
+      <tr><td colspan="6">{{ _("Aranabilen sunucularda eşleşme yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th class="col-num">#</th><th>{{ _("İmaj") }}</th><th>{{ _("Çalıştıran sunucular") }}</th><th>{{ _("Paket") }}</th><th>{{ _("Sürüm") }}</th></tr></thead>
     <tbody>
       {% for r in inventory.images %}
@@ -45,24 +52,24 @@
         <td>{{ r.package }}</td><td>{{ r.version }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="5">{{ _("Hiçbir imaj envanterinde bulunamadı.") }}</td></tr>
+      <tr><td colspan="5">{{ _("Aranabilen imajlarda eşleşme yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
 </section>
 {% endif %}
-<h3 id="repo-blast">{{ _("Repolar") }}</h3>
-<p><strong>{{ affected_repo_count }}</strong> {{ _("repo etkileniyor,") }} <strong>{{ results | length }}</strong> {{ _("bulgu eşleşti.") }}</p>
+<h2 id="repo-blast">{{ _("Repolar") }}</h2>
+<p><strong>{{ repo_count }}</strong> {{ _("repo etkileniyor,") }} <strong>{{ repo_page.total }}</strong> {{ _("bulgu eşleşti.") }}</p>
 <div class="table-wrap">
-<table>
+<table data-responsive>
   <thead><tr><th class="col-num">#</th><th>{{ _("Repo") }}</th><th>{{ _("Paket") }}</th><th>{{ _("Sürüm") }}</th><th>{{ _("Zafiyet") }}</th><th>{{ _("Durum") }}</th></tr></thead>
   <tbody>
     {% for r in results %}
-    <tr class="row-link" data-href="/findings/{{ r.finding.id }}">
-      <td class="col-num">{{ loop.index }}</td>
+    <tr class="row-link" data-href="{{ detail_href("/findings/" ~ r.finding.id) }}">
+      <td class="col-num">{{ repo_page.offset + loop.index }}</td>
       <td>{{ r.repo_name }}</td>
-      <td><a class="row-link-target" href="/findings/{{ r.finding.id }}">{{ r.finding.package_name }}</a></td>
+      <td><a class="row-link-target" href="{{ detail_href("/findings/" ~ r.finding.id) }}">{{ r.finding.package_name }}</a></td>
       <td>{{ r.finding.version }}</td>
       <td>{{ r.finding.canonical_vulnerability_id | cve_id(r.finding.aliases) }}</td>
       <td>{{ r.finding.lifecycle_status | status_badge }}</td>
@@ -73,17 +80,18 @@
   </tbody>
 </table>
 </div>
+{{ section_pages(repo_page, "repo-blast", _("Repolar")) }}
 
-<h3 id="image-blast">{{ _("Docker imajları") }}</h3>
-<p><strong>{{ image_affected_host_count }}</strong> {{ _("sunucu etkilenen imajları çalıştırıyor (kesin),") }} <strong>{{ image_affected_repo_count }}</strong> {{ _("repo bu imajlara referans veriyor (yaklaşık);") }} <strong>{{ image_results | length }}</strong> {{ _("imaj bulgusu eşleşti.") }}</p>
+<h2 id="image-blast">{{ _("Docker imajları") }}</h2>
+<p><strong>{{ image_affected_host_count }}</strong> {{ _("sunucu etkilenen imajları çalıştırıyor (kesin),") }} <strong>{{ image_affected_repo_count }}</strong> {{ _("repo bu imajlara referans veriyor (yaklaşık);") }} <strong>{{ image_page.total }}</strong> {{ _("imaj bulgusu eşleşti.") }}</p>
 <div class="table-wrap">
-<table>
+<table data-responsive>
   <thead><tr><th class="col-num">#</th><th>{{ _("İmaj") }}</th><th>{{ _("Çalıştıran sunucular (kesin)") }}</th><th>{{ _("Repo referansı (yaklaşık)") }}</th><th>{{ _("Paket") }}</th><th>{{ _("Sürüm") }}</th><th>{{ _("Zafiyet") }}</th><th>{{ _("Durum") }}</th></tr></thead>
   <tbody>
     {% for r in image_results %}
-    <tr class="row-link" data-href="/infra/findings/{{ r.finding.id }}">
-      <td class="col-num">{{ loop.index }}</td>
-      <td><a class="row-link-target" href="/infra/findings/{{ r.finding.id }}"><code>{{ r.finding.image_digest[:19] }}</code></a></td>
+    <tr class="row-link" data-href="{{ detail_href("/infra/findings/" ~ r.finding.id) }}">
+      <td class="col-num">{{ image_page.offset + loop.index }}</td>
+      <td><a class="row-link-target" href="{{ detail_href("/infra/findings/" ~ r.finding.id) }}"><code>{{ r.finding.image_digest[:19] }}</code></a></td>
       <td>{% for h in r.hosts[:4] %}{{ h[1] }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">-</span>{% endfor %}{% if r.hosts | length > 4 %} +{{ r.hosts | length - 4 }}{% endif %}</td>
       <td>{% for ref in r.refs[:4] %}{{ image_repo_names.get(ref.repo_id, ref.repo_id) }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">-</span>{% endfor %}</td>
       <td>{{ r.finding.package_name }}</td>
@@ -97,16 +105,17 @@
   </tbody>
 </table>
 </div>
-<h3 id="host-blast">{{ _("Sunucular") }}</h3>
-<p><strong>{{ affected_host_count }}</strong> {{ _("sunucu etkileniyor,") }} <strong>{{ host_results | length }}</strong> {{ _("bulgu eşleşti.") }}</p>
+{{ section_pages(image_page, "image-blast", _("İmajlar")) }}
+<h2 id="host-blast">{{ _("Sunucular") }}</h2>
+<p><strong>{{ host_count }}</strong> {{ _("sunucu etkileniyor,") }} <strong>{{ host_page.total }}</strong> {{ _("bulgu eşleşti.") }}</p>
 <div class="table-wrap">
-<table>
+<table data-responsive>
   <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("Sahip") }}</th><th>{{ _("Paket") }}</th><th>{{ _("Sürüm") }}</th><th>{{ _("Zafiyet") }}</th><th>{{ _("Durum") }}</th></tr></thead>
   <tbody>
     {% for r in host_results %}
-    <tr class="row-link" data-href="/infra/host-findings/{{ r.finding.id }}">
-      <td class="col-num">{{ loop.index }}</td>
-      <td><a class="row-link-target" href="/infra/host-findings/{{ r.finding.id }}">{{ r.host.hostname if r.host else r.finding.host_id }}</a></td>
+    <tr class="row-link" data-href="{{ detail_href("/infra/host-findings/" ~ r.finding.id) }}">
+      <td class="col-num">{{ host_page.offset + loop.index }}</td>
+      <td><a class="row-link-target" href="{{ detail_href("/infra/host-findings/" ~ r.finding.id) }}">{{ r.host.hostname if r.host else r.finding.host_id }}</a></td>
       <td>{{ r.host.environment if r.host else '-' }}</td><td>{{ (r.host.owner if r.host else None) or '-' }}</td>
       <td>{{ r.finding.package_name }}</td><td>{{ r.finding.version }}</td>
       <td>{{ r.finding.canonical_vulnerability_id | cve_id(r.finding.aliases) }}</td>
@@ -118,5 +127,6 @@
   </tbody>
 </table>
 </div>
+{{ section_pages(host_page, "host-blast", _("Sunucular")) }}
 {% endif %}
 {% endblock %}

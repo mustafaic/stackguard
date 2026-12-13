@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="page-header">
-  <h2>{{ _("NetBox'tan sunucu ara") }}</h2>
+  <h1>{{ _("NetBox'tan sunucu ara") }}</h1>
   <div class="page-actions"><a class="btn" href="/infra/servers/new">{{ _("Elle ekle") }}</a></div>
 </div>
 <div class="card">
-  <p class="hint">{{ _("NetBox'taki fiziksel cihazlar ve sanal makineler birlikte listelenir. NetBox SSH kimlik bilgisi tutmaz: bir sunucu seçtiğinizde sadece ad/IP sunucu ekleme formuna aktarılır, SSH kullanıcısı/anahtarını elle tamamlamanız gerekir.") }}</p>
+  <p class="hint">{{ _("NetBox’tan ad ve IP alınır. SSH bilgilerini sonraki adımda girin.") }}</p>
   {% if error %}<div class="flash flash-error">{{ tr(error) }}</div>{% endif %}
   {% for w in warnings %}<div class="flash flash-error">{{ tr(w) }}</div>{% endfor %}
   <form method="get" action="/infra/servers/new/netbox" class="filter-bar">
@@ -14,8 +14,8 @@
     <button class="btn" type="submit">{{ _("Ara") }}</button>
   </form>
   <div class="table-wrap">
-  <table>
-    <thead><tr><th class="col-num">#</th><th>{{ _("Ad") }}</th><th>{{ _("Tür") }}</th><th>{{ _("IP") }}</th><th>{{ _("Site / küme") }}</th><th>{{ _("Rol") }}</th><th>{{ _("Durum") }}</th><th></th></tr></thead>
+  <table data-responsive>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Ad") }}</th><th>{{ _("Tür") }}</th><th>{{ _("IP") }}</th><th>{{ _("Site / küme") }}</th><th>{{ _("Rol") }}</th><th>{{ _("Durum") }}</th><th><span class="visually-hidden">{{ _("İşlemler") }}</span></th></tr></thead>
     <tbody>
       {% for d in devices %}
       <tr>

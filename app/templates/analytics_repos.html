@@ -2,17 +2,18 @@
 {% from "_charts.html" import stat, donut, hbar_card, trend_card, sla_card, analytics_nav %}
 {% block content %}
 <div class="page-header">
-  <h2>{{ _("Analiz") }}</h2>
+  <h1>{{ _("Analiz") }}</h1>
 </div>
 {{ analytics_nav("/analytics/repos") }}
 
 
-<div class="stat-grid animate-in">
+<a href="#priority">{{ _("Aksiyon alınabilir bulgular") }}</a>
+<div class="stat-grid animate-in analytics-stats">
   {{ stat(data.actionable, _("Aksiyon alınabilir (CVSS ≥ 7 ve yama var)"), "action", href="/findings?view=actionable") }}
   {{ stat(data.open, _("Açık SCA bulgusu"), "primary", href="/findings?view=all") }}
-  {{ stat(data.kev, _("KEV (aktif sömürülen)"), "alert", title=_("CISA KEV: aktif olarak sömürülen zafiyetler listesi")) }}
+  {{ stat(data.kev, _("KEV (aktif sömürülen)"), "alert", href="/findings?view=all&kev=1", title=_("CISA KEV: aktif olarak sömürülen zafiyetler listesi")) }}
   {{ stat(data.epss_high, _("Yüksek istismar olasılığı (EPSS ≥ %%10)"), "alert") }}
-  {{ stat(data.overdue, _("SLA'sı geçmiş bulgu"), "alert") }}
+  {{ stat(data.overdue, _("SLA'sı geçmiş bulgu"), "alert", href="/findings?view=all&sla=overdue") }}
   {{ stat(needs_review, _("İnceleme gerektiren"), "alert") }}
   {{ stat(open_secrets, _("Açık secret bulgusu"), "alert", href="/secrets") }}
 </div>
@@ -32,18 +33,18 @@
 </div>
 
 <div class="card" id="priority">
-  <h3>{{ _("Aksiyon alınabilir bulgular") }}</h3>
+  <h2>{{ _("Aksiyon alınabilir bulgular") }}</h2>
   <p class="hint">{{ _("Yaması olan açık bulgular · CVSS ≥ 7") }} <a href="/findings?view=actionable">{{ _("Listede tümünü gör") }}</a></p>
   <div class="table-wrap">
-  <table>
-    <thead><tr><th class="col-num">#</th><th></th><th>{{ _("Repo") }}</th><th>{{ _("Paket") }}</th><th>{{ _("Zafiyet") }}</th><th>{{ _("CVSS") }}</th><th>{{ _("KEV") }}</th><th>{{ _("Durum") }}</th></tr></thead>
+  <table data-responsive>
+    <thead><tr><th class="col-num">#</th><th><span class="visually-hidden">{{ _("İşlemler") }}</span></th><th>{{ _("Repo") }}</th><th>{{ _("Paket") }}</th><th>{{ _("Zafiyet") }}</th><th>{{ _("CVSS") }}</th><th>{{ _("KEV") }}</th><th>{{ _("Durum") }}</th></tr></thead>
     <tbody>
       {% for f in priority %}
-      <tr class="row-link" data-href="/findings/{{ f.id }}">
+      <tr class="row-link" data-href="{{ detail_href("/findings/" ~ f.id) }}">
         <td class="col-num">{{ loop.index }}</td>
         <td>{% if f.id in new_ids %}<span class="badge badge-info">{{ _("YENİ") }}</span>{% endif %}</td>
         <td>{{ priority_repo_names.get(f.repo_id, f.repo_id) }}{% if f.ref != '@default' %} <span class="badge">{{ f.ref }}</span>{% endif %}</td>
-        <td><a class="row-link-target" href="/findings/{{ f.id }}">{{ f.package_name }} {{ f.version }}</a></td>
+        <td><a class="row-link-target" href="{{ detail_href("/findings/" ~ f.id) }}">{{ f.package_name }} {{ f.version }}</a></td>
         <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
         <td>{% if f.kev %}{{ kev_badge() }}{% endif %}</td>

@@ -2,7 +2,7 @@
 {% block content %}
 <div class="auth-brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="M8.5 12h7"/></svg></span> Scanner Panel</div>
 <div class="card auth-card">
-  <h2>{{ _("Giriş yap") }}</h2>
+  <h1>{{ _("Giriş yap") }}</h1>
   {% if error %}<div class="flash flash-error">{{ tr(error) }}</div>{% endif %}
   <form method="post" action="/login">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -10,7 +10,8 @@
     <label for="username">{{ _("Kullanıcı adı") }}</label>
     <input type="text" id="username" name="username" value="{{ username or '' }}" autocomplete="username" required autofocus>
     <label for="password">{{ _("Parola") }}</label>
-    <input type="password" id="password" name="password" autocomplete="current-password" required>
+    {% from "_password.html" import pw_field %}
+    {{ pw_field("password", "password", "current-password") }}
     <p class="auth-submit-row"><button class="btn btn-primary" type="submit">{{ _("Giriş yap") }}</button></p>
   </form>
 </div>

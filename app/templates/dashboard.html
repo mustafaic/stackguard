@@ -12,7 +12,7 @@
 {% set d = src.findings %}
 <section class="card cat-card" id="{{ id }}" aria-labelledby="{{ id }}-title">
   <div class="cat-head">
-    <div class="cat-title"><span class="cat-icon" aria-hidden="true">{{ icon }}</span><h3 id="{{ id }}-title">{{ title }} <span class="cat-count">({{ asset_count | num }})</span></h3></div>
+    <div class="cat-title"><span class="cat-icon" aria-hidden="true">{{ icon }}</span><h2 id="{{ id }}-title">{{ title }} <span class="cat-count">({{ asset_count | num }})</span></h2></div>
   </div>
   {% if has_data %}
   <div class="cat-open">
@@ -21,6 +21,7 @@
   </div>
   <div class="sev-block">{{ severity_bar(d) }}</div>
   <ul class="cat-notes">
+    {% if d.overdue and id == "summary-repos" %}<li><a href="/findings?view=all&amp;sla=overdue">{{ _("%(n)s bulgu gecikti", n=d.overdue | num) }}</a></li>{% endif %}
     {% if d.patchable %}<li><a href="{{ findings_href }}?view=all&amp;fix=PATCHED">{{ _("%(n)s bulgunun yaması hazır", n=d.patchable | num) }}</a></li>{% endif %}
     {% if caller is defined %}{{ caller() }}{% endif %}
   </ul>
@@ -36,7 +37,7 @@
       {{ src.last_run.status | run_status_badge }}
       {% else %}<span>{{ _("Henüz tarama kaydı yok") }}</span>{% endif %}
     </div>
-    <a class="btn cat-cta" href="{{ findings_href }}?view=all">{{ _("Bulguları İncele") }}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+    <a class="btn cat-cta" href="{{ findings_href }}?view=all">{{ _("%(n)s bağımlılık bulgusu", n=d.open | num) if id == "summary-repos" else _("Bulguları İncele") }}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
     {% elif user.role == "admin" %}
     <a class="btn cat-cta" href="{{ add_href }}">{{ add_label }}</a>
     {% endif %}
@@ -47,14 +48,13 @@
 
 <div class="page-header">
   <div>
-    <h2>{{ _("Özet") }}</h2>
+    <h1>{{ _("Özet") }}</h1>
     <p class="page-sub">{% if user.role == "admin" %}{{ _("Tüm kaynaklar") }}{% else %}{{ _("Size atanan kaynaklar") }}{% endif %}</p>
   </div>
-  <div class="page-actions"><a class="btn" href="/scan-history">{{ _("Tarama geçmişi") }}</a></div>
 </div>
 
 {% if no_resources %}
-<div class="flash flash-info" role="status" id="no-resources">{{ i_info }}<div>{{ _("Size kaynak atanmadı. Yöneticinize başvurun.") }}</div></div>
+<div class="flash flash-info" role="status" id="no-resources">{{ i_info }}<div>{{ _("Size kaynak atanmadı. Yöneticinize başvurun.") }} <a href="/profile">{{ _("Profilimi tamamla") }}</a></div></div>
 {% endif %}
 
 {% if health.canary_failed %}
@@ -65,9 +65,14 @@
 {% endif %}
 
 {# Katman 1: risk (3 kutu) + ilerleme (1 kutu). Yesil YALNIZ "Kapatilan"; aksiyon = amber; KEV = kirmizi. #}
+{% macro priority_links(key) -%}
+  {% for label, data, path in [(_("Repo"), repos, "/findings"), (_("Sunucu"), hosts, "/infra/host-findings"), (_("İmaj"), images, "/infra/findings")] if data.findings[key] %}
+  <a href="{{ path }}?{{ 'view=all&kev=1' if key == 'kev' else 'view=actionable' }}">{{ label }} {{ data.findings[key] | num }}</a>
+  {% endfor %}
+{%- endmacro %}
 <div class="stat-grid animate-in" aria-label="{{ _('Genel durum') }}">
-  {{ stat(overall.actionable, _("Acil aksiyon alınabilir"), "action", sub=_("CVSS ≥ 7 ve yama var"), title=_("Yayınlanmış yaması olan, CVSS 7 ve üzeri açık bulgular: güncelleyerek kapatılabilir")) }}
-  {{ stat(overall.kev, _("KEV: aktif sömürülen"), "alert", sub=_("Öncelikli müdahale gerektirir"), title=_("CISA 'Aktif Olarak Sömürülen Zafiyetler' listesindeki açık bulgular")) }}
+  {{ stat(overall.actionable, _("Acil aksiyon alınabilir"), "action", links=priority_links("actionable"), sub=_("CVSS ≥ 7 ve yama var"), title=_("Yayınlanmış yaması olan, CVSS 7 ve üzeri açık bulgular: güncelleyerek kapatılabilir")) }}
+  {{ stat(overall.kev, _("KEV: aktif sömürülen"), "alert", links=priority_links("kev"), sub=_("Öncelikli müdahale gerektirir"), title=_("CISA 'Aktif Olarak Sömürülen Zafiyetler' listesindeki açık bulgular")) }}
   {{ stat(overall.open, _("Toplam açık bulgu"), "primary", sub=_("%(v)s zafiyet + %(s)s secret", v=overall.vulns | num, s=overall.secrets | num)) }}
   {{ stat(overall.closed, _("Kapatılan açıklar"), "done",
           sub=(_("Son 30 günde +%(n)s kapatıldı", n=overall.closed_30d | num) if overall.closed_30d else (_("Çözüm oranı %(p)s", p=overall.resolved_pct | pct) if overall.resolved_pct is not none else _("Henüz kapatılan bulgu yok"))),
@@ -77,7 +82,7 @@
 {# Katman 2: tek satirlik genel cozum cubugu #}
 <section class="card progress-card" id="overall-progress" aria-label="{{ _('Genel ilerleme') }}">
   <span class="p-label">{{ _("Genel İlerleme") }}</span>
-  <div class="p-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ overall.resolved_pct or 0 }}"><span class="p-fill" style="width:{{ overall.resolved_pct or 0 }}%"></span></div>
+  <div class="p-track" role="progressbar" aria-label="{{ _('Genel İlerleme') }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ overall.resolved_pct or 0 }}"><span class="p-fill" style="width:{{ overall.resolved_pct or 0 }}%"></span></div>
   <span class="p-info">{% if overall.resolved_pct is not none %}{{ _("%(p)s kapatıldı (%(c)s çözülen / %(t)s toplam bulgu)", p=overall.resolved_pct | pct, c=overall.closed | num, t=overall.total | num) }}{% else %}{{ _("Henüz bulgu yok.") }}{% endif %}</span>
 </section>
 
@@ -93,7 +98,7 @@
   {% endcall %}
 
   {% call cat_card("summary-images", _("Docker imajları"), icon_image, images, images.images, "/infra/findings",
-       images.images or images.containers or images.open or images.closed, _("Henüz taranmış imaj yok."), "/infra/images", _("+ İmaj Bağla")) %}
+       images.images or images.containers or images.open or images.closed, _("Henüz taranmış imaj yok.") ~ " " ~ _("İmajlar repo referanslarından ve sunucu envanterinden gelir."), "/repositories#add-connection", _("Repo bağla")) %}
     {% if images.not_assessed %}<li class="is-warn"><a href="/coverage#image-coverage">{{ _("%(n)s container taranamadı", n=images.not_assessed | num) }}</a></li>{% endif %}
   {% endcall %}
 
@@ -105,19 +110,19 @@
 
 <section class="card" id="recent-scans" aria-labelledby="recent-scans-title">
   <div class="page-header">
-    <h3 id="recent-scans-title">{{ _("Son taramalar") }}</h3>
+    <h2 id="recent-scans-title">{{ _("Son taramalar") }}</h2>
     <div class="page-actions"><a class="btn btn-ghost" href="/scan-history">{{ _("Tümünü gör") }}</a></div>
   </div>
   {% if recent_runs %}
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th>{{ _("Zaman") }}</th><th>{{ _("Kategori") }}</th><th>{{ _("Hedef") }}</th><th>{{ _("Sonuç") }}</th></tr></thead>
     <tbody>
       {% for row in recent_runs %}
       <tr class="row-link" data-href="/scan-history/{{ row.run.id }}">
         <td><a class="row-link-target" href="/scan-history/{{ row.run.id }}">{{ row.run.started_at | ts }}</a></td>
         <td>{{ cat_labels.get(row.category, row.category) }}</td>
-        <td>{{ row.target }}</td>
+        <td>{% if row.image_name %}{{ row.image_name }}<br>{% endif %}{{ row.target }}</td>
         <td>{{ row.run.status | run_status_badge }}</td>
       </tr>
       {% endfor %}
@@ -129,5 +134,5 @@
   {% endif %}
 </section>
 
-<p class="hint">{{ _("Sayılar tüm önem derecelerini kapsar. Bulgu olmaması \"temiz\" demek değildir: taranamayan varlıklar") }} <a href="/coverage">{{ _("Kapsam") }}</a> {{ _("sayfasında listelenir.") }}</p>
+<p class="hint"><a href="/coverage">{{ _("Taranamayan varlıkları incele") }}</a></p>
 {% endblock %}

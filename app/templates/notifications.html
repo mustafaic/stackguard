@@ -10,26 +10,39 @@
   {% else %}<span class="badge badge-success">{{ _("Açık") }}</span>{% endif %}
 {%- endmacro %}
 
-<div class="page-header"><h2>{{ _("Bildirim ayarları") }}</h2></div>
-<p class="hint">{{ _("Teams’e sayılar ve panel bağlantısı gider. Ayrıntılar e-postadadır.") }}{% if not is_admin %} {{ _("Ayarları yalnız yöneticiler değiştirebilir.") }}{% endif %}</p>
+<div class="page-header"><h1>{{ _("Bildirim ayarları") }}</h1></div>
+<nav class="toc" data-sections aria-label="{{ _('Bildirim ayarları') }}">
+  {% if not is_admin %}<a href="#my-notifications">{{ _("Tercihlerim") }}</a>{% endif %}
+  <a href="#channels">{{ _("Kanallar") }}</a>
+  <a href="#event-matrix">{{ _("Bildirim kuralları") }}</a>
+  {% if is_admin %}<a href="#owner-recipients">{{ _("Kaynak sahipleri") }}</a>{% endif %}
+  <a href="#digest-preview">{{ _("Günlük özet") }}</a>
+  {% if is_admin %}<a href="#email-settings">{{ _("E-posta sunucusu (SMTP)") }}</a>{% endif %}
+</nav>
 {% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 
 {% if not is_admin %}
 {# ---- Kisisel: sahip olunan kaynaklarin bildirimleri (2026-12-10) ---- #}
 <div class="card" id="my-notifications">
-  <h3>{{ _("Kişisel bildirimleriniz") }}</h3>
-  <p>{{ _("Sorumlu olduğunuz kaynaklar: %(r)d repo, %(h)d sunucu, %(i)d Docker imajı.", r=my_counts.repo, h=my_counts.host, i=my_counts.image) }}</p>
+  <h2>{{ _("Kişisel bildirimleriniz") }}</h2>
+  <p><a href="/my-resources">{{ _("Bana atananlar") }}</a> · {{ _("%(r)d repo, %(h)d sunucu, %(i)d imaj", r=my_counts.repo, h=my_counts.host, i=my_counts.image) }}</p>
+  {% if my_counts.image %}
+  <details class="inline-disclosure">
+    <summary>{{ _("İmaj dağılımı") }}</summary>
+    <p>{{ _("Doğrudan atanan imajlar") }} {{ my_counts.direct }} · {{ _("İlişkili imajlar") }} {{ my_counts.related }}</p>
+  </details>
+  {% endif %}
+  {% if not channels.email.on %}<p class="flash flash-info">{{ _("E-posta kapalı. Tercihiniz kanal açılınca geçerli olur.") }}</p>{% endif %}
   {% if user.email %}
   <p>{{ _("Bildirim adresiniz:") }} <code>{{ user.email }}</code></p>
-  <form method="post" action="/notifications/me" class="inline-fields">
+  <form data-guard method="post" action="/notifications/me" class="inline-fields">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label class="checkbox-row"><input type="checkbox" name="notify_email" value="true" {% if user.notify_email %}checked{% endif %}> {{ _("Kaynaklarımla ilgili kritik bulguları ve günlük özeti e-postayla al") }}</label>
+    <label class="checkbox-row"><input type="checkbox" name="notify_email" value="true" {% if user.notify_email %}checked{% endif %}> {{ _("Kritik bulguları ve günlük özeti e-postayla al") }}</label>
     <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
   </form>
   {% else %}
   <p class="muted">{{ _("Kişisel bildirim almak için profilinize e-posta adresi ekleyin.") }} <a href="/profile">{{ _("Profilim") }}</a></p>
   {% endif %}
-  <p class="hint">{{ _("Kişisel e-postalar size atanan kaynakları kapsar.") }}</p>
 </div>
 {% endif %}
 
@@ -37,98 +50,124 @@
 <div class="channel-grid" id="channels">
   {% set email = channels.email %}
   <div class="card channel-card" id="channel-email">
-    <div class="channel-head"><h3>{{ _("E-posta") }}</h3>{{ channel_badge(email) }}</div>
-    <p>{% if email.recipient_count %}{{ ngettext("%(num)d alıcı", "%(num)d alıcı", email.recipient_count) }}{% if is_admin and email.recipients %} <span class="hint">— {{ email.recipients | join(", ") }}</span>{% endif %}{% else %}<span class="muted">{{ _("Alıcı yok") }}</span>{% endif %}</p>
-    <p class="hint">{{ _("Biçim:") }} {{ tr(email_format_labels[rules.email_format]) }}</p>
+    <div class="channel-head"><h2>{{ _("E-posta") }}</h2>{{ channel_badge(email) }}</div>
     {% if email.on and email.problems %}<ul class="channel-problems">{% for p in email.problems %}<li>{{ tr(p) }}</li>{% endfor %}</ul>{% endif %}
     {% if is_admin %}
-    <details class="channel-edit" id="email-settings"{% if not email.recipient_count or email.smtp_ok is sameas false %} open{% endif %}>
-      <summary>{{ _("Kanal ayarları") }}</summary>
-      <h4>{{ _("E-posta sunucusu (SMTP)") }}</h4>
-      <p class="hint">{% if smtp.stored %}{{ _("Panelden girilen sunucu kullanılıyor.") }}{% elif smtp.env %}{{ _("Panelden girilmedi: sunucu yapılandırmasındaki (SMTP_*) ayarlar kullanılıyor.") }}{% else %}{{ _("Henüz e-posta sunucusu tanımlı değil. Bilgi işlemden sunucu adresini, portu ve gönderen adresini isteyin.") }}{% endif %}</p>
-      <form method="post" action="/settings/smtp" class="stack-form"
-            data-confirm="{{ _('E-posta sunucusu ayarları kaydedilsin mi?') }}" data-confirm-body="{{ _('Bildirimler bu sunucu üzerinden gönderilir. Sunucu ve gönderen adresi boş bırakılırsa panel ayarı kaldırılır.') }}" data-confirm-label="{{ _('Kaydet') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <div class="server-fields">
-          <div class="field"><label for="smtp_host">{{ _("SMTP sunucu adresi") }}</label>
-            <input type="text" id="smtp_host" name="smtp_host" value="{{ smtp.host }}" placeholder="smtp.sirket.local" autocomplete="off" spellcheck="false"></div>
-          <div class="field"><label for="smtp_port">{{ _("Port") }}</label>
-            <input type="number" id="smtp_port" name="smtp_port" value="{{ smtp.port }}" min="1" max="65535"></div>
-          <div class="field"><label for="smtp_security">{{ _("Bağlantı güvenliği") }}</label>
-            <select id="smtp_security" name="smtp_security">{% for key, label in smtp_security_labels.items() %}<option value="{{ key }}" {% if smtp.security == key %}selected{% endif %}>{{ tr(label) }}</option>{% endfor %}</select></div>
-          <div class="field"><label for="smtp_from_address">{{ _("Gönderen adresi") }}</label>
-            <input type="email" id="smtp_from_address" name="smtp_from_address" value="{{ smtp.from_address }}" placeholder="stackguard@sirket.com.tr" autocomplete="off"></div>
-          <div class="field"><label for="smtp_username">{{ _("Kullanıcı adı (gerekmiyorsa boş)") }}</label>
-            <input type="text" id="smtp_username" name="smtp_username" value="{{ smtp.username }}" autocomplete="off" spellcheck="false"></div>
-          <div class="field"><label for="smtp_password">{{ _("Parola") }}</label>
-            <input type="password" id="smtp_password" name="smtp_password" autocomplete="new-password" placeholder="{% if smtp.password_configured %}{{ _('değiştirmek için yeni parola yazın (boş bırakılırsa mevcut parola korunur)') }}{% endif %}"></div>
-        </div>
-        <p class="hint">{{ _("Parola şifreli saklanır, kaydedildikten sonra ekranda gösterilmez. Bağlantıyı denemek için: docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_test_email.py --to adres@sirket.com.tr") }}</p>
-        <p class="form-actions"><button class="btn btn-primary" type="submit">{{ _("Sunucuyu kaydet") }}</button></p>
-      </form>
-      <h4>{{ _("Alıcılar ve açma/kapama") }}</h4>
-      {% if not mail_domains %}<div class="flash flash-error">{{ _("Sunucuda SMTP_ALLOWED_RECIPIENT_DOMAINS boş: e-posta gönderilmez. Bkz. RUNBOOK.md §17.") }}</div>{% endif %}
-      <form method="post" action="/settings/notifications"
+      {% if not mail_domains %}<div class="flash flash-error">{{ _("E-posta için SMTP_ALLOWED_RECIPIENT_DOMAINS gerekli.") }}</div>{% endif %}
+      <form data-guard method="post" action="/settings/notifications"
             data-confirm="{{ _('E-posta kanalı ayarları kaydedilsin mi?') }}" data-confirm-body="{{ _('Kanal kapatılırsa hiçbir olay e-postayla gitmez; alıcı listesi değişirse bildirimler yeni listeye gider.') }}" data-confirm-label="{{ _('Kaydet') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label class="checkbox-row"><input type="checkbox" name="email_enabled" value="true" {% if notifications.email_enabled %}checked{% endif %}> {{ _("E-posta bildirimlerini etkinleştir") }}</label>
-        <label for="recipients">{{ _("Alıcılar (virgül veya satır ile ayrılmış)") }}</label>
-        <textarea class="input-md" id="recipients" name="recipients" rows="3">{{ notifications.recipients | join(", ") }}</textarea>
+        <label for="recipients">{{ _("Alıcılar") }}</label>
+        <textarea id="recipients" name="recipients" rows="2" placeholder="{{ _('Virgül veya yeni satırla ayırın') }}">{{ notifications.recipients | join(", ") }}</textarea>
         {% if email.domains %}<p class="hint">{{ _("İzinli alan adları: %(d)s.", d=email.domains | join(", ")) }}</p>{% endif %}
-        <p class="form-actions"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button>
+          {% if not email.smtp_ok %}<a href="#email-settings">{{ _("SMTP ayarla") }}</a>{% endif %}
+        </div>
       </form>
-    </details>
+    {% else %}
+      <p>{{ ngettext("%(num)d alıcı", "%(num)d alıcı", email.recipient_count) }} · {{ tr(email_format_labels[rules.email_format]) }}</p>
     {% endif %}
   </div>
 
   {% set teams_ch = channels.teams %}
   <div class="card channel-card" id="channel-teams">
-    <div class="channel-head"><h3>{{ _("Microsoft Teams") }}</h3>{{ channel_badge(teams_ch) }}</div>
-    <p>{% if teams_ch.webhook_configured %}{{ _("Webhook kayıtlı (şifreli saklanır).") }}{% else %}<span class="muted">{{ _("Webhook kayıtlı değil") }}</span>{% endif %}</p>
-    <p class="hint">{{ _("Teams mesajı yalnız sayı, zaman ve panel linki içerir; dosya eki gönderilemez.") }}</p>
+    <div class="channel-head"><h2>{{ _("Microsoft Teams") }}</h2>{{ channel_badge(teams_ch) }}</div>
     {% if teams_ch.on and teams_ch.problems %}<ul class="channel-problems">{% for p in teams_ch.problems %}<li>{{ tr(p) }}</li>{% endfor %}</ul>{% endif %}
     {% if is_admin %}
-    <details class="channel-edit" id="teams-settings">
-      <summary>{{ _("Kanal ayarları") }}</summary>
-      {% if not teams_crypto_ready %}<div class="flash flash-error">{{ _("Sunucuda TEAMS_ENCRYPTION_KEY_PATH yapılandırılmamış -- webhook URL'si kaydedilemez. Bkz. RUNBOOK.md / deploy/secrets/README.md.") }}</div>{% endif %}
-      <form method="post" action="/settings/teams"
+      {% if not teams_crypto_ready %}<div class="flash flash-error">{{ _("Webhook için TEAMS_ENCRYPTION_KEY_PATH gerekli.") }}</div>{% endif %}
+      <form data-guard method="post" action="/settings/teams" id="teams-settings"
             data-confirm="{{ _('Teams kanalı ayarları kaydedilsin mi?') }}" data-confirm-label="{{ _('Kaydet') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="events_submitted" value="false">
         <label class="checkbox-row"><input type="checkbox" name="enabled" value="true" {% if teams.enabled %}checked{% endif %}> {{ _("Teams bildirimlerini etkinleştir") }}</label>
         <label for="webhook_url">{{ _("Webhook URL") }}</label>
-        <input type="password" id="webhook_url" name="webhook_url" placeholder="{% if teams.webhook_configured %}{{ _('değiştirmek için yeni URL yapıştırın (boş bırakılırsa mevcut URL korunur)') }}{% else %}https://...webhook.office.com/...{% endif %}" autocomplete="off">
-        <p class="hint">{{ _("Teams kanalında bir \"Incoming Webhook\" (ya da Power Automate akışı) oluşturup URL'sini yapıştırın. Kaydedildikten sonra ekranda gösterilmez.") }}</p>
-        <p class="form-actions"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
+        <input type="password" id="webhook_url" name="webhook_url" placeholder="{% if teams.webhook_configured %}{{ _('Kayıtlı · Boşsa değişmez') }}{% else %}https://...webhook.office.com/...{% endif %}" autocomplete="off">
+        <p class="hint">{{ _("Teams’e yalnız sayılar ve panel bağlantısı gider.") }}</p>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button>
+          {% if teams.webhook_configured %}<button class="btn" type="submit" form="teams-test">{{ _("Test mesajı gönder") }}</button>{% endif %}
+        </div>
       </form>
       {% if teams.webhook_configured %}
-      <form method="post" action="/settings/teams/test" class="inline">
+      <form method="post" id="teams-test" action="/settings/teams/test">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="btn" type="submit">{{ _("Test mesajı gönder") }}</button>
       </form>
       {% endif %}
-    </details>
+    {% else %}
+      <p>{{ _("Teams’e yalnız sayılar ve panel bağlantısı gider.") }}</p>
     {% endif %}
   </div>
 </div>
 
+<div class="card" id="panel-url" data-with="channels">
+  <div class="card-head">
+    <h2>{{ _("Bildirimlerdeki panel linki") }}</h2>
+    {% if panel_url %}<code>{{ panel_url }}/</code>{% else %}<span class="muted">{{ _("Ayarlanmadı") }}</span>{% endif %}
+  </div>
+  {% if is_admin %}
+  <form data-guard method="post" action="/settings/panel-url" class="inline-fields"
+        data-confirm="{{ _('Panel adresi kaydedilsin mi?') }}" data-confirm-body="{{ _('Bundan sonraki tüm e-posta ve Teams bildirimlerindeki link bu adrese gider.') }}" data-confirm-label="{{ _('Kaydet') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="field">
+      <label for="panel_url_input">{{ _("Panel adresi") }}</label>
+      <input class="input-md" type="text" id="panel_url_input" name="panel_url" value="{{ panel_url_stored or '' }}"
+             placeholder="{{ panel_url_env or panel_url_suggested }}" autocomplete="off" maxlength="200">
+    </div>
+    <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
+  </form>
+  {% endif %}
+</div>
+
+{% if is_admin %}
+<div class="card" id="email-settings">
+  <div class="card-head">
+    <h2>{{ _("E-posta sunucusu (SMTP)") }}</h2>
+    <span class="hint">{% if smtp.stored %}{{ _("Panel ayarı") }}{% elif smtp.env %}{{ _("Sunucu ayarı") }}{% else %}{{ _("Ayarlanmadı") }}{% endif %}</span>
+  </div>
+  <form data-guard method="post" action="/settings/smtp" class="stack-form"
+        data-confirm="{{ _('E-posta sunucusu ayarları kaydedilsin mi?') }}" data-confirm-body="{{ _('Bildirimler bu sunucu üzerinden gönderilir. Sunucu ve gönderen adresi boş bırakılırsa panel ayarı kaldırılır.') }}" data-confirm-label="{{ _('Kaydet') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="server-fields">
+      <div class="field"><label for="smtp_host">{{ _("SMTP sunucu adresi") }}</label>
+        <input type="text" id="smtp_host" name="smtp_host" value="{{ smtp.host }}" placeholder="smtp.sirket.local" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="smtp_port">{{ _("Port") }}</label>
+        <input type="number" id="smtp_port" name="smtp_port" value="{{ smtp.port }}" min="1" max="65535"></div>
+      <div class="field"><label for="smtp_security">{{ _("Bağlantı güvenliği") }}</label>
+        <select id="smtp_security" name="smtp_security">{% for key, label in smtp_security_labels.items() %}<option value="{{ key }}" {% if smtp.security == key %}selected{% endif %}>{{ tr(label) }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="smtp_from_address">{{ _("Gönderen adresi") }}</label>
+        <input type="email" id="smtp_from_address" name="smtp_from_address" value="{{ smtp.from_address }}" placeholder="stackguard@sirket.com.tr" autocomplete="off"></div>
+      <div class="field"><label for="smtp_username">{{ _("Kullanıcı adı (isteğe bağlı)") }}</label>
+        <input type="text" id="smtp_username" name="smtp_username" value="{{ smtp.username }}" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="smtp_password">{{ _("Parola") }}</label>
+        <input type="password" id="smtp_password" name="smtp_password" autocomplete="new-password" placeholder="{% if smtp.password_configured %}{{ _('Boşsa değişmez') }}{% endif %}"></div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">{{ _("Sunucuyu kaydet") }}</button>
+      <a href="#channels">{{ _("Alıcılar") }}</a>
+    </div>
+  </form>
+</div>
+{% endif %}
+
 {# ---- 2) Ne gonderilsin ---- #}
 <div class="card" id="event-matrix">
-  <h3>{{ _("Ne gönderilsin") }}</h3>
+  <h2>{{ _("Ne gönderilsin") }}</h2>
   {% if is_admin %}
-  <form method="post" action="/settings/notification-rules" id="notify-edit"
+  <form data-guard method="post" action="/settings/notification-rules" id="notify-edit"
         data-confirm="{{ _('Bildirim kuralları değiştirilsin mi?') }}"
         data-confirm-body="{{ _('Hangi olayın hangi kanala gideceği ve kapsamı hemen değişir. Kapatılan olay için bildirim gönderilmez.') }}"
         data-confirm-label="{{ _('Kaydet') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% endif %}
   <div class="table-wrap">
-  <table class="plan-table">
+  <table data-responsive class="plan-table">
     <thead><tr><th>{{ _("Olay") }}</th><th class="col-center">{{ _("E-posta") }}</th><th class="col-center">{{ _("Teams") }}</th></tr></thead>
     <tbody>
       {% for e in events %}
       <tr>
-        <td><div class="plan-job">{{ tr(e.label) }}</div><div class="hint">{{ tr(e.when) }}{% if e.key in patch_scoped_events and rules.scope == "patchable" %} {{ _("(yalnız yaması yayımlanmış olanlar)") }}{% endif %}</div></td>
+        <td><div class="plan-job" title="{{ tr(e.when) }}">{{ tr(e.label) }}</div><div class="visually-hidden">{{ tr(e.when) }}{% if e.key in patch_scoped_events and rules.scope == "patchable" %} {{ _("(yalnız yaması yayımlanmış olanlar)") }}{% endif %}</div></td>
         {% for ch_name, on in (("email", e.email), ("teams", e.teams)) %}
         <td class="col-center">
           {% if is_admin %}
@@ -144,19 +183,19 @@
   </table>
   </div>
   {% if is_admin %}
-  <div class="inline-fields">
+  <div class="field-grid rule-fields">
     <div class="field">
-      <label for="scope">{{ _("Kritik bulgu bildirimleri ve özet kapsamı") }}</label>
+      <label for="scope">{{ _("Kapsam") }}</label>
       <select class="input-sm" id="scope" name="scope">
         {% for key, label in scope_labels.items() %}<option value="{{ key }}" {% if rules.scope == key %}selected{% endif %}>{{ tr(label) }}</option>{% endfor %}
       </select>
     </div>
     <div class="field">
-      <label for="critical_min_cvss">{{ _("Anlık bildirim eşiği (CVSS ≥)") }}</label>
+      <label for="critical_min_cvss">{{ _("Anlık (CVSS ≥)") }}</label>
       <input class="input-cvss" type="number" id="critical_min_cvss" name="critical_min_cvss" min="0.1" max="10" step="0.1" inputmode="decimal" value="{{ '%g' % rules.critical_min_cvss }}" required>
     </div>
     <div class="field">
-      <label for="digest_min_cvss">{{ _("Günlük özet eşiği (CVSS ≥)") }}</label>
+      <label for="digest_min_cvss">{{ _("Özet (CVSS ≥)") }}</label>
       <input class="input-cvss" type="number" id="digest_min_cvss" name="digest_min_cvss" min="0.1" max="10" step="0.1" inputmode="decimal" value="{{ '%g' % rules.digest_min_cvss }}" required>
     </div>
     <div class="field">
@@ -165,26 +204,28 @@
         {% for key, label in email_format_labels.items() %}<option value="{{ key }}" {% if rules.email_format == key %}selected{% endif %}>{{ tr(label) }}</option>{% endfor %}
       </select>
     </div>
-    <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
   </div>
+  <div class="form-actions">
   <input type="hidden" name="kev_rule_present" value="true">
-  <label class="checkbox-row"><input type="checkbox" name="kev_always" value="true" {% if rules.kev_always %}checked{% endif %}> {{ _("KEV listesindeki (aktif sömürülen) bulguları skoru eşiğin altında olsa da hemen bildir") }}</label>
-  <p class="hint">{{ _("Eşikler 0.1 adımlıdır: ör. 7.5 yazılırsa CVSS 7.5 ve üzeri bildirilir, 8 yazılırsa 8 ve üzeri. Anlık eşik kritik repo/imaj/sunucu bulgusu e-postalarını ve Teams mesajlarını, özet eşiği günlük özetteki sayıları ve ekteki listeyi belirler. Kaynak sahiplerine giden bildirimler de aynı eşikleri kullanır.") }}</p>
-  <p class="hint">{{ _("\"Yalnız yaması yayımlanmış olanlar\" seçilirse yaması olmayan kritik bulgu hemen bildirilmez; yaması yayımlandığı turda bildirilir. Secret ve host anahtarı olaylarında yama kavramı yoktur, her zaman gönderilir. Açık listesi yalnız e-postaya eklenir: özetteki sayıların arkasındaki bulguları (kaynak, CVE, paket, sürüm, hedef kapanma tarihi) en acil olan en üstte tek bir Excel dosyasında listeler; Windows ve Mac'te açılır.") }}</p>
+  <label class="checkbox-row"><input type="checkbox" name="kev_always" value="true" {% if rules.kev_always %}checked{% endif %}> {{ _("KEV bulgularında puan eşiğini bekleme") }}</label>
+  <button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button>
+  </div>
   </form>
   {% else %}
   <p class="hint">{{ _("Kapsam:") }} {{ tr(scope_labels[rules.scope]) }} · {{ _("Anlık bildirim eşiği:") }} CVSS ≥ {{ '%g' % rules.critical_min_cvss }}{% if rules.kev_always %} {{ _("(KEV her zaman)") }}{% endif %} · {{ _("Günlük özet eşiği:") }} CVSS ≥ {{ '%g' % rules.digest_min_cvss }} · {{ _("E-posta biçimi:") }} {{ tr(email_format_labels[rules.email_format]) }}</p>
   {% endif %}
-  <p class="hint">{{ _("Kanal kapalıysa (—) o kanaldan hiçbir olay gitmez. Aynı olay aynı kanala bir kez gönderilir.") }}</p>
+  {% if not channels.email.on or not channels.teams.on %}
+  <p class="hint">{{ _("Kapalı kanallardan bildirim gitmez.") }} <a href="#channels">{{ _("Kanallar") }}</a></p>
+  {% endif %}
 </div>
 
 {% if is_admin %}
 {# ---- Kaynak sahipleri: kisisel bildirim alicilari (2026-12-10) ---- #}
 <div class="card" id="owner-recipients">
-  <h3>{{ _("Kaynak sahipleri") }}</h3>
-  <p class="hint">{{ _("Görüntüleyiciler, sahibi oldukları kaynaklarla ilgili olayları ve yalnız kendi kaynaklarını kapsayan günlük özeti e-postayla alır (yukarıdaki olay seçimi ve kapsam geçerlidir). Yukarıdaki alıcı listesi her şeyi almaya devam eder. Adres ve kaynaklar Kullanıcılar sayfasından atanır.") }}</p>
+  <h2>{{ _("Kaynak sahipleri") }}</h2>
+  <p class="hint">{{ _("Kişisel bildirimler yalnız atanan kaynakları kapsar.") }} <a href="/users">{{ _("Kullanıcılar") }}</a></p>
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th class="col-num">#</th><th>{{ _("Kullanıcı") }}</th><th>{{ _("E-posta") }}</th><th>{{ _("Kaynaklar") }}</th><th>{{ _("Durum") }}</th></tr></thead>
     <tbody>
       {% for row in owner_rows %}
@@ -206,7 +247,7 @@
 
 {# ---- 3) Gunluk ozet ---- #}
 <div class="card" id="digest-preview">
-  <h3>{{ _("Günlük özet") }}</h3>
+  <h2>{{ _("Günlük özet") }}</h2>
   <p class="plan-sentence">
     {% if digest_send_hour_local is not none and digest_hours == 24 %}
       {{ _("Her gün saat %(h)s:00'da (%(tz)s) son 24 saatin özeti gönderilir.", h='%02d' | format(digest_send_hour_local), tz=tz_label()) }}
@@ -220,12 +261,11 @@
     · {{ _("Sonraki (yaklaşık):") }} {% if digest_next <= now %}<span class="badge badge-info">{{ _("Sırada") }}</span>{% else %}{{ digest_next | when }}{% endif %}</p>
   {% set digest_channels = events | selectattr("key", "equalto", "daily_digest") | first %}
   {% if not ((channels.email.on and digest_channels.email) or (channels.teams.on and digest_channels.teams)) %}
-  <p class="hint">{{ _("Şu an hiçbir kanal özeti göndermiyor: özet hazırlanır ama kimseye gitmez.") }}</p>
+  <p class="hint">{{ _("Özet gönderimi kapalı.") }} <a href="#event-matrix">{{ _("Bildirim kuralları") }}</a></p>
   {% endif %}
 
   {% if is_admin %}
-  <form method="post" action="/settings/digest-schedule" class="inline-fields" id="digest-settings"
-        data-confirm="{{ _('Günlük özet zamanlaması değiştirilsin mi?') }}" data-confirm-label="{{ _('Kaydet') }}">
+  <form data-guard method="post" action="/settings/digest-schedule" class="inline-fields" id="digest-settings">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="field">
       <label for="digest_send_hour">{{ _("Gönderim saati (%(tz)s)", tz=tz_label()) }}</label>
@@ -243,24 +283,6 @@
     </div>
     <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
   </form>
-  {% endif %}
-
-  <h4 id="panel-url">{{ _("Bildirimlerdeki panel linki") }}</h4>
-  <p>{% if panel_url %}<code>{{ panel_url }}/</code>
-    <span class="hint">({% if panel_url_stored %}{{ _("bu sayfadan girildi") }}{% else %}{{ _("sunucu ayarı PANEL_BASE_URL") }}{% endif %})</span>
-  {% else %}<span class="muted">{{ _("Ayarlanmadı: e-postalarda panel linki yer almaz.") }}</span>{% endif %}</p>
-  {% if is_admin %}
-  <form method="post" action="/settings/panel-url" class="inline-fields"
-        data-confirm="{{ _('Panel adresi kaydedilsin mi?') }}" data-confirm-body="{{ _('Bundan sonraki tüm e-posta ve Teams bildirimlerindeki link bu adrese gider.') }}" data-confirm-label="{{ _('Kaydet') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="field">
-      <label for="panel_url_input">{{ _("Panel adresi") }}</label>
-      <input class="input-md" type="text" id="panel_url_input" name="panel_url" value="{{ panel_url_stored or '' }}"
-             placeholder="{{ panel_url_env or panel_url_suggested }}" autocomplete="off" maxlength="200">
-    </div>
-    <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
-  </form>
-  <p class="hint">{{ _("Çalışanların panele tarayıcıdan girdiği adres. Bu sayfayı şu adresle açtınız: %(u)s — başkaları da aynı adresle erişebiliyorsa onu yazın. Alan adı ve HTTPS kurulunca (ör. https://secscan.sirket.local) güncelleyin. Boş bırakılırsa sunucu ayarı (PANEL_BASE_URL) kullanılır.", u=panel_url_suggested) }}</p>
   {% endif %}
 
   <details class="inline-disclosure">

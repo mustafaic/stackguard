@@ -1,69 +1,84 @@
 {% extends "base.html" %}
 {% block content %}
-<h2>{{ _("Ayarlar") }}</h2>
-<nav class="toc" aria-label="{{ _('Ayarlar bölümleri') }}"><a href="#integrations">{{ _("Entegrasyonlar") }}</a><a href="#other">{{ _("SLA") }}</a></nav>
+<div class="page-header">
+  <h1>{{ _("Ayarlar") }}</h1>
+  <a class="btn" href="/repositories#add-connection">{{ _("Repo bağla") }}</a>
+</div>
 {% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 
-<h2 class="section-title" id="integrations">{{ _("Entegrasyonlar") }}</h2>
-
-<div class="card">
-  <h3>{{ _("GitHub") }}</h3>
-  <p class="hint">{{ _("Repo keşfi GitHub App kurulumunun gördüğü tüm repoları otomatik bulur; panelden PAT ile tekil repo da eklenebilir (bkz.") }} <a href="/repositories">{{ _("Depolar") }}</a>{{ _("). GitHub Enterprise (GHE) kullanan şirketler için API adresini burada değiştirin -- ör.") }} <code>https://ghe.sirket.local/api/v3</code>{{ _(". Boş bırakılırsa sunucu varsayılanı (") }}<code>{{ github_base_url_default }}</code>{{ _(") kullanılır.") }}</p>
-  <p class="hint"><strong>{{ _("Not:") }}</strong> {{ _("bu alan sadece adresi değiştirir. GHE'ye geçerken App kimliği (app id / installation id / private key) sunucu ortam değişkenlerinde kalır -- onların da güncellenip servisin yeniden başlatılması gerekir.") }}
-    {% if github_app_configured %}<span class="badge badge-RESOLVED">{{ _("App kimliği yapılandırıldı") }}</span>{% else %}<span class="badge badge-ACCEPTED_RISK">{{ _("App kimliği yapılandırılmadı") }}</span>{% endif %}
-  </p>
-  <form method="post" action="/settings/github" data-confirm="{{ _('GitHub API adresi değiştirilsin mi?') }}" data-confirm-body="{{ _('Repo keşfi ve taramaları bir sonraki turdan itibaren bu adresi kullanır. Yanlış adres tüm repo taramalarını durdurur.') }}" data-confirm-label="{{ _('Kaydet') }}" data-confirm-variant="warning">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="github_api_base_url">{{ _("GitHub API adresi") }}</label>
-    <input type="text" id="github_api_base_url" name="api_base_url" value="{{ github.api_base_url }}" placeholder="{{ github_base_url_default }}">
-    <p><button class="btn btn-primary" type="submit">{{ _("GitHub ayarlarını kaydet") }}</button></p>
-  </form>
-</div>
-
-<div class="card">
-  <h3>{{ _("NetBox entegrasyonu") }}</h3>
-  <p class="hint">{{ _("Sunucu ekleme formunda NetBox'taki fiziksel cihazları ve sanal makineleri arayıp ad/IP'yi önceden doldurmak için (Varlıklar → Sunucular → \"+ Sunucu ekle\" → \"NetBox'tan ara\"). NetBox SSH kimlik bilgisi tutmaz -- SSH alanlarını yine elle gireceksiniz. API key sunucuda şifreli saklanır, kaydedildikten sonra bir daha ekranda gösterilmez.") }}</p>
-  <p class="hint">{{ _("Salt-okunur bir token yeterli (cihaz ve sanal makine okuma izni). NetBox 4.5 ve sonrasında token'ı") }} <code>nbt_</code> {{ _("ile başlayan") }} <strong>{{ _("tam hâliyle") }}</strong> {{ _("girin; yalnız gizli kısım girilirse bağlantı reddedilir.") }}</p>
-  {% if not netbox_crypto_ready %}
-  <div class="flash flash-error">{{ _("Sunucuda NETBOX_ENCRYPTION_KEY_PATH yapılandırılmamış -- API key kaydedilemez.") }}</div>
-  {% endif %}
-  <form method="post" action="/settings/netbox" data-confirm="{{ _('NetBox ayarları kaydedilsin mi?') }}" data-confirm-label="{{ _('Kaydet') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="netbox_base_url">{{ _("NetBox adresi") }}</label>
-    <input type="text" id="netbox_base_url" name="base_url" value="{{ netbox.base_url }}" placeholder="https://netbox.sirket.local">
-    <label for="netbox_api_key">{{ _("API key") }}
+<div class="integration-grid" id="integrations">
+  <div class="card" id="github-settings">
+    <div class="channel-head">
+      <h2>GitHub</h2>
+      {% if github_app_configured %}<span class="badge badge-RESOLVED">{{ _("App kimliği yapılandırıldı") }}</span>{% else %}<span class="badge badge-neutral">{{ _("App kimliği yapılandırılmadı") }}</span>{% endif %}
+    </div>
+    <form data-guard method="post" action="/settings/github" data-confirm="{{ _('GitHub API adresi değiştirilsin mi?') }}" data-confirm-body="{{ _('Repo keşfi ve taramaları bir sonraki turdan itibaren bu adresi kullanır. Yanlış adres tüm repo taramalarını durdurur.') }}" data-confirm-label="{{ _('Kaydet') }}" data-confirm-variant="warning">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="github_api_base_url">{{ _("GitHub API adresi") }}</label>
+      <input type="text" id="github_api_base_url" name="api_base_url" value="{{ github.api_base_url }}" placeholder="{{ github_base_url_default }}">
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button>
+        <details class="inline-disclosure">
+          <summary>GitHub Enterprise</summary>
+          <p class="hint">{{ _("Örnek adres") }} <code>https://ghe.sirket.local/api/v3</code></p>
+          <p class="hint">{{ _("App kimlik bilgilerini sunucuda güncelleyip servisi yeniden başlatın.") }}</p>
+        </details>
+      </div>
+    </form>
+  </div>
+  <div class="card" id="netbox-settings">
+    <div class="channel-head">
+      <h2>NetBox</h2>
       {% if netbox.configured %}<span class="badge badge-RESOLVED">{{ _("yapılandırıldı") }}</span>{% else %}<span class="badge badge-ACCEPTED_RISK">{{ _("yapılandırılmadı") }}</span>{% endif %}
-    </label>
-    <input type="password" id="netbox_api_key" name="api_key" placeholder="{% if netbox.configured %}{{ _('değiştirmek için yeni key yapıştırın (boş bırakılırsa mevcut key korunur)') }}{% else %}NetBox API token{% endif %}" autocomplete="off">
-    <p><button class="btn btn-primary" type="submit">{{ _("NetBox ayarlarını kaydet") }}</button></p>
-  </form>
-  {% if netbox.configured %}
-  <form method="post" action="/settings/netbox/test" class="inline">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button class="btn" type="submit">{{ _("Bağlantıyı test et") }}</button>
-  </form>
-  {% endif %}
+    </div>
+    {% if not netbox_crypto_ready %}
+    <div class="flash flash-error">{{ _("API anahtarı için sunucuda NETBOX_ENCRYPTION_KEY_PATH gerekli.") }}</div>
+    {% endif %}
+    <form data-guard method="post" action="/settings/netbox">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="field-grid">
+        <div>
+          <label for="netbox_base_url">{{ _("NetBox adresi") }}</label>
+          <input type="text" id="netbox_base_url" name="base_url" value="{{ netbox.base_url }}" placeholder="https://netbox.sirket.local">
+        </div>
+        <div>
+          <label for="netbox_api_key">{{ _("API key") }}</label>
+          <input type="password" id="netbox_api_key" name="api_key" placeholder="{% if netbox.configured %}{{ _('Boşsa değişmez') }}{% else %}NetBox API token{% endif %}" autocomplete="off">
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button>
+        {% if netbox.configured %}<button class="btn" type="submit" form="netbox-test">{{ _("Bağlantıyı test et") }}</button>{% endif %}
+        <details class="inline-disclosure">
+          <summary>{{ _("Anahtar bilgisi") }}</summary>
+          <p class="hint">{{ _("Cihaz ve sanal makine okuma izni yeterli. NetBox 4.5 ve üzerinde anahtarı nbt_ ile birlikte girin.") }}</p>
+        </details>
+      </div>
+    </form>
+    {% if netbox.configured %}
+    <form id="netbox-test" method="post" action="/settings/netbox/test">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    </form>
+    {% endif %}
+  </div>
 </div>
 
-<h2 class="section-title" id="other">{{ _("SLA") }}</h2>
-
-<div class="card">
-  <h3>{{ _("SLA hedef süreleri (gün)") }}</h3>
-  <p class="hint">{{ _("Hedef süre, bulgunun ilk görüldüğü gün başlar.") }}</p>
-  <form method="post" action="/settings/sla" data-confirm="{{ _('SLA hedef süreleri değiştirilsin mi?') }}" data-confirm-body="{{ _('Tüm bulguların gecikme göstergesi ve sıralaması yeni sürelere göre yeniden hesaplanır.') }}" data-confirm-label="{{ _('Kaydet') }}">
+<div class="card" id="other">
+  <h2>{{ _("SLA hedef süreleri (gün)") }}</h2>
+  <form data-guard method="post" action="/settings/sla" data-confirm="{{ _('SLA hedef süreleri değiştirilsin mi?') }}" data-confirm-body="{{ _('Tüm bulguların gecikme göstergesi ve sıralaması yeni sürelere göre yeniden hesaplanır.') }}" data-confirm-label="{{ _('Kaydet') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="kev">{{ _("KEV'de olan (aktif sömürülen)") }}</label>
-    <input class="input-sm" type="number" id="kev" name="kev" min="1" value="{{ sla_days.kev }}">
-    <label for="cvss_9">{{ _("CVSS ≥ 9") }}</label>
-    <input class="input-sm" type="number" id="cvss_9" name="cvss_9" min="1" value="{{ sla_days.cvss_9 }}">
-    <label for="cvss_7">{{ _("CVSS ≥ 7") }}</label>
-    <input class="input-sm" type="number" id="cvss_7" name="cvss_7" min="1" value="{{ sla_days.cvss_7 }}">
-    <label for="cvss_4">{{ _("CVSS ≥ 4") }}</label>
-    <input class="input-sm" type="number" id="cvss_4" name="cvss_4" min="1" value="{{ sla_days.cvss_4 }}">
-    <label for="default">{{ _("Diğerleri (skor yok/düşük)") }}</label>
-    <input class="input-sm" type="number" id="default" name="default" min="1" value="{{ sla_days.default }}">
-    <p><button class="btn btn-primary" type="submit">{{ _("SLA'yı kaydet") }}</button></p>
+    <div class="field-grid sla-fields">
+      {% for key, label in [("kev", _("KEV")), ("cvss_9", _("CVSS ≥ 9")), ("cvss_7", _("CVSS ≥ 7")), ("cvss_4", _("CVSS ≥ 4")), ("default", _("Diğerleri"))] %}
+      <div>
+        <label for="{{ key }}">{{ label }}</label>
+        <input type="number" id="{{ key }}" name="{{ key }}" min="1" value="{{ sla_days[key] }}" required>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">{{ _("SLA'yı kaydet") }}</button>
+      <span class="hint" id="sla-example" data-zone="{{ display_zone() }}">{{ _("Bugün görülen KEV için son gün") }} <output for="kev"></output></span>
+    </div>
   </form>
 </div>
-
 {% endblock %}

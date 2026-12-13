@@ -24,9 +24,10 @@ from sqlalchemy.orm import Session as DbSession
 from app.auth_service import get_session_user
 from app.csrf import ensure_csrf_token, set_csrf_cookie
 from core.config import load_settings
+from core.finding_actions import REASON_REQUIRED_STATUSES
 from core.db import session_scope
 from core.lockfile_parser import display_vulnerability_id
-from core.models import Repository, User
+from core.models import Repository, ResourceOwner, User
 from app import i18n, list_filters
 from app.i18n import N_, gettext as _
 
@@ -61,7 +62,27 @@ def url_with(**changes: Any) -> str:
         else:
             params[key] = "1" if value is True else str(value)
     query = urlencode(params)
-    return request.url.path + ("?" + query if query else "")
+    path = getattr(request.state, "page_path", None) or request.url.path
+    return path + ("?" + query if query else "")
+
+
+def filter_local_date(query, column, value: str):
+    """Filter by the same calendar day users see in the panel, including DST transitions."""
+    if not value:
+        return query
+    try:
+        start = dt.datetime.combine(dt.date.fromisoformat(value), dt.time.min, _display_tz())
+        return query.where(column >= start, column < start + dt.timedelta(days=1))
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail="invalid date") from exc
+
+
+def section_href(key, number):
+    params = _current_request.get().query_params
+    return url_with(**{key: number, "page": params.get("page")})
+
+
+templates.env.globals["section_href"] = section_href
 
 
 def clamp_page(page: int, page_size: int, total: int) -> int:
@@ -91,13 +112,35 @@ def detail_href(path: str) -> str:
 def return_target(value: str, fallback: str, *, asset: str = "") -> str:
     target = i18n.safe_next(value)
     path = target.partition("?")[0]
+    if fallback in {"/findings", "/secrets", "/infra/findings", "/infra/host-findings"}:
+        if path in {"/blast-radius", "/analytics/repos", "/analytics/images", "/analytics/servers"} or re.fullmatch(r"/scan-history/[0-9]+", path):
+            return target
     if path == fallback or (asset and re.fullmatch(asset, path)):
         return target
     return fallback
 
 
 def detail_return(fallback: str, asset: str = "") -> str:
-    return return_target(_current_request.get().query_params.get("return_to", ""), fallback, asset=asset)
+    request = _current_request.get()
+    return return_target(getattr(request.state, "return_to", request.query_params.get("return_to", "")), fallback, asset=asset)
+
+
+def return_label(target: str) -> str:
+    path = target.partition("?")[0]
+    if path == "/blast-radius":
+        return _("Etki alanına dön")
+    if path.startswith("/analytics/"):
+        return _("Analize dön")
+    if path.startswith("/scan-history/"):
+        return _("Tarama detayına dön")
+    if path.startswith("/infra/servers/"):
+        return _("Sunucuya dön")
+    if path.startswith("/infra/images/"):
+        return _("İmaja dön")
+    return _("Listeye dön")
+
+
+templates.env.globals["return_label"] = return_label
 
 
 def status_redirect(path: str, value: str) -> str:
@@ -130,6 +173,7 @@ def asset_url(path: str) -> str:
     return f"/static/{path}?v={STATIC_VERSION}"
 
 
+templates.env.globals["reason_statuses"] = REASON_REQUIRED_STATUSES
 templates.env.globals["asset_url"] = asset_url
 templates.env.globals["VIEW_LABELS"] = list_filters.VIEW_LABELS
 templates.env.globals["VIEW_HINTS"] = list_filters.VIEW_HINTS
@@ -367,6 +411,7 @@ def tz_label() -> str:
 
 
 templates.env.globals["tz_label"] = tz_label
+templates.env.globals["display_zone"] = lambda: getattr(_display_tz(), "key", "UTC")
 
 
 def local_window(value: object) -> str:
@@ -521,7 +566,14 @@ def get_db() -> Iterator[DbSession]:
 
 def get_current_user(request: Request, db: DbSession = Depends(get_db)) -> Optional[User]:
     token = request.cookies.get(SESSION_COOKIE_NAME)
-    return get_session_user(db, token)
+    user = get_session_user(db, token)
+    if user and user.role == "viewer" and request.method == "GET" and request.url.path.startswith((
+        "/repositories", "/findings", "/secrets", "/infra", "/analytics", "/blast-radius",
+        "/scan-history", "/schedule", "/coverage", "/notifications",
+    )):
+        request.state.no_assignments = not db.scalar(select(select(ResourceOwner.user_id)
+                                                            .where(ResourceOwner.user_id == user.id).exists()))
+    return user
 
 
 def require_user(user: Optional[User] = Depends(get_current_user)) -> User:
@@ -562,6 +614,7 @@ def render_page(
                  "profile.html": "/profile" if request.url.path.startswith("/profile") else None,
                  "users.html": "/users", "resource_owners.html": "/owners",
                  "repositories.html": "/repositories", "settings.html": "/settings"}.get(name)
+    request.state.page_path = page_path
     full_context = {"page_path": page_path, "user": user, "csrf_token": csrf_token, **context}
     token = _current_request.set(request)
     try:

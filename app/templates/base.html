@@ -15,6 +15,7 @@
   <script src="{{ asset_url('rows.js') }}"></script>
   <script src="{{ asset_url('menus.js') }}"></script>
   <script src="{{ asset_url('modals.js') }}"></script>
+  <script defer src="{{ asset_url('panel.js') }}"></script>
   <script src="{{ asset_url('checks.js') }}"></script>
   <script src="{{ asset_url('password.js') }}"></script>
 </head>
@@ -38,6 +39,7 @@
 </div>
 {% endmacro %}
 <body{% if user %} class="with-sidebar"{% endif %}>
+  <a class="skip-link" href="#content">{{ _("İçeriğe geç") }}</a>
   {% if not user %}
   {{ prefs("prefs-floating") }}
   {% endif %}
@@ -64,13 +66,13 @@
         {{ _("Bulgular") }}
       </a>
       {#- Kaynaklarim (2026-12-11): sorumlu olunan repo / sunucu / imaj basina bulgu ozeti. -#}
-      <a href="/my-resources" title="{{ _('Size atanan (sorumlusu olduğunuz) repo, sunucu ve imajlar') }}" {% if path.startswith("/my-resources") %}class="active" aria-current="page"{% endif %}>
+      <a href="/my-resources" title="{{ _('Atanan kaynaklar · repo, sunucu ve imajlar') }}" {% if path.startswith("/my-resources") %}class="active" aria-current="page"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="7" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6.5 6.5-6.5 1.4 0 2.7.4 3.7 1.2"/><path d="M15 13.5h6M15 17h6M15 20.5h4"/></svg>
-        {{ _("Atanan kaynaklar") }}
+        {{ _("Bana atananlar") }}
       </a>
-      <a href="/repositories" title="{{ _('Sistemdeki tüm repo, sunucu ve imajların envanteri') }}" {% if path.startswith("/repositories") or path.startswith("/infra/servers") or path.startswith("/infra/images") %}class="active" aria-current="page"{% endif %}>
+      <a href="/repositories" {% if path.startswith("/repositories") or path.startswith("/infra/servers") or path.startswith("/infra/images") %}class="active" aria-current="page"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5V8Z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>
-        {{ _("Tüm varlıklar") }}
+        {{ _("Tüm varlıklar") if user.role == "admin" else _("Erişebildiğiniz varlıklar") }}
       </a>
       <a href="/analytics/repos" {% if path.startswith("/analytics") %}class="active" aria-current="page"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M11 20V4M18 20v-7"/></svg>
@@ -124,7 +126,7 @@
       {{ prefs() }}
       <div class="account-identity">
       <details class="popover account-menu">
-        <summary class="account-row" aria-label="{{ _('Hesap menüsü') }}">
+        <summary class="account-row"><span class="visually-hidden">{{ _("Hesap menüsü") }}</span>
           {{ avatar(user) }}
           <span class="who-meta">
             <span class="who-name">{{ user.full_name or user.username }}</span>
@@ -153,9 +155,12 @@
     </div>
   </aside>
   {% endif %}
-  <main>
+  <main id="content" tabindex="-1">
     {% if flash_error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(flash_error) }}</div>{% endif %}
     {% if flash_ok %}<div class="flash flash-ok" role="status" data-toast>{{ tr(flash_ok) }}</div>{% endif %}
+    {% if request.state.no_assignments and not code %}
+    <div class="flash flash-info" role="status">{{ _("Size henüz kaynak atanmadı. Yöneticinize başvurun.") }} <a href="/profile">{{ _("Profilimi tamamla") }}</a></div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
   {% if user %}
@@ -171,7 +176,7 @@
   {% endif %}
   <dialog class="modal" id="confirm-generic" aria-labelledby="confirm-generic-title">
     <div class="modal-form">
-      <h3 class="modal-title" id="confirm-generic-title"></h3>
+      <h2 class="modal-title" id="confirm-generic-title"></h2>
       <p class="modal-body"></p>
       <div class="modal-actions">
         <button type="button" class="btn" data-modal-close="confirm-generic">{{ _("Vazgeç") }}</button>

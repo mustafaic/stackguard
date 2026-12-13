@@ -2,12 +2,11 @@
 {% from "_macros.html" import asset_delete, brief_menu, result_pagination, sort_th, confirm_action, finding_filter_bar, view_tabs, active_filters, package_cell, vuln_cell, severity_cell, action_cell %}
 {% block content %}
 <div class="page-header">
-  <h2>{{ _("İmaj") }} <code>{{ image.digest[:19] }}</code></h2>
+  <h1>{{ _("İmaj") }} <code>{{ image.digest[:19] }}</code></h1>{% if label %}<strong class="image-label">{{ label }}</strong>{% endif %}
   <div class="page-actions">
     {{ brief_menu("/remediation-brief.md?source=image&image=" ~ (image.digest | urlencode)) }}
     <a class="btn" href="/infra/images">{{ _("Tüm imajlar") }}</a>
     {% if user.role == "admin" %}
-    {{ asset_delete("image", image.digest, image.digest[:19], csrf_token, true) }}
     {% if image.scan_excluded %}
     <form method="post" action="/infra/images/{{ image.digest }}/unexclude" class="inline" data-confirm="{{ _('Taramaya yeniden dahil edilsin mi?') }}" data-confirm-body="{{ _('Bir sonraki tarama turunda yeniden taranır ve bulguları güncellenir.') }}" data-confirm-label="{{ _('Dahil et') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -32,7 +31,7 @@
 
 <div class="card">
   <div class="table-wrap">
-  <table class="kv">
+  <table data-responsive class="kv">
     <tbody>
       <tr><td>{{ _("Digest") }}</td><td><code>{{ image.digest }}</code></td></tr>
       <tr><td>{{ _("Durum") }}</td><td>{{ image.status }}{% if image.not_assessed_reason %}: {{ image.not_assessed_reason | image_reason }}{% endif %}</td></tr>
@@ -52,15 +51,15 @@
 </div>
 
 <div class="card" id="running">
-  <h3>{{ _("Sunucuda çalışan") }} <span class="badge badge-success">{{ _("kaynak: kesin") }}</span></h3>
+  <h2>{{ _("Sunucuda çalışan") }} <span class="badge badge-success">{{ _("kaynak: kesin") }}</span></h2>
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th>{{ _("Sunucu") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("Container") }}</th><th>{{ _("İmaj referansı") }}</th><th>{{ _("Son görülme") }}</th></tr></thead>
     <tbody>
       {% for c, h in running %}
       <tr class="row-link" data-href="/infra/servers/{{ h.id }}"><td><a class="row-link-target" href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></td><td>{{ h.environment }}</td><td>{{ c.container_name }}</td><td><code>{{ c.image_ref }}</code></td><td><span class="ts">{{ c.last_seen_at | ts }}</span></td></tr>
       {% else %}
-      <tr><td colspan="5">{{ _("Bu imajı çalıştıran (bilinen) container yok.") }}</td></tr>
+      <tr><td colspan="5">{{ _("Çalışan örnek görünmüyor") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -68,9 +67,9 @@
 </div>
 
 <div class="card">
-  <h3>{{ _("Repo referansları") }} <span class="badge badge-neutral">{{ _("kaynak: repo / yaklaşık") }}</span></h3>
+  <h2>{{ _("Repo referansları") }} <span class="badge badge-neutral">{{ _("kaynak: repo / yaklaşık") }}</span></h2>
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th>{{ _("Repo") }}</th><th>{{ _("Dosya") }}</th><th>{{ _("Referans") }}</th><th>{{ _("Not") }}</th></tr></thead>
     <tbody>
       {% for r in refs %}
@@ -84,13 +83,16 @@
 </div>
 
 <div class="card" id="findings">
-  <h3>{{ _("Bulgular") }}</h3>
-  <p class="hint">{{ _("Açık:") }} <strong>{{ counts.open | num }}</strong>{{ _(", aksiyon alınabilir (CVSS ≥ 7 ve yama var):") }} <strong>{{ counts.actionable | num }}</strong>{{ _(", yeniden build ile kapanabilir:") }} {{ counts.patch | num }}{{ _(", düzeltme yok:") }} {{ counts.no_fix | num }}{{ _(". Düzeltmesi olmayanlar saklanır ve vendor yama yayınlayınca otomatik güncellenir.") }} <strong>{{ _("Java arşivleri (JAR/WAR/EAR/PAR) taranmaz:") }}</strong> {{ _("bulgu olmaması temiz demek değildir.") }}</p>
+  <h2>{{ _("Bulgular") }}</h2>
+  <p class="hint">{{ _("Açık:") }} <strong>{{ counts.open | num }}</strong>
+    · {{ _("Aksiyon alınabilir") }} <strong>{{ counts.actionable | num }}</strong>
+    · {{ _("Yama var") }} {{ counts.patch | num }} · {{ _("Yama yok") }} {{ counts.no_fix | num }}</p>
+  <p class="hint">{{ _("Java arşivleri (JAR/WAR/EAR/PAR) taranmaz.") }}</p>
   {{ finding_filter_bar(filters, "/infra/images/" ~ image.digest, none, "", sort, dir) }}
   {{ view_tabs(filters) }}
   {{ active_filters(filters) }}
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr>
       <th class="col-num">#</th>
       {{ sort_th(_("Paket"), "package", "", sort, dir) }}
@@ -115,4 +117,9 @@
   </div>
   {{ result_pagination("", page, page_size, total) }}
 </div>
+{% if user.role == "admin" %}
+<details class="card disclosure"><summary>{{ _("İmaj yönetimi") }}</summary>
+  {{ asset_delete("image", image.digest, image.digest[:19], csrf_token, true) }}
+</details>
+{% endif %}
 {% endblock %}

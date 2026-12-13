@@ -10,10 +10,12 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import func, literal, or_, select, true, union_all
+from sqlalchemy import String, func, literal, or_, select, true, union_all
 from sqlalchemy.orm import Session as DbSession
 
-from app.deps import clamp_page
+from app.deps import clamp_page, filter_local_date
+from core.access import image_name_index
+from core.digest import image_labels
 from app.i18n import N_, gettext as _
 from core.access import AccessScope, FULL_ACCESS
 from core.models import CollectionJob, Host, Image, Job, Repository, ScanRun, ScanTrigger
@@ -61,11 +63,14 @@ def annotate(db: DbSession, runs: list[ScanRun]) -> list[dict]:
     if host_ids:
         rows = db.execute(select(Host.id, Host.hostname).where(Host.id.in_(host_ids))).all()
         host_names = dict(rows)
+    digests = {(run.details or {}).get("digest") for run in runs if run.run_type == "image_scan"}
+    labels = image_labels(db, sorted(d for d in digests if isinstance(d, str) and d)) if digests else {}
     out = []
     for run in runs:
         details = run.details or {}
         out.append({
             "run": run, "category": run_category(run.run_type), "target": _target_label(run, repo_names, host_names),
+            "image_name": labels.get(details.get("digest")) if run.run_type == "image_scan" else None,
             "created": details.get("created"), "resolved": details.get("resolved"), "reopened": details.get("reopened"),
             "findings": details.get("findings"),
         })
@@ -101,11 +106,25 @@ def run_allowed(run: ScanRun, scope: AccessScope) -> bool:
 
 
 def list_runs(db: DbSession, category: str = "", page: int = 1, page_size: int = 50,
-              scope: AccessScope = FULL_ACCESS) -> tuple[list[dict], int, int]:
+              scope: AccessScope = FULL_ACCESS, *, status="", q="", date="") -> tuple[list[dict], int, int]:
     run_types = CATEGORY_RUN_TYPES.get(category)
     query = select(ScanRun).where(run_scope_clause(scope))
     if run_types:
         query = query.where(ScanRun.run_type.in_(run_types))
+    query = filter_local_date(query, ScanRun.started_at, date)
+    if status:
+        query = query.where(ScanRun.status == status)
+    if q.strip():
+        term = q.strip()
+        repos = select(Repository.github_repo_id).where(Repository.full_name.icontains(term, autoescape=True))
+        hosts = select(Host.id.cast(String)).where(Host.hostname.icontains(term, autoescape=True))
+        digests = {d for name, versions in image_name_index(db).items() if term.casefold() in name.casefold() for d in versions}
+        digest = ScanRun.details["digest"].astext
+        query = query.where(or_(
+            ScanRun.repo_id.in_(repos),
+            (ScanRun.run_type == "host_scan") & ScanRun.details["host_id"].astext.in_(hosts),
+            (ScanRun.run_type == "image_scan") & (digest.icontains(term, autoescape=True) | digest.in_(digests)),
+        ))
     total = db.execute(select(func.count()).select_from(query.subquery())).scalar_one()
     page = clamp_page(page, page_size, total)
     runs = db.execute(

@@ -52,9 +52,14 @@ document.addEventListener('DOMContentLoaded', function () {
       // Menu icinden aciliyorsa menuyu kapat -- arkada acik kalmasi kafa karistirici olurdu.
       closeMenus(btn);
       dialog.showModal();
-      // Ilk anlamli alana odaklan: varsa metin girisi, yoksa onay butonu.
+      var menu = btn.closest('details.popover');
+      dialog.addEventListener('close', function () {
+        (menu ? menu.querySelector('summary') : btn).focus();
+      }, { once: true });
       var field = dialog.querySelector('input:not([type=hidden]), textarea, select');
-      if (field) field.focus();
+      var cancel = dialog.querySelector('[data-modal-close]');
+      if (dialog.hasAttribute('data-decision') && cancel) cancel.focus();
+      else if (field) field.focus();
     });
   });
 
@@ -136,6 +141,8 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         return;
       }
+      var decision = form.querySelector('select[data-current]');
+      if (decision) body = decision.dataset.current + ' → ' + decision.selectedOptions[0].text + '. ' + body;
       gTitle.textContent = title;
       gBody.textContent = body;
       gBody.hidden = !body;
@@ -143,7 +150,7 @@ document.addEventListener('DOMContentLoaded', function () {
       gOk.className = 'btn ' + (VARIANTS[form.getAttribute('data-confirm-variant')] || 'btn-primary');
       pending = form;
       generic.showModal();
-      gOk.focus();
+      generic.querySelector('[data-modal-close]').focus();
     });
   });
 });
@@ -181,6 +188,7 @@ document.addEventListener('DOMContentLoaded', function () {
       var cancel = form.querySelector('[data-owner-close]');
       cancel.hidden = false;
       content.replaceChildren(form);
+      form.dispatchEvent(new CustomEvent('pickerloaded', { bubbles: true }));
       cancel.addEventListener('click', function () { picker.close(); });
       picker.showModal();
     } catch (error) {

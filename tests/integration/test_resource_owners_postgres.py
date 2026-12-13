@@ -641,3 +641,123 @@ def test_asset_deletion_cleans_panel_data_and_checks_permissions(db):
         ("repo", "2"), ("host", str(theirs)), ("image", "reg.corp/team/api")
     }
     assert {"repository_deleted", "host_deleted", "image_deleted"} <= set(db.scalars(select(AuditLog.action)))
+
+
+def test_blast_pages_keep_totals_and_visibility(db):
+    mine, _ = _seed(db)
+    _user(db, "manager", "admin")
+    _assign(db, _user(db, "member"), mine)
+    manager, member = _login("manager"), _login("member")
+    for i in range(501):
+        f = _finding(1 if i < 500 else 2, f"CVE-2098-{i+1000}")
+        f.package_name = "sample-pkg"
+        db.add(f)
+        if i >= 498:
+            db.commit()
+            response = manager.get("/blast-radius?q=sample-pkg&repo_page=6")
+            assert response.context["repo_page"].total == i + 1
+            assert response.context["repo_count"] == (2 if i == 500 else 1)
+    assert len(response.context["results"]) == 1
+    assert "acme/theirs" in response.text and "return_to=%2Fblast-radius" in response.text
+    restricted = member.get("/blast-radius?q=sample-pkg&repo_page=6")
+    assert restricted.context["repo_page"].total == 500 and restricted.context["repo_count"] == 1
+    assert "acme/theirs" not in restricted.text
+
+
+def test_image_inventory_and_container_last_page(db):
+    mine, _ = _seed(db)
+    _user(db, "manager", "admin")
+    for index in range(500):
+        digest = "sha256:" + f"{index:064x}"
+        db.add(Image(digest=digest, status="ready", scan_excluded=index % 2 == 0))
+        db.add(ImageInstance(host_id=mine, container_name=f"test-{index:03d}", runtime="docker",
+                             image_ref=f"reg.corp/team/test-{index}:1", image_id=digest,
+                             platform_digest=digest, origin="registry_verified", running=True))
+    db.commit()
+    client = _login("manager")
+    inventory = client.get("/infra/images?image_page=6").context
+    plan = client.get("/schedule?image_page=6").context["scope"]
+    assert inventory["images_total"] == plan["images_total"] == 503
+    assert inventory["images_excluded"] == plan["images_excluded"] == 250
+    assert len(plan["images"]) == 3
+    assert [i.digest for i in plan["images"]] == [i.digest for i in inventory["images"]]
+    filtered = client.get("/infra/images?image_q=test-498&running=yes&image_state=excluded").context
+    assert filtered["image_page"].total == 1
+    server = client.get(f"/infra/servers/{mine}?container_page=6")
+    assert server.context["container_page"].total == 501 and "test-499" in server.text
+
+
+def test_panel_decision_requires_intent_and_keeps_invalid_input(db):
+    from core.models import HostFindingEvent
+
+    _seed(db)
+    _user(db, "manager", "admin")
+    client = _login("manager")
+    token = _csrf(client)
+    finding = db.scalar(select(Finding))
+    finding.lifecycle_status = "RESOLVED"
+    db.commit()
+    html = client.get(f"/findings/{finding.id}?return_to=%2Fanalytics%2Frepos").text
+    assert 'href="/analytics/repos"' in html and '<option value="">Yeni durum seçin</option>' in html
+    assert 'value="ACCEPTED_RISK" selected' not in html
+    external = client.get(f"/findings/{finding.id}?return_to=https://example.org").text
+    assert 'class="back-link" href="/findings"' in external
+    host_id = db.scalar(select(HostFinding.id))
+    url = f"/infra/host-findings/{host_id}/status"
+    data = {"csrf_token": token, "new_status": "FALSE_POSITIVE", "reason": "  "}
+    response = client.post(url, data=data, headers={"accept": "text/html"})
+    assert response.status_code == 400 and 'value="FALSE_POSITIVE" selected' in response.text
+    assert 'aria-invalid="true"' in response.text
+    assert "detail" in client.post(url, data=data).json()
+    for _ in range(2):
+        assert client.post(url, data={**data, "reason": "test"}, follow_redirects=False).status_code == 303
+    assert len(db.scalars(select(HostFindingEvent).where(HostFindingEvent.finding_id == host_id)).all()) == 1
+
+
+def test_expiry_requires_a_valid_duration_or_explicit_opt_out(db):
+    _user(db, "member")
+    client = _login("member")
+    data = {"name": "test", "validity": "limited", "csrf_token": _csrf(client)}
+    for value in ("", "0", "-2", "1.5", "abc", "999999999999999999"):
+        response = client.post("/tokens", data={**data, "expires_in_days": value}, headers={"accept": "text/html"})
+        assert response.status_code == 400 and 'id="duration-error"' in response.text and 'value="test"' in response.text
+    assert db.scalar(select(ApiToken)) is None
+    assert client.post("/tokens", data={**data, "expires_in_days": "1"}).status_code == 200
+    assert client.post("/tokens", data={**data, "validity": "unlimited"}).status_code == 200
+    first, second = db.scalars(select(ApiToken).order_by(ApiToken.id)).all()
+    assert first.expires_at > NOW and second.expires_at is None
+
+
+def test_history_audit_and_secret_filters_match_downloads(db):
+    _seed(db)
+    _user(db, "manager", "admin")
+    client = _login("manager")
+    page = client.get("/scan-history?q=web-mine&status=success")
+    assert page.context["total"] == 1 and "web-theirs" not in page.text
+    filters = "?actor=manager&action=login_success"
+    assert [row.action for row in client.get("/audit-log" + filters).context["entries"]] == ["login_success"]
+    assert not client.get("/audit-log?actor=nobody").context["entries"]
+    assert "login_success" in client.get("/audit-log/export.csv" + filters).text
+    assert "login_success" not in client.get("/audit-log/export.csv?actor=nobody").text
+    for path in ("/secrets", "/secrets/export.csv"):
+        page = client.get(path + "?q=mine.env")
+        assert "mine.env" in page.text and "theirs.env" not in page.text
+
+
+def test_user_identity_and_assignment_forms_save_independently(db):
+    mine, _ = _seed(db)
+    _user(db, "manager", "admin")
+    member = _user(db, "member")
+    _assign(db, member, mine)
+    client = _login("manager")
+    url = f"/users/{member.id}/resources"
+    csrf = _csrf(client)
+    response = client.post(url, data={"section": "profile", "github_login": "demo", "csrf_token": csrf})
+    assert response.status_code == 200
+    db.refresh(member)
+    assert member.github_login == "demo" and scope_for_user(db, member).can_repo(1)
+    response = client.post(url, data={"section": "assignments", "repo": "2", "csrf_token": csrf})
+    assert response.status_code == 200
+    db.refresh(member)
+    scope = scope_for_user(db, member)
+    assert member.github_login == "demo" and scope.can_repo(2) and not scope.can_repo(1)

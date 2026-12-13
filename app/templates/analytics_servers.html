@@ -2,23 +2,24 @@
 {% from "_charts.html" import stat, donut, hbar_card, trend_card, sla_card, analytics_nav %}
 {% block content %}
 <div class="page-header">
-  <h2>{{ _("Analiz") }}</h2>
+  <h1>{{ _("Analiz") }}</h1>
   <div class="page-actions"><a class="btn" href="/infra/servers">{{ _("Sunucu listesi") }}</a><a class="btn" href="/infra/host-findings">{{ _("Sunucu bulguları") }}</a></div>
 </div>
 {{ analytics_nav("/analytics/servers") }}
 
-<div class="stat-grid animate-in">
+<a href="#priority">{{ _("Aksiyon alınabilir bulgular") }}</a>
+<div class="stat-grid animate-in analytics-stats">
   {{ stat(data.actionable, _("Aksiyon alınabilir (CVSS ≥ 7 ve yama var)"), "action", href="/infra/host-findings?view=actionable") }}
   {{ stat(data.open, _("Açık sunucu bulgusu"), "primary", href="/infra/host-findings?view=all") }}
-  {{ stat(data.kev, _("KEV (aktif sömürülen)"), "alert") }}
+  {{ stat(data.kev, _("KEV (aktif sömürülen)"), "alert", href="/infra/host-findings?view=all&kev=1") }}
   {{ stat(data.epss_high, _("Yüksek istismar olasılığı (EPSS ≥ %%10)"), "alert") }}
   {{ stat(data.patchable, _("Yaması olan")) }}
-  {{ stat(data.overdue, _("SLA'sı geçmiş bulgu"), "alert") }}
+  {{ stat(data.overdue, _("SLA'sı geçmiş bulgu"), "alert", href="/infra/host-findings?view=all&sla=overdue") }}
 </div>
 <div class="stat-grid">
   {{ stat(host_count, _("Kayıtlı sunucu")) }}
-  {{ stat(collect_failed, _("Toplanamayan sunucu"), "alert", href="/coverage#host-coverage") }}
-  {{ stat(never, _("Hiç başarılı taranmamış"), "alert") }}
+  {{ stat(collect_failed, _("Toplanamayan sunucu"), "alert", href="/infra/servers?collection=failed") }}
+  {{ stat(never, _("Hiç başarılı taranmamış"), "alert", href="/infra/servers?collection=never") }}
   {{ stat(eol, _("EOL işletim sistemi"), "alert") }}
 </div>
 
@@ -32,9 +33,9 @@
 {{ sla_card(sla_rows) }}
 
 <div class="card">
-  <h3>{{ _("Sunucu bazında durum") }}</h3>
+  <h2>{{ _("Sunucu bazında durum") }}</h2>
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("İşletim sistemi") }}</th><th>{{ _("Açık") }}</th><th>{{ _("Kritik") }}</th><th>{{ _("Yüksek") }}</th><th>{{ _("KEV") }}</th><th>{{ _("Yaması olan") }}</th><th>{{ _("Son başarılı tarama") }}</th></tr></thead>
     <tbody>
       {% for r in host_rows %}
@@ -61,17 +62,17 @@
 </div>
 
 <div class="card" id="priority">
-  <h3>{{ _("Aksiyon alınabilir bulgular") }}</h3>
+  <h2>{{ _("Aksiyon alınabilir bulgular") }}</h2>
   <p class="hint">{{ _("Yaması olan açık bulgular · CVSS ≥ 7") }} <a href="/infra/host-findings?view=actionable">{{ _("Listede tümünü gör") }}</a></p>
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("Paket") }}</th><th>{{ _("Zafiyet") }}</th><th>{{ _("CVSS") }}</th><th>{{ _("KEV") }}</th><th>{{ _("Yama") }}</th></tr></thead>
     <tbody>
       {% for f in priority %}
-      <tr class="row-link" data-href="/infra/host-findings/{{ f.id }}">
+      <tr class="row-link" data-href="{{ detail_href("/infra/host-findings/" ~ f.id) }}">
         <td class="col-num">{{ loop.index }}</td>
         <td>{{ host_names.get(f.host_id, f.host_id) }}</td>
-        <td><a class="row-link-target" href="/infra/host-findings/{{ f.id }}">{{ f.package_name }} {{ f.version }}</a></td>
+        <td><a class="row-link-target" href="{{ detail_href("/infra/host-findings/" ~ f.id) }}">{{ f.package_name }} {{ f.version }}</a></td>
         <td>{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
         <td>{% if f.kev %}{{ kev_badge() }}{% endif %}</td>

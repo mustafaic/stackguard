@@ -6,6 +6,8 @@ app/scan_history.py)."""
 
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
@@ -39,14 +41,15 @@ def scan_history(
 ):
     category = category if category in CATEGORY_RUN_TYPES else ""
     scope = scope_for_user(db, user)
-    rows, total, page = list_runs(db, category, page, PAGE_SIZE, scope=scope)
+    filters = {key: request.query_params.get(key, "") for key in ("status", "q", "date")}
+    rows, total, page = list_runs(db, category, page, PAGE_SIZE, scope=scope, **filters)
     pending, pending_total = active_scans(
         db, category, scope, include_images=_settings.image_scan_enabled or _settings.host_image_scan_enabled,
     )
     extra_qs = f"category={category}" if category else ""
     return render_page(
         request, "scan_history.html",
-        {"rows": rows, "category": category, "categories": CATEGORY_LABELS, "page": page, "page_size": PAGE_SIZE,
+        {"filters": filters, "rows": rows, "category": category, "categories": CATEGORY_LABELS, "page": page, "page_size": PAGE_SIZE,
          "total": total, "extra_qs": extra_qs, "pending": pending, "pending_total": pending_total},
         user=user,
     )
@@ -78,9 +81,18 @@ def scan_history_detail(request: Request, run_id: int, db: DbSession = Depends(g
             .where(FindingSource.scan_run_id == run_id, scope.clause(Finding)).limit(_DETAIL_FINDING_LIMIT)
         ).scalars().all()
         finding_href = "/findings/{id}"
+    current_href = ""
+    if category == "host" and scope.can_host((run.details or {}).get("host_id")):
+        host_id = (run.details or {}).get("host_id")
+        if isinstance(host_id, int):
+            current_href = f"/infra/servers/{host_id}?view=all#findings"
+    if category == "image":
+        digest = (run.details or {}).get("digest")
+        if isinstance(digest, str) and re.fullmatch(r"sha256:[a-f0-9]{64}", digest) and scope.can_image(digest):
+            current_href = f"/infra/images/{digest}?view=all#findings"
     return render_page(
         request, "scan_history_detail.html",
-        {"row": row, "findings": findings, "finding_href": finding_href, "finding_limit": _DETAIL_FINDING_LIMIT,
+        {"row": row, "current_href": current_href, "findings": findings, "finding_href": finding_href, "finding_limit": _DETAIL_FINDING_LIMIT,
          "categories": CATEGORY_LABELS, "scan_type": _SCAN_TYPES.get(run.run_type, run.run_type),
          "asset_href": _ASSET_LINKS.get(category, "/scan-history")},
         user=user,

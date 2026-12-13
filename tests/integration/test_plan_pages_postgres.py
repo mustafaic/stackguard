@@ -4,6 +4,7 @@ saatler Turkiye saatiyle girilir ve UTC saklanir; orchestrator panel degerlerini
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -68,6 +69,26 @@ def _setting(session, key):
     return session.execute(text("SELECT value FROM settings WHERE key = :k"), {"k": key}).scalar()
 
 
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+def test_section_links_resolve_for_each_role(session, role):
+    client = _client(session, role)
+    for path in ("/schedule", "/notifications", "/health", "/coverage"):
+        response = client.get(path)
+        assert response.status_code == 200
+        html = response.text
+        navigation = html.split("data-sections", 1)[1].split("</nav>", 1)[0]
+        targets = re.findall(r'href="#([^"]+)"', navigation)
+        assert targets and len(set(targets)) == len(targets)
+        for target in targets:
+            assert html.count(f' id="{target}"') == 1, (path, target)
+        assert set(re.findall(r'data-with="([^"]+)"', html)) <= set(targets)
+        if path == "/notifications":
+            assert targets[0] == ("channels" if role == "admin" else "my-notifications")
+            assert ("email-settings" in targets) == (role == "admin")
+        if path == "/schedule":
+            assert ("viewer-trigger" in targets) == (role == "admin")
+
+
 def test_viewer_sees_current_plan_but_no_forms(session):
     viewer = _client(session, "viewer")
     schedule = viewer.get("/schedule")
@@ -116,6 +137,14 @@ def test_admin_scan_schedule_cards_merge_and_validate(session):
     assert orchestrator_main._image_cycle_interval_hours(session) == 24
     assert orchestrator_main._mirror_sync_interval_hours(session) == orchestrator_main.settings.mirror_sync_interval_hours
     assert orchestrator_main._poll_interval_seconds() == 300
+
+    # "Varsayılan" boş değer gönderir. Gönderilmeyen diğer sıklıklar korunmalı.
+    reset = admin.post("/settings/scan-schedule", data={"csrf_token": token, "hat_b_interval_hours": ""})
+    assert reset.status_code == 200
+    stored = _setting(session, "scan_schedule")
+    assert stored["hat_b_interval_hours"] is None
+    assert stored["repo_poll_interval_minutes"] == 5 and stored["image_cycle_interval_hours"] == 24
+    assert orchestrator_main._hat_b_interval_hours(session) == orchestrator_main.settings.hat_b_interval_hours
 
 
 def test_notification_events_and_digest_hour_in_turkey_time(session, monkeypatch):

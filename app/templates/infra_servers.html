@@ -2,22 +2,27 @@
 {% from "_macros.html" import asset_delete, assets_nav, confirm_action %}
 {% block content %}
 <div class="page-header">
-  <h2>{{ _("Tüm varlıklar") }}</h2>
+  <h1>{{ _("Tüm varlıklar") if user.role == "admin" else _("Erişebildiğiniz varlıklar") }}</h1>
   <div class="page-actions">
     {% if user.role == "admin" %}<a class="btn btn-primary" href="/infra/servers/new">{{ _("+ Sunucu ekle") }}</a>{% endif %}
   </div>
 </div>
 {{ assets_nav("/infra/servers") }}
+<nav class="section-links">
+  <a href="/infra/servers">{{ _("Tümü") }}</a>
+  <a href="?collection=failed">{{ _("Toplama hatası") }}</a>
+  <a href="?collection=never">{{ _("Hiç başarılı taranmamış") }}</a>
+</nav>
 
-{% if enabled and dry %}<div class="flash flash-ok">{{ _("Kuru envanter modu: yalnız envanter toplanır (eşleştirme ve bulgu yok).") }}</div>{% endif %}
+{% if enabled and dry %}<div class="flash flash-info">{{ _("Kuru envanter modu: yalnız envanter toplanır (eşleştirme ve bulgu yok).") }}</div>{% endif %}
 {% if kill.stopped %}
 <div class="flash flash-error" id="kill-switch-banner"><strong>{{ _("Tüm sunucu taramaları DURDURULDU") }}</strong> {{ _("(kill-switch,") }} {{ kill.by }}{{ _("). Executor hiçbir SSH bağlantısı kurmuyor.") }}</div>
 {% endif %}
 {% if user.role == "admin" %}
 <div class="card card-row">
   <div class="text">
-    <h3>{{ _("Acil durdurma (kill-switch)") }}</h3>
-    <p class="hint">{{ _("Tüm sunucu SSH taramalarını anında durdurur; executor her döngüde ve her bağlantıdan hemen önce kontrol eder. Veri ve bulgular silinmez.") }}</p>
+    <h2>{{ _("Acil durdurma (kill-switch)") }} <span class="badge {{ 'badge-danger' if kill.stopped else 'badge-neutral' }}">{{ _("Açık") if kill.stopped else _("Kapalı") }}</span></h2>
+    <p class="hint">{{ _("Tüm SSH taramalarını durdurur. Mevcut bulgular korunur.") }}</p>
   </div>
   <div>
   {% if kill.stopped %}
@@ -34,8 +39,8 @@
 {% endif %}
 
 <div class="table-wrap">
-<table>
-  <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("Sorumlular") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("İşletim sistemi") }}</th><th>{{ _("Son toplama") }}</th><th>{{ _("Açık bulgu") }}</th><th title="{{ _('CVSS 7 ve üzeri, yayınlanmış yaması olan açık bulgular') }}">{{ _("Aksiyon alınabilir") }}</th><th>{{ _("Durum") }}</th>{% if user.role == "admin" %}<th></th>{% endif %}</tr></thead>
+<table data-responsive>
+  <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("Sorumlular") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("İşletim sistemi") }}</th><th>{{ _("Son toplama") }}</th><th>{{ _("Açık bulgu") }}</th><th title="{{ _('CVSS 7 ve üzeri, yayınlanmış yaması olan açık bulgular') }}">{{ _("Aksiyon alınabilir") }}</th><th>{{ _("Durum") }}</th>{% if user.role == "admin" %}<th><span class="visually-hidden">{{ _("İşlemler") }}</span></th>{% endif %}</tr></thead>
   <tbody>
     {% for h in hosts %}
     {% set c = counts.get(h.id) %}
@@ -46,13 +51,14 @@
       <td><span class="badge {% if h.environment == 'prod' %}badge-warning{% else %}badge-neutral{% endif %}">{{ h.environment }}</span></td>
       <td>{% if h.os_id %}{{ h.os_pretty or h.os_id }}{% if h.eosl or eol.get(h.id) == 'eol' %} <span class="badge badge-warning" title="{{ _('İşletim sistemi destek ömrünü doldurmuş: bu host için sonuçlar güvenilir değil') }}">{{ _("EOL") }}</span>{% elif eol.get(h.id) == 'unknown' %} <span class="badge badge-warning">{{ _("EOL_UNKNOWN") }}</span>{% endif %}{% else %}<span class="muted">{{ _("bilinmiyor") }}</span>{% endif %}</td>
       <td>{% if h.last_collect_at %}<span class="ts">{{ h.last_collect_at | ts }}</span>{% if h.last_collect_status == 'ok' %} <span class="badge badge-success" title="ok">{{ _("Başarılı") }}</span>{% else %} <span class="badge badge-warning" title="{{ h.last_collect_error or '' }}">{{ (h.last_collect_error or _('hata'))[:28] }}</span>{% endif %}{% else %}<span class="muted">{{ _("henüz yok") }}</span>{% endif %}</td>
-      <td>{{ c.open if c else 0 }}{% if c and c.kev %} {{ kev_badge(c.kev) }}{% endif %}</td>
-      <td>{% if c and c.actionable %}<span class="count-strong">{{ c.actionable | num }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+      <td>{% if c and c.open %}<a href="/infra/host-findings?host={{ h.id }}&amp;view=all">{{ c.open }}</a>{% else %}0{% endif %}
+        {% if c and c.kev %}<a href="/infra/host-findings?host={{ h.id }}&amp;view=all&amp;kev=1">{{ kev_badge(c.kev) }}</a>{% endif %}</td>
+      <td>{% if c and c.actionable %}<a class="count-strong" href="/infra/host-findings?host={{ h.id }}&amp;view=actionable">{{ c.actionable | num }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
       <td>{% if h.enabled %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% else %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}</td>
       {% if user.role == "admin" %}<td class="cell-actions">{{ asset_delete("host", h.id, h.hostname, csrf_token) }}</td>{% endif %}
     </tr>
     {% else %}
-    <tr><td colspan="{{ 10 if user.role == 'admin' else 9 }}">{{ _("Henüz sunucu yok.") }}{% if user.role == "admin" %} <a href="/infra/servers/new">{{ _("İlk sunucuyu ekleyin") }}</a> {{ _("(önce RUNBOOK §13: hedefe toplayıcıyı kurun ve SOC'u bilgilendirin).") }}{% endif %}</td></tr>
+    <tr><td colspan="{{ 10 if user.role == 'admin' else 9 }}">{% if request.query_params.get('collection') %}{{ _("Eşleşme yok.") }}{% else %}{{ _("Henüz sunucu yok.") }}{% endif %}{% if user.role == "admin" and not request.query_params.get('collection') %} <a href="/infra/servers/new">{{ _("İlk sunucuyu ekleyin") }}</a> {{ _("(önce RUNBOOK §13: hedefe toplayıcıyı kurun ve SOC'u bilgilendirin).") }}{% endif %}</td></tr>
     {% endfor %}
   </tbody>
 </table>

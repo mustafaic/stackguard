@@ -26,7 +26,9 @@ from app.infra_queries import (
     DIGEST_RE, OPEN_STATUSES, host_coverage, image_coverage, open_counts_by_digest, referenced_by_digest,
     running_by_digest, running_counts,
 )
-from core.access import KIND_IMAGE, image_name_index, owner_names_by_key, scope_for_user
+from core.digest import image_labels
+from app.image_inventory import image_inventory
+from core.access import KIND_IMAGE, owner_names_by_key, scope_for_user
 from core.config import load_settings
 from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
 from core.models import Image, ImageFinding, ImageFindingEvent, User
@@ -121,24 +123,16 @@ def infra_overview(request: Request, db: DbSession = Depends(get_db), user: User
 @router.get("/infra/images")
 def infra_images(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     scope = scope_for_user(db, user)
-    images = db.scalars(select(Image).options(defer(Image.sbom_gz)).where(scope.clause(Image))
-                        .order_by(Image.created_at.desc()).limit(500)).all()
-    digests = [i.digest for i in images]
-    shown = set(digests)
-    names_by_digest: dict[str, list[str]] = {}
-    versions = {}
-    name_index = image_name_index(db) if shown else {}
-    for name, versions_of_name in sorted(name_index.items()):
-        for digest in versions_of_name & shown:
-            names_by_digest.setdefault(digest, []).append(name)
-            versions[name] = len(versions_of_name)
+    inventory = image_inventory(db, scope, request.query_params)
+    digests = [i.digest for i in inventory["images"]]
+    names_by_digest = inventory["names_by_digest"]
+    versions = inventory["name_versions"]
     owners_by_name = owner_names_by_key(db, KIND_IMAGE, versions)
     owners = {digest: sorted({user for name in names for user in owners_by_name.get(name, [])})
               for digest, names in names_by_digest.items()}
     return render_page(
         request, "infra_images.html",
-        {"images": images, "counts": open_counts_by_digest(db, digests), "names_by_digest": names_by_digest,
-         "name_versions": versions, "owners": owners, "running": running_counts(db, digests, scope)},
+        {**inventory, "counts": open_counts_by_digest(db, digests), "owners": owners, "running": running_counts(db, digests, scope)},
         user=user,
     )
 
@@ -170,7 +164,7 @@ def infra_image_detail(
     return render_page(
         request, "infra_image_detail.html",
         {"image": image, "refs": refs, "findings": findings, "repo_names": _ref_repo_names(db, {digest: refs}),
-         "running": running_by_digest(db, [digest], scope).get(digest, []), "filters": filters,
+         "label": image_labels(db, [digest]).get(digest), "running": running_by_digest(db, [digest], scope).get(digest, []), "filters": filters,
          "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "sort": sort, "dir": dir,
          "counts": open_counts_by_digest(db, [digest]).get(digest, {"open": 0, "patch": 0, "no_fix": 0, "kev": 0, "actionable": 0})},
         user=user,
@@ -237,7 +231,7 @@ def infra_findings(
     return render_page(
         request, "infra_findings.html",
         {"findings": findings, "refs": refs, "repo_names": _ref_repo_names(db, refs), "status_filter": status,
-         "running": running_by_digest(db, digests, scope), "statuses": ALL_STATUSES, "filters": filters,
+         "labels": image_labels(db, digests), "running": running_by_digest(db, digests, scope), "statuses": ALL_STATUSES, "filters": filters,
          "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "sort": sort, "dir": dir},
         user=user,
     )
@@ -285,6 +279,7 @@ def infra_finding_detail(request: Request, finding_id: int, db: DbSession = Depe
     return render_page(
         request, "infra_finding_detail.html",
         {"finding": finding, "events": events, "refs": refs, "repo_names": _ref_repo_names(db, {finding.image_digest: refs}),
+         "label": image_labels(db, [finding.image_digest]).get(finding.image_digest),
          "running": running_by_digest(db, [finding.image_digest], scope).get(finding.image_digest, []),
          "manual_statuses": sorted(MANUAL_ALLOWED_STATUSES)},
         user=user,
@@ -293,16 +288,24 @@ def infra_finding_detail(request: Request, finding_id: int, db: DbSession = Depe
 
 @router.post("/infra/findings/{finding_id}/status")
 def update_image_finding_status(
-    finding_id: int, new_status: str = Form(""), reason: str = Form(""), db: DbSession = Depends(get_db),
+    request: Request, finding_id: int, new_status: str = Form(""), reason: str = Form(""), db: DbSession = Depends(get_db),
     user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
     return_to: str = Form(""),
 ):
-    finding = db.get(ImageFinding, finding_id)
+    finding = db.get(ImageFinding, finding_id, with_for_update=True)
     if finding is None:
         raise HTTPException(status_code=404, detail="bulgu bulunamadi")
+    if new_status == finding.lifecycle_status:
+        return RedirectResponse(status_redirect(f"/infra/findings/{finding_id}", return_to), status_code=303)
     try:
         old, new, cleaned = apply_manual_status(db, finding, ImageFindingEvent, new_status, user.username, reason)
     except StatusError as exc:
+        if new_status in MANUAL_ALLOWED_STATUSES and "text/html" in request.headers.get("accept", ""):
+            request.state.decision = {"status": new_status}
+            request.state.return_to = return_to
+            response = infra_finding_detail(request, finding_id, db, user)
+            response.status_code = 400
+            return response
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     record_audit(db, user, "finding_status_changed", "image_finding", str(finding.id),
                  {"from": old, "to": new, "reason": cleaned})

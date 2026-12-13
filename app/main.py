@@ -18,6 +18,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import (
@@ -99,6 +101,13 @@ app.include_router(routes_notifications.router)
 app.include_router(api.router)
 
 
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request: Request, exc: RequestValidationError):
+    if "text/html" in request.headers.get("accept", "") and request.url.path != "/api" and not request.url.path.startswith("/api/"):
+        return _panel_error_handler(request, StarletteHTTPException(status_code=422))
+    return await request_validation_exception_handler(request, exc)
+
+
 @app.exception_handler(StarletteHTTPException)
 def _panel_error_handler(request: Request, exc: StarletteHTTPException):
     path = request.url.path
@@ -106,7 +115,7 @@ def _panel_error_handler(request: Request, exc: StarletteHTTPException):
         if exc.status_code == 401:
             next_query = urlencode({"next": request_target(request)})
             return RedirectResponse(f"/login?{next_query}", status_code=303)
-        if exc.status_code in (403, 404) and "text/html" in request.headers.get("accept", ""):
+        if exc.status_code in (400, 403, 404, 409, 422) and "text/html" in request.headers.get("accept", ""):
             lists = ("/findings", "/secrets", "/infra/host-findings", "/infra/findings", "/scan-history")
             parent = path.rpartition("/")[0]
             list_href = return_target(request.query_params.get("return_to", ""), parent) if parent in lists else ""

@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% from "_macros.html" import engine_badges, status_form %}
 {% block content %}
+{% set back = detail_return("/infra/host-findings", "/infra/servers/[0-9]+") %}
 <div class="page-header">
-  <h2>{{ finding.canonical_vulnerability_id | cve_id(finding.aliases) }}</h2>
-  <div class="page-actions"><a class="btn" href="{{ detail_return("/infra/host-findings", "/infra/servers/[0-9]+") }}">{{ _("Listeye dön") }}</a></div>
+  <h1>{{ finding.canonical_vulnerability_id | cve_id(finding.aliases) }}</h1>
+  <div class="page-actions"><a class="btn" href="{{ back }}" data-list-return>{{ return_label(back) }}</a></div>
 </div>
 <div class="card">
   <div class="table-wrap">
@@ -15,7 +16,7 @@
       <tr><td>{{ _("Motorlar") }}</td><td>{{ engine_badges(finding) }}{% if finding.engine_conflict %} <span class="muted">{{ finding.engine_conflict }}</span>{% endif %}{% if host and host.os_id == 'rhel' and not rhel_validated %} <span class="badge badge-warning">{{ _("RHEL: doğrulanmadı") }}</span>{% endif %}</td></tr>
       <tr><td>{{ _("Durum") }}</td><td>{{ finding.lifecycle_status | status_badge }}{% if finding.resolved_reason %} <span class="muted">{{ finding.resolved_reason }}</span>{% endif %}</td></tr>
       <tr><td>{{ _("CVSS") }}</td><td>{{ finding.severity_cvss_score | severity_badge }}{% if finding.severity_label %} {{ _("· vendor etiketi:") }} {{ finding.severity_label }}{% endif %}</td></tr>
-      <tr><td>{{ _("Risk") }}</td><td>{% if finding.kev %}{{ kev_badge() }}{% endif %} {{ finding.epss_score | epss_badge }}</td></tr>
+      <tr><td>{{ _("Risk") }}</td><td>{% if finding.kev %}{{ kev_badge() }}{% endif %} {{ finding.epss_score | epss_badge }}{% if not finding.kev and finding.epss_score is none %}—{% endif %}</td></tr>
       <tr><td>{{ _("Yama") }}</td><td>{{ finding.fix_status | fix_status_label(finding.fix_version) }}{% if finding.vendor_status %} <span class="muted">{{ _("vendor durumu:") }} {{ finding.vendor_status }}</span>{% endif %}{% if finding.fix_note == 'fix_requires_esm' %} <span class="badge badge-warning">{{ _("Düzeltme yalnız Ubuntu Pro/ESM deposunda") }}</span>{% endif %}</td></tr>
       <tr><td>{{ _("Veri kaynağı") }}</td><td>{{ finding.data_source or '-' }}</td></tr>
       <tr><td>{{ _("İlk / son görülme") }}</td><td>{{ finding.first_seen_at | ts }} / {{ finding.last_seen_at | ts }}</td></tr>
@@ -24,12 +25,12 @@
   </div>
 </div>
 {% if user.role == "admin" %}
-{{ status_form("/infra/host-findings/" ~ finding.id ~ "/status", manual_statuses, finding.lifecycle_status, csrf_token, request.query_params.get('return_to', '')) }}
+{{ status_form("/infra/host-findings/" ~ finding.id ~ "/status", manual_statuses, finding.lifecycle_status, csrf_token, request.state.return_to | default(request.query_params.get('return_to', '')), request.state.decision | default(none)) }}
 {% endif %}
 <div class="card">
-  <h3>{{ _("Olay geçmişi") }}</h3>
+  <h2>{{ _("Olay geçmişi") }}</h2>
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th>{{ _("Zaman") }}</th><th>{{ _("Olay") }}</th><th>{{ _("Geçiş") }}</th><th>{{ _("Kim") }}</th><th>{{ _("Neden") }}</th></tr></thead>
     <tbody>
       {% for e in events %}<tr><td>{{ e.created_at | ts }}</td><td>{{ e.event_type | event_label }}</td><td>{{ e.from_status | status_label if e.from_status else "-" }} → {{ e.to_status | status_label if e.to_status else "-" }}</td><td>{{ e.actor }}</td><td>{{ e.reason or '' }}</td></tr>

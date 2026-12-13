@@ -1,68 +1,106 @@
 {% extends "base.html" %}
 {% block content %}
+{% macro field_error(key) -%}
+  {% if invalid.get(key) %}<p class="field-error" role="alert" id="error-{{ key }}">{{ tr(invalid[key]) }}</p>{% endif %}
+{%- endmacro %}
+{% macro invalid_attrs(key) -%}
+  {% if invalid.get(key) %} aria-invalid="true" aria-errormessage="error-{{ key }}"{% if invalid | first == key %} autofocus{% endif %}{% endif %}
+{%- endmacro %}
 <div class="page-header">
-  <h2>{% if edit_host %}{{ edit_host.hostname }}{{ _(": düzenle") }}{% else %}{{ _("Sunucu ekle") }}{% endif %}</h2>
+  <h1>{% if edit_host %}{{ edit_host.hostname }}{{ _(": düzenle") }}{% else %}{{ _("Sunucu ekle") }}{% endif %}</h1>
   <div class="page-actions">
+    {% if not edit_host and not netbox_available %}<a href="/settings#integrations">{{ _("NetBox bağlantısını yapılandır") }}</a>{% endif %}
     {% if not edit_host and netbox_available %}<a class="btn" href="/infra/servers/new/netbox">{{ _("NetBox'tan ara") }}</a>{% endif %}
     <a class="btn" href="{% if edit_host %}/infra/servers/{{ edit_host.id }}{% else %}/infra/servers{% endif %}">{% if edit_host %}{{ _("Vazgeç") }}{% else %}{{ _("Sunucular") }}{% endif %}</a>
   </div>
 </div>
-{% for e in errors %}<div class="flash flash-error">{{ tr(e) }}</div>{% endfor %}
+{% for e in errors if e not in invalid.values() %}<div class="flash flash-error">{{ tr(e) }}</div>{% endfor %}
 <div class="card">
-  <p class="hint">{{ _("Yıldızlı (*) alanlar zorunludur. Bağlantı SSH anahtarıyla yapılır, parola gerekmez.") }}</p>
-  {% if edit_host %}<p class="hint">{{ _("Bulgu ve tarama geçmişi korunur. Host anahtarını değiştiriyorsanız parmak izini sunucu konsolundan doğrulayıp girmek zorunludur.") }}</p>{% endif %}
-  <form method="post" action="{% if edit_host %}/infra/servers/{{ edit_host.id }}/edit{% else %}/infra/servers{% endif %}" class="stack-form">
+  {% if edit_host %}<p class="hint">{{ _("Anahtar değiştiyse parmak izini sunucu konsolunda doğrulayın.") }}</p>{% endif %}
+  <form data-guard method="post" action="{% if edit_host %}/infra/servers/{{ edit_host.id }}/edit{% else %}/infra/servers{% endif %}" class="stack-form server-edit">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <h2>{{ _("Bağlantı") }}</h2>
     <div class="server-fields">
       <div>
         <label for="hostname">{{ _("Sunucu adı") }} *</label>
-        <input type="text" id="hostname" name="hostname" value="{{ form.get('hostname', '') }}" required maxlength="255">
+        {{ field_error("hostname") }}
+        <input type="text" id="hostname"{{ invalid_attrs("hostname") }} name="hostname" value="{{ form.get('hostname', '') }}" required maxlength="255">
       </div>
       <div>
         <label for="ip">{{ _("IP adresi") }} *</label>
-        <input type="text" id="ip" name="ip" value="{{ form.get('ip', '') }}" required maxlength="64">
+        {{ field_error("ip") }}
+        <input type="text" id="ip"{{ invalid_attrs("ip") }} name="ip" value="{{ form.get('ip', '') }}" required maxlength="64">
       </div>
       <div>
         <label for="ssh_user">{{ _("SSH kullanıcısı (sudo'suz, root değil)") }} *</label>
-        <input type="text" id="ssh_user" name="ssh_user" value="{{ form.get('ssh_user', 'secscanner') }}" required maxlength="32" autocomplete="off">
+        {{ field_error("ssh_user") }}
+        <input type="text" id="ssh_user"{{ invalid_attrs("ssh_user") }} name="ssh_user" value="{{ form.get('ssh_user', 'secscanner') }}" required maxlength="32" autocomplete="off">
       </div>
       <div>
         <label for="ssh_port">{{ _("SSH portu") }} *</label>
-        <input type="number" id="ssh_port" name="ssh_port" value="{{ form.get('ssh_port') or '22' }}" required min="1" max="65535">
+        {{ field_error("ssh_port") }}
+        <input type="number" id="ssh_port"{{ invalid_attrs("ssh_port") }} name="ssh_port" value="{{ form.get('ssh_port') or '22' }}" required min="1" max="65535">
       </div>
       <div>
         <label for="environment">{{ _("Ortam") }} *</label>
-        <select id="environment" name="environment" required>
+        {{ field_error("environment") }}
+        <select id="environment"{{ invalid_attrs("environment") }} name="environment" required>
           <option value="">{{ _("Ortam seçin") }}</option>
           {% for e in environments %}<option value="{{ e }}" {% if form.get('environment') == e %}selected{% endif %}>{{ e }}</option>{% endfor %}
         </select>
       </div>
       <div>
         <label for="credential_ref">{{ _("SSH anahtar dosyasının adı") }} *</label>
-        <input type="text" id="credential_ref" name="credential_ref" value="{{ form.get('credential_ref', '') }}" required maxlength="64" list="ssh-refs" placeholder="prod-web / nonprod-web" aria-describedby="key-help" autocomplete="off">
+        {{ field_error("credential_ref") }}
+        <input type="text" id="credential_ref"{{ invalid_attrs("credential_ref") }} name="credential_ref" value="{{ form.get('credential_ref', '') }}" required maxlength="64" list="ssh-refs" placeholder="prod-web / nonprod-web" aria-describedby="key-help" autocomplete="off">
         <datalist id="ssh-refs">{% for ref in key_refs %}<option value="{{ ref }}"></option>{% endfor %}</datalist>
       </div>
     </div>
-    <p class="hint" id="key-help">{{ _("Daha önce kullanılan bir adı seçin veya executor üzerindeki dosya adını girin. Özel anahtarı buraya yapıştırmayın.") }}</p>
+    <p class="hint" id="key-help">{{ _("Yalnızca dosya adını girin. Özel anahtarı yapıştırmayın.") }}</p>
     <details class="disclosure">
       <summary>{{ _("SSH anahtarı nasıl hazırlanır?") }}</summary>
       <p>{{ _("Hedefte toplayıcı hesabını kurun ve istemcinin açık anahtarını bu hesaba tanımlayın.") }} <code>deploy/host-collector/INSTALL.md</code></p>
       <p>{{ _("Özel anahtarı yalnızca executor için ayrılan dizine koyun. Dosya adı ortama göre prod- veya nonprod- ile başlamalıdır.") }} <code>deploy/executor-secrets/ssh-keys/</code></p>
     </details>
-    <label for="host_key">{{ _("Sunucunun genel anahtarı") }} *</label>
-    <input type="text" id="host_key" name="host_key" value="{{ form.get('host_key', '') }}" placeholder="ssh-ed25519 AAAA…" required autocomplete="off">
-    <p class="hint">{{ _("Sunucu konsolunda doğruladığınız genel anahtarı girin.") }} <code>/etc/ssh/ssh_host_ed25519_key.pub</code></p>
-    <label for="expected_fingerprint">{{ _("Beklenen parmak izi") }} {% if edit_host %}{{ _("(anahtar değişirse zorunlu)") }}{% else %}{{ _("(isteğe bağlı, önerilir)") }}{% endif %}</label>
-    <input type="text" id="expected_fingerprint" name="expected_fingerprint" value="{{ form.get('expected_fingerprint', '') }}" placeholder="SHA256:…">
+    <h2>{{ _("Sunucu doğrulaması") }}</h2>
+    <div class="host-keys">
+      <div>
+        <label for="host_key">{{ _("Sunucunun genel anahtarı") }} *</label>
+        {{ field_error("host_key") }}
+        <input type="text" id="host_key"{{ invalid_attrs("host_key") }} name="host_key" value="{{ form.get('host_key', '') }}" placeholder="ssh-ed25519 AAAA…" required autocomplete="off">
+        <p class="hint">{{ _("Sunucu konsolunda doğruladığınız genel anahtarı girin.") }} <code>/etc/ssh/ssh_host_ed25519_key.pub</code></p>
+      </div>
+      <div>
+        <label for="expected_fingerprint">{{ _("Beklenen parmak izi") }} {% if edit_host %}{{ _("(anahtar değişirse zorunlu)") }}{% else %}{{ _("(isteğe bağlı, önerilir)") }}{% endif %}</label>
+        {{ field_error("expected_fingerprint") }}
+        <input type="text" id="expected_fingerprint"{{ invalid_attrs("expected_fingerprint") }} name="expected_fingerprint" value="{{ form.get('expected_fingerprint', '') }}" placeholder="SHA256:…">
+      </div>
+    </div>
     <details class="disclosure server-options"{% if errors %} open{% endif %}>
       <summary>{{ _("Tarama ve ekip bilgileri (isteğe bağlı)") }}</summary>
-      <label for="owner">{{ _("Sahip (ekip/e-posta)") }}</label>
-      <input type="text" id="owner" name="owner" value="{{ form.get('owner', '') }}" maxlength="255">
-      <label for="scan_frequency_hours">{{ _("Tarama sıklığı (saat, varsayılan 24)") }}</label>
-      <input type="number" id="scan_frequency_hours" name="scan_frequency_hours" value="{{ form.get('scan_frequency_hours', '') }}" min="1" max="336">
-      <label for="maintenance_window">{{ _("Bakım penceresi (%(tz)s)", tz=tz_label()) }}</label>
-      <input type="text" id="maintenance_window" name="maintenance_window" value="{{ form.get('maintenance_window', '') }}" maxlength="11" placeholder="01:00-07:00">
+      <div class="server-fields">
+        <div>
+          <label for="owner">{{ _("Sahip (ekip/e-posta)") }}</label>
+          <input type="text" id="owner" name="owner" value="{{ form.get('owner', '') }}" maxlength="255">
+        </div>
+        <div>
+          <label for="scan_frequency_hours">{{ _("Tarama sıklığı (saat, varsayılan 24)") }}</label>
+          {{ field_error("scan_frequency_hours") }}
+          <input type="number" id="scan_frequency_hours"{{ invalid_attrs("scan_frequency_hours") }} name="scan_frequency_hours" value="{{ form.get('scan_frequency_hours', '') }}" min="1" max="336">
+        </div>
+        <div>
+          <label for="maintenance_window">{{ _("Bakım penceresi (%(tz)s)", tz=tz_label()) }}</label>
+          {{ field_error("maintenance_window") }}
+          <input type="text" id="maintenance_window"{{ invalid_attrs("maintenance_window") }} name="maintenance_window" value="{{ form.get('maintenance_window', '') }}" maxlength="11" placeholder="01:00-07:00">
+          <div class="select-pair" id="server-window" hidden>
+            <input type="time" id="window-from" aria-label="{{ _('Başlangıç saati') }}">
+            <span aria-hidden="true">–</span>
+            <input type="time" id="window-to" aria-label="{{ _('Bitiş saati') }}">
+          </div>
+        </div>
+      </div>
     </details>
+    {% if edit_host %}<output data-changes="{{ _('Değişen alanlar') }}"></output>{% endif %}
     <button type="submit" class="btn btn-primary">{{ _("Kaydet") }}</button>
   </form>
 </div>

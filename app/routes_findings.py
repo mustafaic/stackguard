@@ -106,10 +106,12 @@ def update_finding_status(
 ):
     if new_status not in _MANUAL_ALLOWED_STATUSES:
         raise HTTPException(status_code=400, detail="bu durum panelden elle ayarlanamaz")
-    finding = db.get(Finding, finding_id)
+    finding = db.get(Finding, finding_id, with_for_update=True)
     if finding is None:
         raise HTTPException(status_code=404, detail="bulgu bulunamadi")
 
+    if new_status == finding.lifecycle_status:
+        return RedirectResponse(status_redirect(f"/findings/{finding_id}", return_to), status_code=303)
     old_status = finding.lifecycle_status
     finding.lifecycle_status = new_status
     finding.updated_at = dt.datetime.now(dt.timezone.utc)

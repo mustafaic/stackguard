@@ -1,38 +1,38 @@
 {% extends "base.html" %}
 {#- Kaynaklarim (app/routes_my_resources.py): sorumlu olunan her repo / sunucu / imaj icin acik bulgu ozeti ve
     o kaynagin TUM bulgularina giden link (bulgu listelerinin kaynak filtresi). Satira tiklamak = tum bulgular. -#}
-{% macro count_cells(c) -%}
+{% macro count_cells(c, href) -%}
 <td class="num">{% if c.open %}<strong>{{ c.open | num }}</strong>{% else %}<span class="muted">0</span>{% endif %}</td>
-<td class="num">{% if c.critical %}<span class="badge badge-danger">{{ c.critical | num }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
-<td class="num">{% if c.high %}<span class="badge badge-warning">{{ c.high | num }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
-<td class="num">{% if c.kev %}{{ kev_badge() }} {{ c.kev | num }}{% else %}<span class="muted">0</span>{% endif %}</td>
-<td class="num">{% if c.patch %}<span class="count-strong">{{ c.patch | num }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+<td class="num">{% if c.critical %}<a href="{{ href }}&amp;sev=critical"><span class="badge badge-danger">{{ c.critical | num }}</span></a>{% else %}<span class="muted">0</span>{% endif %}</td>
+<td class="num">{% if c.high %}<a href="{{ href }}&amp;sev=high"><span class="badge badge-warning">{{ c.high | num }}</span></a>{% else %}<span class="muted">0</span>{% endif %}</td>
+<td class="num">{% if c.kev %}<a href="{{ href }}&amp;kev=1">{{ kev_badge() }} {{ c.kev | num }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
+<td class="num">{% if c.patch %}<a href="{{ href }}&amp;fix=PATCHED"><span class="count-strong">{{ c.patch | num }}</span></a>{% else %}<span class="muted">0</span>{% endif %}</td>
 {%- endmacro %}
 {% macro count_heads() -%}
 <th class="num">{{ _("Açık") }}</th><th class="num" title="{{ _('CVSS 9 ve üzeri') }}">{{ _("Kritik") }}</th><th class="num" title="{{ _('CVSS 7 - 8.9') }}">{{ _("Yüksek") }}</th><th class="num">KEV</th><th class="num" title="{{ _('Yayımlanmış yaması olan açık bulgular') }}">{{ _("Yaması var") }}</th>
 {%- endmacro %}
 {% block content %}
-<div class="page-header"><h2>{{ _("Atanan kaynaklar") }}</h2></div>
+<div class="page-header"><h1>{{ _("Bana atananlar") }}</h1></div>
 <p class="page-sub">
-  {% if everything %}{{ _("Tüm kaynaklar") }}
+  {% if everything %}{{ _("Tüm kaynaklar") }} · {{ _("Kişisel atamanız yok. Yönetici olarak tüm envanteri görüyorsunuz.") }}
   {% else %}{{ _("Size atanan kaynaklar") }}{% endif %}
 </p>
 
 {% if not everything and not assigned and not images %}
-<div class="flash flash-info" role="status" id="no-resources"><div>{{ _("Size henüz kaynak atanmadı. Yöneticinize başvurun.") }}</div></div>
+<div class="flash flash-info" role="status" id="no-resources"><div>{{ _("Size henüz kaynak atanmadı. Yöneticinize başvurun.") }} <a href="/profile">{{ _("Profilimi tamamla") }}</a></div></div>
 {% else %}
 
 <div class="card" id="my-repos">
-  <h3>{{ _("Repolar") }} <span class="muted">({{ repos | length }})</span></h3>
+  <h2>{{ _("Repolar") }} <span class="muted">({{ repos | length }})</span></h2>
   {% if repos %}
   <div class="table-wrap">
-  <table>
-    <thead><tr><th>{{ _("Repo") }}</th>{{ count_heads() }}<th class="num">{{ _("Secret") }}</th><th></th></tr></thead>
+  <table data-responsive>
+    <thead><tr><th>{{ _("Repo") }}</th>{{ count_heads() }}<th class="num">{{ _("Secret") }}</th><th><span class="visually-hidden">{{ _("İşlemler") }}</span></th></tr></thead>
     <tbody>
     {% for r in repos %}
       <tr class="row-link" data-href="/findings?repo={{ r.id }}&amp;view=all">
         <td><a class="row-link-target" href="/findings?repo={{ r.id }}&amp;view=all">{{ r.name }}</a></td>
-        {{ count_cells(r.counts) }}
+        {{ count_cells(r.counts, "/findings?view=all&repo=" ~ r.id) }}
         <td class="num">{% if r.secrets %}<a href="/secrets?repo={{ r.id }}"><span class="badge badge-danger">{{ r.secrets | num }}</span></a>{% else %}<span class="muted">0</span>{% endif %}</td>
         <td class="cell-actions"><a class="btn btn-ghost" href="/remediation-brief.md?source=repo&amp;repo={{ r.id }}" title="{{ _('Açıkların nasıl kapatılacağını planlaması için bir yapay zeka aracına verilecek Markdown dosyası') }}">{{ _("Yapay zeka brifi") }}</a></td>
       </tr>
@@ -44,17 +44,17 @@
 </div>
 
 <div class="card" id="my-images">
-  <h3>{{ _("Docker imajları") }} <span class="muted">({{ images | length }})</span></h3>
+  <h2>{{ _("Docker imajları") }} <span class="muted">({{ images | length }})</span></h2>
   {% if images %}
   <div class="table-wrap">
-  <table>
+  <table data-responsive>
     <thead><tr><th>{{ _("İmaj") }}</th>{{ count_heads() }}<th class="num">{{ _("Sürüm") }}</th></tr></thead>
     <tbody>
     {% for i in images %}
       <tr class="row-link" data-href="/infra/findings?image={{ i.name | urlencode }}&amp;view=all">
         <td><a class="row-link-target" href="/infra/findings?image={{ i.name | urlencode }}&amp;view=all">{{ i.name }}</a>
           {% if not i.direct %}<span class="badge badge-neutral" title="{{ _('Size atanan bir reponun Dockerfile/compose dosyasında geçtiği ya da size atanan bir sunucuda çalıştığı için listede') }}">{{ _("repo/sunucu üzerinden") }}</span>{% endif %}</td>
-        {{ count_cells(i.counts) }}
+        {{ count_cells(i.counts, "/infra/findings?view=all&image=" ~ (i.name | urlencode)) }}
         <td class="num" title="{{ _('Bu adla bilinen farklı imaj sürümü (digest) sayısı') }}">{{ i.versions | num }}</td>
       </tr>
     {% endfor %}
@@ -65,16 +65,16 @@
 </div>
 
 <div class="card" id="my-hosts">
-  <h3>{{ _("Sunucular") }} <span class="muted">({{ hosts | length }})</span></h3>
+  <h2>{{ _("Sunucular") }} <span class="muted">({{ hosts | length }})</span></h2>
   {% if hosts %}
   <div class="table-wrap">
-  <table>
-    <thead><tr><th>{{ _("Sunucu") }}</th>{{ count_heads() }}<th></th></tr></thead>
+  <table data-responsive>
+    <thead><tr><th>{{ _("Sunucu") }}</th>{{ count_heads() }}<th><span class="visually-hidden">{{ _("İşlemler") }}</span></th></tr></thead>
     <tbody>
     {% for h in hosts %}
       <tr class="row-link" data-href="/infra/host-findings?host={{ h.id }}&amp;view=all">
         <td><a class="row-link-target" href="/infra/host-findings?host={{ h.id }}&amp;view=all">{{ h.name }}</a> <span class="hint">{{ h.env }}</span></td>
-        {{ count_cells(h.counts) }}
+        {{ count_cells(h.counts, "/infra/host-findings?view=all&host=" ~ h.id) }}
         <td class="cell-actions"><a class="btn btn-ghost" href="/infra/servers/{{ h.id }}">{{ _("Sunucu ayrıntısı") }}</a></td>
       </tr>
     {% endfor %}

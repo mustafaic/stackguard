@@ -9,7 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
-from app.deps import get_db, render_page, require_admin
+from app.i18n import N_
+from app.deps import filter_local_date, get_db, render_page, require_admin
 from core.models import AuditLog, User
 
 router = APIRouter()
@@ -17,17 +18,41 @@ router = APIRouter()
 PAGE_SIZE = 100
 
 
+ACTION_LABELS = {
+    "login_success": N_("Oturum açıldı"), "login_failed": N_("Giriş başarısız"),
+    "logout": N_("Oturum kapatıldı"), "user_created": N_("Kullanıcı oluşturuldu"),
+    "api_token_created": N_("Token oluşturuldu"), "api_token_revoked": N_("Token iptal edildi"),
+    "finding_status_changed": N_("Bulgu durumu değişti"), "user_resources_updated": N_("Kaynaklar güncellendi"),
+    "owner_assigned": N_("Sorumlu atandı"), "user_notify_email_updated": N_("E-posta tercihi değişti"),
+}
+
+
+def audit_query(params):
+    query = filter_local_date(select(AuditLog), AuditLog.created_at, params.get("date", ""))
+    actor, action = params.get("actor", "").strip(), params.get("action", "").strip()
+    if actor:
+        query = query.where(AuditLog.actor_username.icontains(actor, autoescape=True))
+    if action:
+        query = query.where(AuditLog.action == action)
+    return query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+
+
 @router.get("/audit-log")
 def audit_log(request: Request, page: int = 1, db: DbSession = Depends(get_db), user: User = Depends(require_admin)):
     page = max(page, 1)
     offset = (page - 1) * PAGE_SIZE
     entries = db.execute(
-        select(AuditLog).order_by(AuditLog.created_at.desc()).offset(offset).limit(PAGE_SIZE)
+        audit_query(request.query_params).offset(offset).limit(PAGE_SIZE + 1)
     ).scalars().all()
+    targets = {int(row.target_id) for row in entries if row.target_type == "user"
+               and row.target_id and row.target_id.isdecimal() and len(row.target_id) <= 18}
+    names = {str(uid): name for uid, name in db.execute(select(User.id, User.username).where(User.id.in_(targets)))}
     return render_page(
         request, "audit_log.html",
         # page_size: sira numarasi sayfalar arasinda SURER (2. sayfa 101'den
         # baslar) -- her sayfada 1'den baslamak kayitlari saymayi zorlastirirdi.
-        {"entries": entries, "page": page, "page_size": PAGE_SIZE, "has_more": len(entries) == PAGE_SIZE},
+        {"entries": entries[:PAGE_SIZE], "page": page, "page_size": PAGE_SIZE, "has_more": len(entries) > PAGE_SIZE,
+         "labels": ACTION_LABELS, "names": names, "params": request.query_params,
+         "actions": db.scalars(select(AuditLog.action).distinct().order_by(AuditLog.action)).all()},
         user=user,
     )

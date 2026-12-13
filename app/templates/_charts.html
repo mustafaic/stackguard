@@ -1,7 +1,7 @@
 {# Ozet ve analiz sayfalarinin ortak grafik / sayac makrolari. Metinler Jinja auto-escape'li; SVG'ye yalniz
    sunucuda uretilen sayilar girer. #}
 
-{% macro stat(value, label, tone="plain", href=none, title=none, sub=none) -%}
+{% macro stat(value, label, tone="plain", href=none, title=none, sub=none, links=none) -%}
 {# tone: plain | primary | action (aksiyon alinabilir: amber, yesil DEGIL) | alert (deger > 0 ise kirmizi sayi + uyari ikonu, 0 ise sakin)
    | done (kapatilan/cozulen: yesil + onay ikonu; 0 ise sakin). `sub`: etiketin altinda tek satir aciklama.
    href verilirse kutunun TAMAMI tiklanir (gercek <a> etiketin icinde kalir). Yesil YALNIZ pozitif durum icindir. #}
@@ -10,6 +10,7 @@
   <div class="n">{{ value | num }}</div>
   <div class="l">{% if tone == 'action' and value %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></svg>{% endif %}{% if tone == 'done' and value %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>{% endif %}{% if is_alert %}<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>{% endif %}{% if href %}<a href="{{ href }}">{{ label }}</a><svg class="icon icon-sm go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>{% else %}{{ label }}{% endif %}</div>
   {% if sub %}<div class="sub">{{ sub }}</div>{% endif %}
+  {% if links %}<div class="stat-links">{{ links }}</div>{% endif %}
 </div>
 {%- endmacro %}
 
@@ -33,7 +34,7 @@
 
 {% macro donut(chart, title, total_label, empty_text) %}
 <div class="card">
-  <h3>{{ title }}</h3>
+  <h2>{{ title }}</h2>
   {% if chart.rows %}
   <div class="donut-card">
     <div class="donut-figure">
@@ -73,7 +74,7 @@
 
 {% macro hbar_card(title, rows, empty_text, hint=none) %}
 <div class="card">
-  <h3>{{ title }}</h3>
+  <h2>{{ title }}</h2>
   {% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
   {% if rows %}
   <div class="hbar-list">
@@ -93,7 +94,7 @@
 
 {% macro trend_card(title, trend, empty_text) %}
 <div class="card">
-  <h3>{{ title }}</h3>
+  <h2>{{ title }}</h2>
   {% if trend.has_data %}
   <p class="trend-scale">{{ _("Dikey eksen: 0 –") }} {{ trend.peak | num }} {{ _("açık bulgu") }}</p>
   <div class="trend-wrap" data-days="{{ trend.days | join(',') }}">
@@ -117,7 +118,7 @@
 
 {% macro sla_card(rows) %}
 <div class="card">
-  <h3>{{ _("SLA performansı (önem derecesine göre)") }}</h3>
+  <h2>{{ _("SLA performansı (önem derecesine göre)") }}</h2>
   {% if rows %}
   <div class="hbar-list">
     {% for row in rows %}

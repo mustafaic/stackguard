@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import health_nav %}
 {% block content %}
-<h2>{{ _("Sistem sağlığı") }}</h2>
+<h1>{{ _("Sistem sağlığı") }}</h1>
 {{ health_nav("/infra") }}
 
 {% if not cov.enabled_seen and not status_counts %}
@@ -12,14 +12,14 @@
 
 <div class="stat-grid">
   <div class="stat stat-primary"><div class="n">{{ open_total | num }}</div><div class="l">{{ _("Açık imaj bulgusu") }}</div></div>
-  <div class="stat"><div class="n">{{ open_default | num }}</div><div class="l">{{ _("Varsayılan görünümde (CVSS ≥ 7, KEV veya skorsuz)") }}</div></div>
+  <div class="stat"><div class="n">{{ open_default | num }}</div><div class="l"><a href="/infra/findings?view=risk">{{ _("Yüksek risk") }} · {{ _("CVSS ≥ 7, KEV veya skorsuz") }}</a></div></div>
   <div class="stat {% if kev %}stat-alert{% else %}stat-zero{% endif %}"><div class="n">{{ kev | num }}</div><div class="l">{{ _("KEV") }}</div></div>
-  <div class="stat"><div class="n">{{ patchable | num }}</div><div class="l">{{ _("Yeniden build ile kapanabilir (yama mevcut)") }}</div></div>
+  <div class="stat"><div class="n">{{ patchable | num }}</div><div class="l">{{ _("Yeniden derlemeyle çözülebilir") }}</div></div>
   <div class="stat"><div class="n">{{ cov.image_count | num }}</div><div class="l">{{ _("Kullanımdaki imaj (digest)") }}</div></div>
 </div>
 
 <div class="card">
-  <h3>{{ _("Tarama sağlığı") }}</h3>
+  <h2>{{ _("Tarama sağlığı") }}</h2>
   <table>
     <tbody>
       <tr><td>{{ _("Son imaj taraması") }}</td><td>{% if cov.scan_age_hours is none %}{{ _("hiç çalışmadı") }}{% else %}{{ cov.scan_age_hours }} {{ _("saat önce") }}{% if cov.scan_overdue %} <span class="badge badge-danger">{{ _("GECİKMİŞ") }}</span>{% endif %}{% endif %}</td></tr>
@@ -29,28 +29,46 @@
       <tr><td>{{ _("İmaj durumları") }}</td><td>{% for s, n in status_counts.items() %}{{ s }}: {{ n }}{% if not loop.last %}, {% endif %}{% else %}-{% endfor %}</td></tr>
     </tbody>
   </table>
-  <p class="hint">{{ _("Trivy DB 72 saatten, Grype DB 120 saatten eskiyse ya da bir motor çalışamazsa hiçbir bulgu kapanmaz (yalnızca yeni bulgular eklenir).") }}</p>
+  <p class="hint">{{ _("Trivy 72 saati, Grype 120 saati aşarsa veya bir motor durursa bulgular kapanmaz.") }}</p>
 </div>
 
-<div class="card" id="host-health">
-  <h3>{{ _("Sunucular") }}</h3>
-  <ul class="hint">
-    <li>{{ _("Kayıtlı sunucu:") }} <strong>{{ hcov.hosts | length }}</strong> {{ _("· son başarılı tarama hiç olmayan:") }} <strong>{{ hcov.never | length }}</strong> {{ _("· taraması gecikmiş (3× sıklık):") }} <strong>{{ hcov.stale | length }}</strong></li>
-    <li>{{ _("EOL işletim sistemi:") }} <strong>{{ hcov.eol | length }}</strong> {{ _("· desteklenmeyen OS (NOT_ASSESSED):") }} <strong>{{ hcov.unsupported | length }}</strong> {{ _("· toplama hatası:") }} <strong>{{ hcov.collect_failed | length }}</strong>{% if hcov.key_mismatch %} · <span class="badge badge-danger">{{ _("HOST ANAHTARI UYUŞMUYOR:") }} {{ hcov.key_mismatch | length }}</span>{% endif %}</li>
-    <li>{{ _("Executor son çalışma:") }} {% if hcov.executor_age_hours is none %}{{ _("hiç") }}{% else %}{{ hcov.executor_age_hours }} {{ _("saat önce") }}{% endif %}</li>
-  </ul>
-</div>
-
-<div class="card">
-  <h3>{{ _("Dikkat gerektiren kapsam boşlukları") }}</h3>
-  <ul class="hint">
-    <li>{{ _("Çözülemeyen referans (UNRESOLVED_REF):") }} <strong>{{ cov.unresolved | length }}</strong></li>
-    <li>{{ _("Registry'den çözülemeyen/erişilemeyen referans:") }} <strong>{{ cov.unreachable | length }}</strong></li>
-    <li>{{ _("Değerlendirilemeyen imaj (NOT_ASSESSED):") }} <strong>{{ cov.not_assessed | length }}</strong></li>
-    <li>{{ _("Değerlendirilemeyen çalışan container (NOT_ASSESSED):") }} <strong>{{ cov.containers_not_assessed | length }}</strong> / {{ cov.containers_total }}</li>
-    <li>{{ _("Ömrünü tamamlamış (EOL) tabanlı imaj:") }} <strong>{{ cov.eosl | length }}</strong> {{ _("— sonuçlar bu imajlar için eksik olabilir") }}</li>
-    <li>{{ _("Taranması gecikmiş imaj:") }} <strong>{{ cov.stale | length }}</strong></li>
-  </ul>
-  <p class="hint">{{ _("Listeler") }} <a href="/coverage#image-coverage">{{ _("Coverage") }}</a> {{ _("sayfasında.") }}</p>
+<div class="analytics-grid infra-summary">
+  <div class="card" id="host-health">
+    <div class="card-head">
+      <h2>{{ _("Sunucular") }} · {{ hcov.hosts | length }}</h2>
+      <a href="/coverage#host-coverage">{{ _("Sunucu kapsamı") }}</a>
+    </div>
+    {% if hcov.key_mismatch %}<span class="badge badge-danger">{{ _("HOST ANAHTARI UYUŞMUYOR:") }} {{ hcov.key_mismatch | length }}</span>{% endif %}
+    <dl>
+      <dt>{{ _("Hiç başarılı taranmamış") }}</dt><dd>{{ hcov.never | length }}</dd>
+      <dt>{{ _("Geciken tarama") }}</dt><dd>{{ hcov.stale | length }}</dd>
+      <dt>{{ _("Toplama hatası") }}</dt><dd>{{ hcov.collect_failed | length }}</dd>
+      <dt>{{ _("Destek süresi biten sistem") }}</dt><dd>{{ hcov.eol | length }}</dd>
+      <dt>{{ _("Desteklenmeyen sistem") }}</dt><dd>{{ hcov.unsupported | length }}</dd>
+      <dt>{{ _("Executor son çalışma") }}</dt><dd>{% if hcov.executor_age_hours is none %}{{ _("hiç") }}{% else %}{{ hcov.executor_age_hours }} {{ _("saat önce") }}{% endif %}</dd>
+    </dl>
+  </div>
+  <div class="card">
+    <div class="card-head">
+      <h2>{{ _("Docker imajları") }}</h2>
+      <a href="/coverage#image-coverage">{{ _("İmaj kapsamı") }}</a>
+    </div>
+    <dl>
+      <dt>{{ _("Çözülemeyen referans") }}</dt><dd>{{ cov.unresolved | length }}</dd>
+      <dt>{{ _("Erişilemeyen referans") }}</dt><dd>{{ cov.unreachable | length }}</dd>
+      <dt>{{ _("Değerlendirilemeyen imaj") }}</dt><dd>{{ cov.not_assessed | length }}</dd>
+      <dt>{{ _("Değerlendirilemeyen container") }}</dt><dd>{{ cov.containers_not_assessed | length }} / {{ cov.containers_total }}</dd>
+      <dt>{{ _("Destek süresi biten imaj") }}</dt><dd>{{ cov.eosl | length }}</dd>
+      <dt>{{ _("Geciken tarama") }}</dt><dd>{{ cov.stale | length }}</dd>
+    </dl>
+    <details class="inline-disclosure">
+      <summary>{{ _("Durum kodları") }}</summary>
+      <dl>
+        <dt><code>UNRESOLVED_REF</code></dt><dd>{{ _("Çözülemeyen referans") }}</dd>
+        <dt><code>NOT_ASSESSED</code></dt><dd>{{ _("Değerlendirilemedi") }}</dd>
+        <dt><code>EOL</code></dt><dd>{{ _("Destek süresi bitti") }}</dd>
+      </dl>
+    </details>
+  </div>
 </div>
 {% endblock %}

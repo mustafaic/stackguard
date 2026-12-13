@@ -115,12 +115,12 @@ def container_counts(db: DbSession, scope: AccessScope = FULL_ACCESS) -> Tuple[i
 
 def container_assessments(
     db: DbSession, host_scan_enabled: bool, host_id: Optional[int] = None, scope: AccessScope = FULL_ACCESS,
-    *, only_unassessed: bool = False, limit: Optional[int] = None,
+    *, only_unassessed: bool = False, limit: Optional[int] = None, offset: int = 0,
 ) -> List[Dict[str, Any]]:
     """Calisan her container: {inst, host, image, reason}. Goruntuleyici: kendi sunuculari + kendi imajlari."""
     query = _running_containers(scope, ImageInstance, Host, Image, Image.sbom_gz.is_not(None)).options(
         defer(Image.sbom_gz)
-    ).order_by(Host.hostname, ImageInstance.container_name)
+    ).order_by(Host.hostname, ImageInstance.container_name, ImageInstance.id).offset(offset)
     if host_id is not None:
         query = query.where(ImageInstance.host_id == host_id)
     if only_unassessed:

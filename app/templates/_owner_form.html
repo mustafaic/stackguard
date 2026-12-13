@@ -1,9 +1,11 @@
-<form method="post" action="/users/resource-owners" class="card owner-selection">
+<form data-guard method="post" action="/users/resource-owners" class="card owner-selection">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="resource" value="{{ resource }}">
-  <h3 class="modal-title">{{ selected.label }}</h3>
+  <h2 class="modal-title">{{ selected.label }}</h2>
   <input type="hidden" name="return_to" value="">
   <strong>{{ _("Sorumlular") }}</strong>
+  {% from "_macros.html" import selection_tools %}
+  {{ selection_tools(_("Kullanıcı ara")) }}
   <div class="check-list" role="group" aria-label="{{ _('Sorumlular') }}" tabindex="0">
     {% for person in people %}
     <label class="checkbox-row">

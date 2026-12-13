@@ -2,17 +2,17 @@
 {% set r = row.run %}
 {% block content %}
 <div class="page-header">
-  <h2>{{ _("Tarama #") }}{{ r.id }}</h2>
-  <div class="page-actions"><a class="btn" href="{{ detail_return("/scan-history") }}">{{ _("Tarama geçmişi") }}</a></div>
+  <h1>{{ _("Tarama #") }}{{ r.id }}</h1>
+  <div class="page-actions"><a class="btn" href="{{ detail_return("/scan-history") }}" data-list-return>{{ _("Tarama geçmişi") }}</a></div>
 </div>
 
 <div class="card">
-  <h3>{{ _("Tarama sonucu") }}</h3>
+  <h2>{{ _("Tarama sonucu") }}</h2>
   <div class="table-wrap">
   <table class="kv">
     <tbody>
       <tr><td>{{ _("Kategori") }}</td><td>{{ tr(categories.get(row.category, row.category)) }}</td></tr>
-      <tr><td>{{ _("Hedef") }}</td><td>{{ row.target }}</td></tr>
+      <tr><td>{{ _("Hedef") }}</td><td>{% if row.image_name %}{{ row.image_name }} · {% endif %}{{ row.target }}</td></tr>
       <tr><td>{{ _("Tür") }}</td><td>{{ tr(scan_type) }}</td></tr>
       <tr><td>{{ _("Durum") }}</td><td>{{ r.status | run_status_badge }}</td></tr>
       <tr><td>{{ _("Başladı / bitti") }}</td><td>{{ r.started_at | ts }} / {% if r.finished_at %}{{ r.finished_at | ts }}{% else %}-{% endif %}</td></tr>
@@ -42,27 +42,31 @@
 
 {% if r.run_type == "secret_scan" and r.repo_id %}
 <div class="card">
-  <h3>{{ _("Sızan anahtarlar ve parolalar") }}</h3>
+  <h2>{{ _("Sızan anahtarlar ve parolalar") }}</h2>
   <a class="btn" href="/secrets?repo={{ r.repo_id }}">{{ _("Reponun güncel bulgularını aç") }}</a>
 </div>
 {% elif finding_href %}
 <div class="card">
-  <h3>{{ _("Bu taramadan kaynaklanan bulgular") }}</h3>
+  <div class="card-head">
+    <h2>{{ _("Bu taramadan kaynaklanan bulgular") }}</h2>
+  {% if r.repo_id %}<a href="/findings?repo={{ r.repo_id }}&amp;view=all">{{ _("Reponun güncel bulgularını aç") }}</a>
+  {% elif current_href %}<a href="{{ current_href }}">{{ _("Güncel durumu aç") }}</a>{% endif %}
+  </div>
   {% if findings | length == finding_limit %}<p class="hint">{{ _("İlk") }} {{ finding_limit }} {{ _("bulgu gösterilir.") }}</p>{% endif %}
   <div class="table-wrap">
   <table>
     <thead><tr><th class="col-num">#</th><th>{{ _("Paket") }}</th><th>{{ _("Zafiyet") }}</th><th>{{ _("CVSS") }}</th><th>{{ _("Durum") }}</th></tr></thead>
     <tbody>
       {% for f in findings %}
-      <tr class="row-link" data-href="{{ finding_href | replace('{id}', f.id | string) }}">
+      <tr class="row-link" data-href="{{ detail_href(finding_href | replace('{id}', f.id | string)) }}">
         <td class="col-num">{{ loop.index }}</td>
-        <td><a class="row-link-target" href="{{ finding_href | replace('{id}', f.id | string) }}">{{ f.package_name }}</a></td>
+        <td><a class="row-link-target" href="{{ detail_href(finding_href | replace('{id}', f.id | string)) }}">{{ f.package_name }}</a></td>
         <td class="nowrap">{{ f.canonical_vulnerability_id | cve_id(f.aliases) }}</td>
         <td>{{ f.severity_cvss_score | severity_badge }}</td>
         <td>{{ f.lifecycle_status | status_badge }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="5">{{ _("Bu taramaya bağlı bulgu yok.") }}</td></tr>
+      <tr><td colspan="5">{{ _("Bu taramaya bağlı bulgu yok.") }} {{ _("Varlığın başka taramalardan açık bulguları olabilir.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>

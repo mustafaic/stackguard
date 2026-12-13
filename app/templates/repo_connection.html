@@ -4,17 +4,24 @@
 {#- GitHub baglantisi (2026-12-11): ozet + taranacak repolarin secimi + ayarlar. Panel GitHub'a baglanmaz:
     dogrulama / liste / ekleme orchestrator'in baglanti dongusundedir (~15 sn); bu sirada sayfa kendini yeniler. -#}
 <a class="back-link" href="/repositories">{{ _("&larr; Repolar") }}</a>
-<div class="page-header"><h2>{{ conn.name }}</h2></div>
-<p class="page-sub">{% if conn.mode == MODE_LIST %}{{ _("Bu bağlantıyla yalnız listedeki repolar eklenir.") }}{% else %}{{ _("Bu bağlantıyla token'ın gördüğü repolardan seçilenler eklenir.") }}{% endif %}</p>
+<div class="page-header">
+  <h1>{{ conn.name }}</h1>
+  <div class="page-actions">
+    {{ connection_status(conn) }}
+    <form method="post" action="/repositories/connections/{{ conn.id }}/sync" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn" type="submit"{% if busy %} disabled{% endif %}>{{ _("Şimdi senkronize et") }}</button>
+    </form>
+  </div>
+</div>
 {% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 {% if conn.status == "error" and conn.last_error %}<div class="flash flash-error" role="alert">{{ tr(conn.last_error) }}</div>{% endif %}
 {% if expired %}<div class="flash flash-error" role="alert">{{ _("Token'ın süresi doldu: bu bağlantının repoları taranamıyor. Aşağıdan yeni token girin.") }}</div>
 {% elif expiring %}<div class="flash flash-warning" role="status">{{ _("Token'ın süresi yakında doluyor. Taramalar kesilmesin diye aşağıdan yeni token girin.") }}</div>{% endif %}
-{% if conn.status == STATUS_PREVIEW %}<div class="flash flash-info" role="status">{{ _("Token %(n)s repo görüyor. Taranacak olanları işaretleyip \"Seçimi kaydet ve taramayı başlat\" düğmesine basın; o zamana kadar hiçbir repo eklenmez.", n=counts.visible | num) }}</div>{% endif %}
-
-<div class="card"{% if auto_refresh %} data-auto-refresh="3" data-reload-when-done{% endif %}>
+<details class="card disclosure"{% if auto_refresh %} data-auto-refresh="3" data-reload-when-done open{% endif %}>
+  <summary>{{ _("Bağlantı bilgileri") }} · {{ _("Taranan repo") }} {{ scanning_count | num }} / {{ row_count | num }}</summary>
   <div class="table-wrap">
-  <table class="kv">
+  <table data-responsive class="kv">
     <tbody data-live="conn-summary">
       <tr><td>{{ _("Durum") }}</td><td>{{ connection_status(conn) }}</td></tr>
       <tr><td>{{ _("Yöntem") }}</td><td>{% if conn.mode == MODE_LIST %}{{ _("Repo listesi") }}{% else %}{{ _("Token'ın gördüğü repolar") }}{% if conn.owner_filter %} ({{ conn.owner_filter }}){% endif %}{% endif %}</td></tr>
@@ -25,27 +32,24 @@
     </tbody>
   </table>
   </div>
-  <form method="post" action="/repositories/connections/{{ conn.id }}/sync" class="form-actions">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button class="btn" type="submit"{% if busy %} disabled{% endif %}>{{ _("Şimdi senkronize et") }}</button>
-    <span class="hint">{{ _("Repo listesi ve token bilgisi kendiliğinden 6 saatte bir yenilenir.") }}</span>
-  </form>
-</div>
+</details>
 
 <div class="card" id="selection">
-  <h3>{{ _("Repolar") }}</h3>
+  <h2>{{ _("Taranacak repolar") }}</h2>
   {% if not row_count %}
   <div class="empty-state">{% if busy %}{{ _("Repo listesi çıkarılıyor&hellip;") }}{% elif conn.status == "error" %}{{ _("Repo listesi alınamadı; yukarıdaki hatayı giderip yeniden senkronize edin.") }}{% else %}{{ _("Token hiçbir repo göremiyor. Fine-grained token'da repoların seçili olduğunu, SSO kullanan organizasyonlarda token'ın yetkilendirildiğini kontrol edin.") }}{% endif %}</div>
   {% else %}
-  <p class="hint">{{ _("İşareti kaldırmak taramayı durdurur. Önceki bulgular kalır.") }}</p>
-  <form method="post" action="/repositories/connections/{{ conn.id }}/selection">
+  {% if conn.status != STATUS_PREVIEW %}<p class="hint">{{ _("İşareti kaldırmak taramayı durdurur. Önceki bulgular kalır.") }}</p>{% endif %}
+  <form data-guard method="post" action="/repositories/connections/{{ conn.id }}/selection">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <p class="form-actions">
-      <button class="btn btn-ghost" type="button" data-check-target="selection-table" data-check="all">{{ _("Tümünü işaretle") }}</button>
-      <button class="btn btn-ghost" type="button" data-check-target="selection-table" data-check="none">{{ _("Hiçbirini işaretleme") }}</button>
+      <input type="search" id="repo-search" aria-label="{{ _('Repo ara') }}" placeholder="{{ _('Repo ara') }}" hidden>
+      <button class="btn btn-ghost" type="button" data-check-target="selection-table" data-check="all">{{ _("Görünenleri seç") }}</button>
+      <button class="btn btn-ghost" type="button" data-check-target="selection-table" data-check="none">{{ _("Görünenlerin seçimini kaldır") }}</button>
     </p>
+    <p class="hint" id="repo-empty" hidden>{{ _("Eşleşme yok.") }}</p>
     <div class="table-wrap">
-    <table class="plan-table select-table" id="selection-table">
+    <table data-responsive class="plan-table select-table" id="selection-table">
       <thead><tr><th class="col-check"><span class="visually-hidden">{{ _("Seç") }}</span></th><th>{{ _("Repo") }}</th><th>{{ _("Görünürlük") }}</th><th>{{ _("Durum") }}</th></tr></thead>
       {% for owner, items in groups %}
       <tbody id="sel-group-{{ loop.index }}">
@@ -80,12 +84,12 @@
       {% endfor %}
     </table>
     </div>
-    <p class="form-actions"><button class="btn btn-primary" type="submit">{% if conn.status == STATUS_PREVIEW %}{{ _("Seçimi kaydet ve taramayı başlat") }}{% else %}{{ _("Seçimi kaydet") }}{% endif %}</button></p>
+    <p class="form-actions save-bar"><output data-selection-count data-label="{{ _('Seçili') }}"></output><button class="btn btn-primary" type="submit">{% if conn.status == STATUS_PREVIEW %}{{ _("Seçimi kaydet ve taramayı başlat") }}{% else %}{{ _("Seçimi kaydet") }}{% endif %}</button></p>
   </form>
   {% endif %}
 
   {% if conn.mode == MODE_LIST %}
-  <form method="post" action="/repositories/connections/{{ conn.id }}/repos">
+  <form data-guard method="post" action="/repositories/connections/{{ conn.id }}/repos">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="add-repos">{{ _("Repo ekle (her satıra bir 'owner/repo' ya da repo adresi)") }}</label>
     <textarea class="input-md" id="add-repos" name="repo_list" rows="4" placeholder="acme-platform/api">{{ repo_list or '' }}</textarea>
@@ -96,8 +100,8 @@
 
 <div class="analytics-grid">
   <div class="card">
-    <h3>{{ _("Ayarlar") }}</h3>
-    <form method="post" action="/repositories/connections/{{ conn.id }}/settings">
+    <h2>{{ _("Ayarlar") }}</h2>
+    <form data-guard method="post" action="/repositories/connections/{{ conn.id }}/settings">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label for="conn-name">{{ _("Bağlantı adı") }}</label>
       <input class="input-md" type="text" id="conn-name" name="name" maxlength="200" value="{{ conn.name }}" required>
@@ -106,11 +110,11 @@
       <input class="input-md" type="text" id="conn-owner" name="owner_filter" value="{{ conn.owner_filter or '' }}" placeholder="{{ _('ör. acme-platform, acme-mobile') }}">
       <fieldset class="checkbox-list">
         <legend>{{ _("Yeni görülen repolar") }}</legend>
-        <label class="checkbox-row"><input type="checkbox" name="auto_add_new" value="true"{% if conn.auto_add_new %} checked{% endif %}> {{ _("Sonradan açılan repoları kendiliğinden ekle") }}</label>
-        <label class="checkbox-row"><input type="checkbox" name="skip_archived" value="true"{% if conn.skip_archived %} checked{% endif %}> {{ _("Arşivlenmiş repoları işaretleme") }}</label>
-        <label class="checkbox-row"><input type="checkbox" name="skip_forks" value="true"{% if conn.skip_forks %} checked{% endif %}> {{ _("Fork'ları işaretleme") }}</label>
+        <label class="checkbox-row"><input type="checkbox" name="auto_add_new" value="true"{% if conn.auto_add_new %} checked{% endif %}> {{ _("Yeni repoları otomatik ekle") }}</label>
+        <label class="checkbox-row"><input type="checkbox" name="skip_archived" value="true"{% if conn.skip_archived %} checked{% endif %}> {{ _("Arşivleri atla") }}</label>
+        <label class="checkbox-row"><input type="checkbox" name="skip_forks" value="true"{% if conn.skip_forks %} checked{% endif %}> {{ _("Fork’ları atla") }}</label>
       </fieldset>
-      <p class="hint">{{ _("Yalnız yeni repolara uygulanır.") }}</p>
+
       {% else %}
       {#- Liste modunda bu secenekler kullanilmaz; degerleri korunur (bos deger gonderilmez: bool alanda 422). -#}
       {% if conn.auto_add_new %}<input type="hidden" name="auto_add_new" value="true">{% endif %}
@@ -122,10 +126,10 @@
   </div>
 
   <div class="card">
-    <h3>{{ _("Token'ı yenile") }}</h3>
-    <p class="hint">{{ _("Süresi dolan ya da iptal edilen token'ın yerine yenisini girin. Repolar ve seçiminiz aynen kalır.") }}</p>
-    {% if not repo_token_crypto_ready %}<div class="flash flash-error">{{ _("Sunucuda REPO_TOKEN_ENCRYPTION_KEY_PATH yapılandırılmamış -- token kaydedilemez. Bkz. deploy/secrets/README.md.") }}</div>{% endif %}
-    <form method="post" action="/repositories/connections/{{ conn.id }}/token">
+    <h2>{{ _("Token'ı yenile") }}</h2>
+    <p class="hint">{{ _("Token yenilendiğinde repo seçiminiz korunur.") }}</p>
+    {% if not repo_token_crypto_ready %}<div class="flash flash-error">{{ _("Token kaydı için REPO_TOKEN_ENCRYPTION_KEY_PATH gerekli.") }}</div>{% endif %}
+    <form data-guard method="post" action="/repositories/connections/{{ conn.id }}/token">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label for="conn-token">{{ _("Yeni GitHub token") }}</label>
       <input class="input-md" type="password" id="conn-token" name="token" placeholder="{{ _('ghp_... veya github_pat_...') }}" autocomplete="off" required>
@@ -136,7 +140,7 @@
 
 <div class="card card-row">
   <div class="text">
-    <h3>{{ _("Bağlantıyı sil") }}</h3>
+    <h2>{{ _("Bağlantıyı sil") }}</h2>
     <p class="hint">{{ _("Token silinir; bu bağlantıyla eklenen repolar pasife alınır. Bulgular ve tarama geçmişi silinmez.") }}</p>
   </div>
   {{ confirm_action(

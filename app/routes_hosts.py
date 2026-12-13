@@ -24,6 +24,7 @@ from app.deps import clamp_page, get_db, render_page, require_admin, require_use
 from app.finding_export import ALL_STATUSES, HOST_FIELDS, host_rows
 from app.list_sort import resolve_sort
 from app.routes_export import csv_response, json_response
+from app.pagination import Page
 from app.infra_queries import container_assessments, open_counts_by_digest
 from core.access import KIND_HOST, delete_resource_owners, owner_names_by_key, scope_for_user
 from core.config import load_settings
@@ -85,7 +86,13 @@ def kill_switch_state(db: DbSession) -> dict:
 @router.get("/infra/servers")
 def servers(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     scope = scope_for_user(db, user)
-    hosts = db.execute(select(Host).where(scope.clause(Host)).order_by(Host.environment.desc(), Host.hostname)).scalars().all()
+    query = select(Host).where(scope.clause(Host))
+    collection = request.query_params.get("collection")
+    if collection == "failed":
+        query = query.where(Host.enabled.is_(True), Host.last_collect_status == "failed")
+    elif collection == "never":
+        query = query.where(Host.enabled.is_(True), Host.last_success_scan_at.is_(None))
+    hosts = db.scalars(query.order_by(Host.environment.desc(), Host.hostname, Host.id)).all()
     counts: Dict[int, Dict[str, int]] = {}
     for hid, total, patch, kev, actionable in db.execute(
         select(HostFinding.host_id, func.count(), func.count().filter(HostFinding.fix_status == "PATCH_AVAILABLE"),
@@ -108,7 +115,14 @@ def servers(request: Request, db: DbSession = Depends(get_db), user: User = Depe
 def _server_form_context(db: DbSession, form: dict, errors: list, edit_host: Host | None = None):
     # Never echo accidentally pasted private keys back into the HTML.
     safe_form = {k: "" if "PRIVATE KEY" in str(v) else v for k, v in form.items()}
-    return {"form": safe_form, "errors": errors, "edit_host": edit_host, "environments": ENVIRONMENTS,
+    fields = {"host_key_confirm": "expected_fingerprint", "host_key_fingerprint_mismatch": "expected_fingerprint",
+              "scan_frequency": "scan_frequency_hours"}
+    invalid = {}
+    for code, label in _ERROR_LABELS.items():
+        if label in errors:
+            key = fields.get(code, "host_key" if code.startswith("host_key") else code)
+            invalid[key] = label
+    return {"form": safe_form, "invalid": invalid, "errors": errors, "edit_host": edit_host, "environments": ENVIRONMENTS,
             "key_refs": _key_refs(db), "netbox_available": not edit_host and netbox_credentials(db, _settings) is not None}
 
 
@@ -235,7 +249,10 @@ def server_detail(
     latest = next((s for s in scans if s.status in _INVENTORY_STATUSES), None)
     if latest is None and len(scans) == _HISTORY_LIMIT:
         latest = _latest_inventory(db, host_id)
-    containers = container_assessments(db, _settings.host_image_scan_enabled, host_id, limit=500)
+    container_total = db.scalar(select(func.count()).where(ImageInstance.host_id == host_id, ImageInstance.running.is_(True)))
+    container_page = Page.from_params(request.query_params, "container_page", container_total)
+    containers = container_assessments(db, _settings.host_image_scan_enabled, host_id,
+                                       limit=container_page.size, offset=container_page.offset)
     digests = sorted({c["image"].digest for c in containers if c["image"] is not None})
     eol_state, eol_date = eol_status(host.os_id, host.os_version_id) if host.os_id else (None, None)
     base = select(HostFinding).where(HostFinding.host_id == host_id, HostFinding.lifecycle_status.in_(OPEN))
@@ -253,7 +270,7 @@ def server_detail(
         request, "infra_server_detail.html",
         {"host": host, "scans": scans, "latest": latest, "findings": findings, "filters": filters,
          "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "sort": sort, "dir": dir,
-         "kill": kill_switch_state(db), "containers": containers, "eol_state": eol_state, "eol_date": eol_date,
+         "kill": kill_switch_state(db), "containers": containers, "container_page": container_page, "eol_state": eol_state, "eol_date": eol_date,
          "image_counts": open_counts_by_digest(db, digests),
          "rhel_blocked": rhel_blocked(host.os_id, host.environment, _settings.rhel_validated),
          "rhel_unverified": rhel_unverified(host.os_id, _settings.rhel_validated),
@@ -463,16 +480,24 @@ def export_host_findings_json(request: Request, db: DbSession = Depends(get_db),
 
 @router.post("/infra/host-findings/{finding_id}/status")
 def update_host_finding_status(
-    finding_id: int, new_status: str = Form(""), reason: str = Form(""), db: DbSession = Depends(get_db),
+    request: Request, finding_id: int, new_status: str = Form(""), reason: str = Form(""), db: DbSession = Depends(get_db),
     user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
     return_to: str = Form(""),
 ):
-    finding = db.get(HostFinding, finding_id)
+    finding = db.get(HostFinding, finding_id, with_for_update=True)
     if finding is None:
         raise HTTPException(status_code=404, detail="bulgu bulunamadi")
+    if new_status == finding.lifecycle_status:
+        return RedirectResponse(status_redirect(f"/infra/host-findings/{finding_id}", return_to), status_code=303)
     try:
         old, new, cleaned = apply_manual_status(db, finding, HostFindingEvent, new_status, user.username, reason)
     except StatusError as exc:
+        if new_status in MANUAL_ALLOWED_STATUSES and "text/html" in request.headers.get("accept", ""):
+            request.state.decision = {"status": new_status}
+            request.state.return_to = return_to
+            response = host_finding_detail(request, finding_id, db, user)
+            response.status_code = 400
+            return response
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     record_audit(db, user, "finding_status_changed", "host_finding", str(finding.id),
                  {"from": old, "to": new, "reason": cleaned})

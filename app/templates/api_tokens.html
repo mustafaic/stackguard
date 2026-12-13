@@ -1,8 +1,12 @@
 {% extends "base.html" %}
 {% from "_macros.html" import confirm_action %}
 {% block content %}
-<div class="page-header"><h2>{{ _("API token'larım") }}</h2></div>
-<p class="hint">{{ _("Read-only API için (") }}<code>GET /api/findings</code>, <code>GET /api/secret-findings</code>) <code>Authorization: Bearer &lt;token&gt;</code> {{ _("header'ı ile kullanılır.") }}</p>
+<div class="page-header"><h1>{{ _("API token'larım") }}</h1></div>
+<p class="hint">{{ _("Token yalnızca erişebildiğiniz kayıtları okuyabilir.") }}</p>
+<details class="inline-disclosure">
+  <summary>{{ _("API kullanımı") }}</summary>
+  <p class="hint">{{ _("Read-only API için (") }}<code>GET /api/findings</code>, <code>GET /api/secret-findings</code>) <code>Authorization: Bearer &lt;token&gt;</code> {{ _("header'ı ile kullanılır.") }}</p>
+</details>
 
 {% if new_raw_token %}
 <div class="flash flash-ok">
@@ -11,21 +15,42 @@
 </div>
 {% endif %}
 
-<details class="card disclosure"{% if not tokens %} open{% endif %}>
+<details class="card disclosure"{% if not tokens or error %} open{% endif %}>
   <summary><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{ _("Yeni token oluştur") }}</summary>
   <form method="post" action="/tokens">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="field-grid token-fields">
+    <div>
     <label for="name">{{ _("İsim") }}</label>
-    <input type="text" id="name" name="name" placeholder="{{ _('örn. CI entegrasyonu') }}" required>
-    <label for="expires_in_days">{{ _("Geçerlilik (gün, boş = süresiz)") }}</label>
-    <input type="text" id="expires_in_days" name="expires_in_days" placeholder="90">
-    <p><button class="btn btn-primary" type="submit">{{ _("Oluştur") }}</button></p>
+    <input type="text" id="name" name="name" placeholder="{{ _('örn. CI entegrasyonu') }}" value="{{ name }}" maxlength="200" required
+           {% if field == 'name' %}autofocus aria-invalid="true" aria-describedby="name-error"{% endif %}>
+    {% if field == 'name' %}<p class="field-error" id="name-error">{{ error }}</p>{% endif %}
+    </div>
+    <div>
+    <label for="validity">{{ _("Geçerlilik") }}</label>
+    <select id="validity" name="validity">
+      <option value="limited">{{ _("Süreli") }}</option>
+      <option value="unlimited"{% if validity == "unlimited" %} selected{% endif %}>{{ _("Süresiz") }}</option>
+    </select>
+    </div>
+    <div id="term-days">
+      <label for="expires_in_days">{{ _("Süre (gün)") }}</label>
+      <input type="text" inputmode="numeric" pattern="[0-9]+" id="expires_in_days" name="expires_in_days"
+             value="{{ days }}" placeholder="90" list="token-terms" {% if field == "days" %}autofocus aria-invalid="true" aria-describedby="duration-error"{% endif %}>
+      <datalist id="token-terms">{% for term in [7, 30, 60, 90, 180, 365] %}<option value="{{ term }}"></option>{% endfor %}</datalist>
+      {% if field == "days" %}<p class="field-error" id="duration-error">{{ error }}</p>{% endif %}
+    </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">{{ _("Oluştur") }}</button>
+      <output id="expires" class="hint" for="expires_in_days validity" data-label="{{ _('Süre sonu') }}" data-zone="{{ display_zone() }}"></output>
+    </div>
   </form>
 </details>
 
 <div class="table-wrap">
-<table>
-  <thead><tr><th class="col-num">#</th><th>{{ _("İsim") }}</th><th>{{ _("Yetki kapsamı") }}</th><th>{{ _("Oluşturuldu") }}</th><th>{{ _("Son kullanım") }}</th><th>{{ _("Süre sonu") }}</th><th>{{ _("Durum") }}</th><th></th></tr></thead>
+<table data-responsive>
+  <thead><tr><th class="col-num">#</th><th>{{ _("İsim") }}</th><th>{{ _("Yetki kapsamı") }}</th><th>{{ _("Oluşturuldu") }}</th><th>{{ _("Son kullanım") }}</th><th>{{ _("Süre sonu") }}</th><th>{{ _("Durum") }}</th><th><span class="visually-hidden">{{ _("İşlemler") }}</span></th></tr></thead>
   <tbody>
     {% for t in tokens %}
     <tr>
@@ -34,9 +59,10 @@
       <td>{{ t.scope }}</td>
       <td>{{ t.created_at | ts }}</td>
       <td>{{ t.last_used_at | ts }}</td>
-      <td>{{ t.expires_at | ts }}</td>
+      <td>{{ t.expires_at | ts if t.expires_at else _("Süresiz") }}</td>
       <td>
         {% if t.revoked_at %}<span class="badge badge-neutral">{{ _("İptal edildi") }}</span>
+        {% elif t.expires_at and t.expires_at <= now %}<span class="badge badge-neutral">{{ _("Süresi doldu") }}</span>
         {% else %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% endif %}
       </td>
       <td class="cell-actions">
