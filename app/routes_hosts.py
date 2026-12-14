@@ -380,7 +380,8 @@ def server_accept_inventory(
         raise HTTPException(status_code=409, detail="yalniz gate'e takilan EN SON envanter kabul edilebilir")
     reason = latest.gate_reason
     latest.gate_reason = None
-    latest.details = {**(latest.details or {}), "partial_reasons": [], "accepted_gate_reason": reason, "accepted_by": user.username}
+    latest.details = {**(latest.details or {}), "partial_reasons": [], "accepted_gate_reason": reason,
+                      "accepted_by": user.username, "trigger_reason": "manual"}
     if latest.status == "partial" and latest.last_matched_at is None:
         latest.status = "inventory"
     latest.last_matched_at = None  # tarama modunda siradaki dongude yeniden eslestirilir

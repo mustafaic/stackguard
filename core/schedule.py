@@ -4,8 +4,6 @@ esikleri ve watchdog AYNI cozumlemeyi kullanir -- boylece panelden degisen bir p
 turda uygulanir hem de yanlis "gecikmis" alarmi uretmez (2026-12-06).
 
 Kalemler ve sinirlar (bos deger = varsayilan):
-  repo_poll_interval_minutes      1-60 dk   GitHub'da yeni commit kontrolu (env: POLL_INTERVAL_SECONDS)
-  hat_b_interval_hours            1-336 sa  repolarin taze advisory verisiyle tam yeniden eslestirmesi
   mirror_sync_interval_hours      1-336 sa  OSV / KEV / EPSS advisory aynasi
   advisory_db_sync_interval_hours 1-336 sa  Trivy / Grype zafiyet veritabani senkronu
   image_cycle_interval_hours      1-336 sa  Docker imaj tarama dongusu"""
@@ -39,8 +37,6 @@ class ScheduleItem:
 
 # anahtar -> (env Settings alani, birim, env degerini birime ceviren carpan, min, max)
 _ITEMS: Dict[str, Tuple[str, str, float, float, float]] = {
-    "repo_poll_interval_minutes": ("poll_interval_seconds", "minutes", 1 / 60, 1, 60),
-    "hat_b_interval_hours": ("hat_b_interval_hours", "hours", 1, 1, 336),
     "mirror_sync_interval_hours": ("mirror_sync_interval_hours", "hours", 1, 1, 336),
     "advisory_db_sync_interval_hours": ("trivy_db_sync_interval_hours", "hours", 1, 1, 336),
     "image_cycle_interval_hours": ("image_cycle_interval_hours", "hours", 1, 1, 336),
@@ -108,8 +104,6 @@ def field_bounds(key: str) -> Tuple[float, float]:
 # girilmis deger) sayfa onu da secenek olarak gosterir, boylece sessizce degismez.
 _HOUR_CHOICES = (1, 2, 3, 6, 12, 24, 48, 72, 168, 336)
 SCHEDULE_CHOICES: Dict[str, Tuple[float, ...]] = {
-    "repo_poll_interval_minutes": (1, 2, 5, 10, 15, 30, 60),
-    "hat_b_interval_hours": _HOUR_CHOICES,
     "mirror_sync_interval_hours": _HOUR_CHOICES,
     "advisory_db_sync_interval_hours": _HOUR_CHOICES,
     "image_cycle_interval_hours": _HOUR_CHOICES,

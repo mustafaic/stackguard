@@ -17,8 +17,17 @@
     <h2>{{ tr(categories.get(row.category, row.category)) }} · {% if row.image_name %}{{ row.image_name }} · {% endif %}{{ row.target }}</h2>
     {{ r.status | run_status_badge }}
   </div>
-  <p class="hint">{{ tr(scan_type) }} · {{ r.started_at | ts }}{% if r.finished_at %} – {{ r.finished_at | ts }}{% endif %}</p>
-  {% if has_summary %}
+  <p class="hint">{{ tr(row.trigger) }} · {{ tr(scan_type) }} · {{ r.started_at | ts }}{% if r.finished_at %} – {{ r.finished_at | ts }}{% endif %}</p>
+  {% set info = r.details or {} %}
+  {% if info.get("queued") is not none %}
+  <p>{{ _("Plandaki repo sayısı %(n)s", n=info.repos_eligible) }} · {{ _("Kontrol için sıraya alınan repo sayısı %(n)s", n=info.queued) }}</p>
+  <p class="hint">{{ _("Bu sonuç mevcut bağımlılıklara aittir. Sıradaki repoların yeni taramaları tamamlandıkça geçmişe eklenir.") }}</p>
+  {% endif %}
+  {% if info.check_errors %}<p class="scan-warning">{{ _("Bazı kaynaklarda commit kontrolü tamamlanamadı.") }}</p>{% endif %}
+  {% if info.empty_inventory %}<p>{{ _("Eşleştirilecek bağımlılık yok") }}</p>{% endif %}
+  {% if info.get("db_fresh") is sameas false %}<p class="scan-warning">{{ _("Zafiyet verisi güncel değil. Otomatik kapatma yapılmadı.") }}</p>{% endif %}
+  {% if info.cancelled %}<p class="scan-warning">{{ _("Eski taramada iki motor %(n)s bulgunun durumunu karşılıklı değiştirdi. Bu bulgular net değişime dahil edilmedi.", n=info.cancelled | num) }}</p>{% endif %}
+  {% if has_summary and not info.empty_inventory %}
   <nav class="scan-counts" aria-label="{{ _('Bu taramadaki değişiklikler') }}">
     {% for kind, label in labels.items() if row[kind] or kind == 'created' or (kind == 'resolved' and not secret) %}
       {% if row[kind] %}
@@ -42,7 +51,10 @@
       <tr><td>{{ _("Tür") }}</td><td><code>{{ r.run_type }}</code></td></tr>
       <tr><td>{{ _("Motor") }}</td><td>{{ r.scanner_name or '-' }}{% if r.scanner_version %} {{ r.scanner_version }}{% endif %}</td></tr>
       {% if r.advisory_db_as_of %}<tr><td>{{ _("Advisory DB zamanı") }}</td><td>{{ r.advisory_db_as_of | ts }}</td></tr>{% endif %}
-      {% for key, value in (r.details or {}).items() %}
+      {% for engine in info.get("engines", []) %}
+      <tr><td>{{ engine.name }}</td><td>{{ engine.status | run_status_badge }} {{ engine.created }} {{ _("yeni ·") }} {{ engine.resolved }} {{ _("kapandı") }} · {{ engine.reopened }} {{ _("yeniden açıldı") }}</td></tr>
+      {% endfor %}
+      {% for key, value in info.items() if key != "engines" %}
       <tr><td><code>{{ key }}</code></td><td>{{ value }}</td></tr>
       {% endfor %}
     </tbody></table></div>
@@ -106,7 +118,7 @@
     {% elif kind == 'linked' %}<p class="hint">{{ _("Bu taramaya bağlı bulgu yok.") }}</p>{% endif %}
   </section>
   {% else %}
-    {% if has_summary %}<p class="card">{{ _("Bu taramada bulgularda değişiklik olmadı.") }}</p>{% endif %}
+    {% if has_summary and not info.empty_inventory and r.status == "success" %}<p class="card">{{ _("Bu taramada bulgularda değişiklik olmadı.") }}</p>{% endif %}
   {% endfor %}
 </div>
 {% if secret and r.repo_id %}<a class="btn" href="/secrets?repo={{ r.repo_id }}">{{ _("Reponun güncel bulgularını aç") }}</a>

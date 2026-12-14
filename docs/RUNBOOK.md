@@ -141,11 +141,19 @@ Panel → *Bildirim ayarları*:
 - Deneme: `docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_daily_digest.py --send`
   → e-posta + Excel eki ve Teams mesajı gelmeli.
 
-Repolar nasıl eklenirse eklensin (GitHub App, *Repolar → GitHub bağlantıları*, eski tekil token) *Tarama planı →
-Repo tarama politikası*na göre kontrol edilir: varsayılan **günde bir** (istenirse belirli bir saatte), istenirse **her
-yeni commit'te** (yoklama aralığında). Yeni commit'i olan repo taranır (bağımlılık + secret), düzeltilen açık kapanır.
-Yeni yayımlanan açıklar için kod değişmesi gerekmez: *Tüm repoları yeniden eşleştirme* kendi sıklığında çalışır.
-**Şimdi tara** her zaman hemen tarar.
+**Tarama planı → Repo tarama politikası** bölümünden günlük kontrol saatini belirleyin. Mevcut saat korunur.
+Saat seçilmemişse kontrol 00.00 UTC’de (Türkiye saatiyle 03.00) başlar. Sunucunun saat dilimini değiştirmeniz gerekmez.
+Zamanlayıcı seçili saat içinde yeniden başlarsa o günün kontrolünü bir kez çalıştırır. Saat tamamen geçtikten sonra
+açılırsa sonraki günlük saati bekler. Eski commit ve eşleştirme sıklıkları artık kullanılmaz.
+
+Her günlük kontrolde yeni commit’ler ve tanımlı ek dallar veya etiketler kontrol edilir. Mevcut bağımlılıklar
+son indirilen zafiyet verileriyle yeniden eşleştirilir. İki motorun toplamı tek satırda görünür. Değişen repoların
+bağımlılık ve secret taramaları kuyruktan tamamlandıkça ayrıca listelenir. İlk tarama ve **Şimdi tara** beklemez.
+Elle veritabanı güncellemesi yeni OSV verisi indirirse ek eşleştirme yapılır. Günlük saat değişmez.
+
+Tanılama günlüğündeki `scan_schedule` bölümü saat dilimini ve günlük kontrol zamanlarını gösterir.
+`scans` bölümünde seçili aralığın en son 2.000 kaydının zamanı, türü, durumu ve başlatılma nedeni bulunur.
+Eski kayıtlarda neden bilinmiyorsa `legacy` yazılır.
 
 **GitHub bağlantısı (tek token, çok repo):** *Repolar → GitHub bağlantısı ekle* → ad + token → "token'ın gördüğü
 repoları listele" (isteğe bağlı org filtresi) ya da "yalnız yazdığım repolar". Orchestrator ~15 sn içinde token'ı
@@ -460,14 +468,12 @@ GELMEMESİ de bir sinyaldir (madde 6 "Dead man's switch") — ayrıca izleyin.
 
 | Ayar (`deploy/.env`) | Varsayılan | Anlamı |
 |---|---|---|
-| `MIRROR_SYNC_INTERVAL_HOURS` | 24 | OSV/KEV/EPSS indirme sıklığı. Yeni advisory'nin görünme gecikmesinin ÜST sınırını belirler |
-| `HAT_B_INTERVAL_HOURS` | 6 | Tam eşleştirme (lockfile + R4 manifest) sıklığı |
+| `MIRROR_SYNC_INTERVAL_HOURS` | 24 | OSV/KEV/EPSS indirme sıklığı |
 | `DAILY_JOBS_INTERVAL_HOURS` | 24 | Yalnız günlük özet bildirimi |
 | `CANARY_INTERVAL_HOURS` | 24 | Uçtan uca canary |
 | `EXTRA_REFS_BRANCH_PATTERNS` | boş (kapalı) | Ek branch kalıpları, örn. `release/*,production` |
 | `EXTRA_REFS_LAST_TAGS` | 0 (kapalı) | Her repo için en yeni N tag |
 | `EXTRA_REFS_MAX_PER_REPO` | 10 | Repo başına ek ref üst sınırı (süre/rate-limit koruması) |
-| `EXTRA_REFS_CHECK_INTERVAL_MINUTES` | 60 | Ek ref yoklama sıklığı |
 
 **İlk açılışta ek ref'leri açmadan önce:** önce 2–3 repoyla dene, `ref_check` job süresini
 (`/metrics` `job_duration_seconds`) ve GitHub kalan kotasını izle.

@@ -1,12 +1,7 @@
-"""Orchestrator FastAPI uygulamasi: /healthz, /metrics ve arka planda
-calisan uc dongu (master_prompt.md 3.5, 3.2, 3.3):
+"""Orchestrator API and background jobs.
 
-1. poll loop: GraphQL batch ile tum aktif repolarin HEAD SHA'sini yoklar,
-   degisenler icin tetikleyici kaydeder (hizli yoklama + gunluk uzlastirma
-   ayni mekanizma: her dongu TUM repolari kapsar).
-2. claim loop: tetikleyicileri debounce edip is kuyruguna ekler, isleri
-   claim edip isler (repo_check: Hat A + anlik Hat B).
-3. mirror sync / Hat B tam eslestirme / gunluk ozet: uc ayri periyodik dongu (V3 R3).
+The daily repository cycle checks for new commits and rematches the current inventory.
+The claim loop handles individual scans. Mirror downloads and notifications run independently.
 """
 
 from __future__ import annotations
@@ -46,7 +41,7 @@ from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_
 from core.models import (
     AuditLog,
     DEFAULT_REF, ComponentSnapshot, Finding, GithubConnection, Job, ManifestDependency, Repository, RepoCredential,
-    RepoOnboardingRequest, SystemHeartbeat,
+    RepoOnboardingRequest, ScanRun, SystemHeartbeat,
 )
 from core.notifications import (
     CHANNEL_EMAIL,
@@ -60,8 +55,9 @@ from core.notifications import (
     smtp_configured,
     split_recipients,
 )
+from core.repo_cycle import cycle_status, cycle_summary, engine_result, in_daily_scope
 from core.repo_scan_policy import (
-    MODE_SCHEDULED, SCHEDULED_CHECK_BEAT, effective_repo_scan_policy, scheduled_check_due,
+    SCHEDULED_CHECK_BEAT, effective_repo_scan_policy, scheduled_check_due,
 )
 from core.schedule import effective_digest_interval_hours, effective_scan_schedule
 from core.settings_store import (
@@ -143,8 +139,9 @@ _stop_event = threading.Event()
 _osv_binary_path = "/usr/local/bin/osv-scanner"  # worker konteynerinde; orchestrator bunu CALISTIRMAZ, sadece yol bilgisini jobs.py'ye iletir
 
 
-def _write_heartbeat(session: Any, component: str, detail: Optional[Dict[str, Any]] = None) -> None:
-    now = dt.datetime.now(dt.timezone.utc)
+def _write_heartbeat(session: Any, component: str, detail: Optional[Dict[str, Any]] = None,
+                     *, at: Optional[dt.datetime] = None) -> None:
+    now = at or dt.datetime.now(dt.timezone.utc)
     stmt = (
         pg_insert(SystemHeartbeat)
         .values(component=component, last_success_at=now, detail=detail or {})
@@ -198,23 +195,8 @@ def _advisory_db_sync_interval_hours(session: Any) -> float:
     return _schedule_hours(session, "advisory_db_sync_interval_hours")
 
 
-def _hat_b_interval_hours(session: Any) -> float:
-    return _schedule_hours(session, "hat_b_interval_hours")
-
-
 def _mirror_sync_interval_hours(session: Any) -> float:
     return _schedule_hours(session, "mirror_sync_interval_hours")
-
-
-def _poll_interval_seconds() -> float:
-    """Poll dongusu `_interval_loop` kullanmaz (heartbeat yasina bagli degil); her tur taze okunur.
-    DB okunamazsa env degeri -- yoklama hic durmamali."""
-    try:
-        with session_scope() as session:
-            return _schedule_hours(session, "repo_poll_interval_minutes") * 3600
-    except Exception:  # noqa: BLE001
-        LOG.exception("Poll periyodu okunamadi, env degeri kullaniliyor")
-        return float(settings.poll_interval_seconds)
 
 
 def _resolve_digest_schedule(session: Any) -> dict:
@@ -337,6 +319,7 @@ def _process_repo_check_job(job: Job) -> None:
         # Elle "Simdi tara": yeni commit olmasa da taranir (orchestrator/triggers.py consume_triggers_and_enqueue).
         force = bool((job.payload or {}).get("force"))
 
+        reason = "manual" if force else ("scheduled" if repo.last_seen_sha else "initial")
         try:
             changed = sync_repository_head(_github_base_url(session), auth, repo)
         except EmptyRepositoryError:
@@ -348,23 +331,24 @@ def _process_repo_check_job(job: Job) -> None:
             complete_job(session, job.id)
             return
 
-        _extract_and_match(session, repo, auth, DEFAULT_REF, force=force)
+        _extract_and_match(session, repo, auth, DEFAULT_REF, force=force, reason=reason)
         # Standart tarama (2026-12-11): repo nasil eklenmis olursa olsun bagimlilik taramasinin ardindan secret
         # taramasi da yapilir. Ayri is: uzun suren ilk klon bagimlilik sonuclarini bekletmesin / geri almasin.
-        _enqueue_secret_scan(session, repo, manual=force)
+        _enqueue_secret_scan(session, repo, reason)
         complete_job(session, job.id)
 
 
-def _enqueue_secret_scan(session: Any, repo: Repository, manual: bool = False) -> None:
+def _enqueue_secret_scan(session: Any, repo: Repository, reason: str) -> None:
     if not settings.secret_scan_enabled:
         return
+    manual = reason == "manual"
     discriminator = repo.last_seen_sha or "none"
     if manual:
         discriminator += f":manual:{int(time.time())}"
     # Oncelik (kucuk = once): elle istek bekletilmez; otomatik secret taramalari ise toplu eklenen repolarin
     # bagimlilik taramalarindan (100) SONRA gelir -- uzun ilk klonlar o sonuclari geciktirmesin.
     enqueue_job(session, "secret_scan", build_idempotency_key("secret_scan", repo.github_repo_id, discriminator),
-                repo_id=repo.github_repo_id, priority=60 if manual else 150)
+                repo_id=repo.github_repo_id, priority=60 if manual else 150, payload={"trigger_reason": reason})
 
 
 def _process_secret_scan_job(job: Job) -> None:
@@ -384,13 +368,14 @@ def _process_secret_scan_job(job: Job) -> None:
             settings.gitleaks_version, smtp_settings=smtp_settings, notify_recipients=notify_recipients,
             teams_settings=teams_settings,
         )
+        run.details = {**(run.details or {}), "trigger_reason": (job.payload or {}).get("trigger_reason", "legacy")}
         if run.status != "success":
             LOG.warning("Secret taramasi basarisiz: %s (%s)", repo.full_name, run.error)
         complete_job(session, job.id)
 
 
 def _extract_and_match(session: Any, repo: Repository, auth: Any, ref: str, commit_sha: Optional[str] = None,
-                       force: bool = False) -> None:
+                       force: bool = False, reason: str = "scheduled") -> None:
     """Bir (repo, ref) icin Hat A + anlik Hat B. Varsayilan dal ve R2 ek
     ref'leri AYNI yolu kullanir; ilk tarama (o ref'te hic bulgu yok) baseline'dir.
     `force`: degismeyen lockfile'lar da en guncel zafiyet verisiyle yeniden eslestirilir (elle tarama)."""
@@ -400,6 +385,7 @@ def _extract_and_match(session: Any, repo: Repository, auth: Any, ref: str, comm
         session, _github_base_url(session), auth, staging_dir, repo, ref=ref, commit_sha=commit_sha,
         collect_image_refs=settings.image_scan_enabled, force=force,
     )
+    scan_run.details = {**(scan_run.details or {}), "trigger_reason": reason}
     if scan_run.status in ("success", "partial") and changed_contents:
         db_fresh = is_advisory_data_fresh(
             session, settings.advisory_max_age_seconds, current_ecosystems(session, repo.github_repo_id)
@@ -407,7 +393,7 @@ def _extract_and_match(session: Any, repo: Repository, auth: Any, ref: str, comm
         smtp_settings, notify_recipients = _build_notification_config(session)
         teams_settings = _build_teams_config(session)
         for lockfile_path, (blob_sha, content) in changed_contents.items():
-            run_immediate_match(
+            match = run_immediate_match(
                 session, staging_dir, _osv_binary_path, settings.db_cache_dir,
                 repo_id=repo.github_repo_id, lockfile_path=lockfile_path,
                 lockfile_blob_sha=blob_sha,
@@ -415,6 +401,7 @@ def _extract_and_match(session: Any, repo: Repository, auth: Any, ref: str, comm
                 smtp_settings=smtp_settings, notify_recipients=notify_recipients,
                 teams_settings=teams_settings, ref=ref,
             )
+            match.details = {**(match.details or {}), "trigger_reason": reason}
 
 
 def _process_ref_check_job(job: Job) -> None:
@@ -576,112 +563,117 @@ def _process_onboarding_requests() -> None:
 # Panelden PAT ile eklenen repolar App'in toplu GraphQL yoklamasina giremez (App token'i o repoyu goremez):
 # onlar icin her repo kendi token'iyla `repo_check` isine girer (HEAD degismediyse is ucuzdur, tek REST cagrisi).
 # Bu olmadan PAT reposundaki duzeltme hic gorulmez ve kapanan acik ozette "Hala acik" kalirdi (2026-12-08).
-PAT_POLL_MIN_INTERVAL_SECONDS = 15 * 60
-_last_pat_poll: Optional[float] = None
-
-
-def _poll_pat_repos(now_monotonic: Optional[float] = None, force: bool = False) -> int:
-    """Eski tekil token'la eklenmis repolar (repo_credentials). Donen: tetiklenen repo sayisi (aralik dolmadiysa 0).
-    `force`: zamanlanmis kontrol turu -- 15 dakikalik alt sinir uygulanmaz."""
-    global _last_pat_poll
-    now_monotonic = time.monotonic() if now_monotonic is None else now_monotonic
-    interval = max(_poll_interval_seconds(), PAT_POLL_MIN_INTERVAL_SECONDS)
-    if not force and _last_pat_poll is not None and now_monotonic - _last_pat_poll < interval:
-        return 0
-    _last_pat_poll = now_monotonic
-    with session_scope() as session:
-        repo_ids = session.execute(
-            select(Repository.github_repo_id)
-            .join(RepoCredential, RepoCredential.github_repo_id == Repository.github_repo_id)
-            .where(Repository.discovered_via == "manual_pat", Repository.is_active.is_(True),
-                   Repository.scan_excluded.is_(False))
-        ).scalars().all()
-        for repo_id in repo_ids:
-            record_trigger(session, repo_id, source="poll", note="pat")
+def _poll_pat_repos(session: Any) -> int:
+    repo_ids = session.execute(
+        select(Repository.github_repo_id)
+        .join(RepoCredential, RepoCredential.github_repo_id == Repository.github_repo_id)
+        .where(Repository.discovered_via == "manual_pat", Repository.is_active.is_(True),
+               Repository.scan_excluded.is_(False))
+    ).scalars().all()
+    for repo_id in repo_ids:
+        record_trigger(session, repo_id, source="poll", note="pat")
     return len(repo_ids)
 
 
-def _trigger_changed(repos: List[Repository], head_shas: Dict[int, str]) -> int:
-    changed = [r.github_repo_id for r in repos if head_shas.get(r.github_repo_id) not in (None, r.last_seen_sha)]
-    if changed:
-        with session_scope() as session:
-            for repo_id in changed:
-                record_trigger(session, repo_id, source="poll")
+def _trigger_changed(session: Any, repos: List[Repository], head_shas: Dict[int, str]) -> int:
+    # Missing GraphQL results need a per-repository check, just like a failed batch.
+    changed = [r.github_repo_id for r in repos if not head_shas.get(r.github_repo_id)
+               or head_shas[r.github_repo_id] != r.last_seen_sha]
+    for repo_id in changed:
+        record_trigger(session, repo_id, source="poll")
     return len(changed)
 
 
-def _poll_connection_repos() -> int:
+def _poll_connection_repos(session: Any) -> tuple[int, int]:
     """GitHub baglantilariyla eklenen repolar: baglanti basina toplu GraphQL HEAD sorgusu (300 repo ~6 istek).
     GraphQL basarisizsa (ör. token GraphQL'e izinli degil) o baglantinin repolari tek tek kontrol edilir."""
     key = _repo_token_fernet_key()
     if key is None:
-        return 0
-    with session_scope() as session:
-        base_url = _resolve_github_base_url(session)
-        batches = connection_poll_batches(session, key)
+        return 0, 0
+    base_url = _resolve_github_base_url(session)
+    batches = connection_poll_batches(session, key)
     triggered = 0
     for conn_id, auth, repos in batches:
         try:
-            triggered += _trigger_changed(repos, poll_head_shas(base_url, auth, repos))
+            triggered += _trigger_changed(session, repos, poll_head_shas(base_url, auth, repos))
         except Exception:  # noqa: BLE001 - bir baglantinin hatasi digerlerini durdurmamali
             LOG.warning("Baglanti #%s toplu HEAD sorgusu basarisiz; repolar tek tek kontrol edilecek", conn_id)
-            with session_scope() as session:
-                for repo in repos:
-                    record_trigger(session, repo.github_repo_id, source="poll", note="connection-fallback")
+            for repo in repos:
+                record_trigger(session, repo.github_repo_id, source="poll", note="connection-fallback")
             triggered += len(repos)
-    return triggered
+    return triggered, sum(len(repos) for _, _, repos in batches)
 
 
-def _poll_app_repos() -> int:
+def _poll_app_repos(session: Any) -> int:
     """GitHub App kurulumunun repolari (App kimligi yoksa hicbir sey yapmaz)."""
     if _auth is None:
         return 0
-    with session_scope() as session:
-        # A3/A10 (master_prompt.md 6): tarama politikasiyla haric tutulan
-        # repolar yoklama/tetikleme dongusune HIC girmez. Token/baglantiyla eklenen repolari App goremez.
-        repos = session.execute(
-            select(Repository).where(Repository.discovered_via == "github_app", Repository.is_active.is_(True),
-                                     Repository.scan_excluded.is_(False))
-        ).scalars().all()
-        base_url = _github_base_url(session)
+    # A3/A10 (master_prompt.md 6): tarama politikasiyla haric tutulan
+    # repolar yoklama/tetikleme dongusune HIC girmez. Token/baglantiyla eklenen repolari App goremez.
+    repos = session.execute(
+        select(Repository).where(Repository.discovered_via == "github_app", Repository.is_active.is_(True),
+                                 Repository.scan_excluded.is_(False))
+    ).scalars().all()
+    base_url = _github_base_url(session)
     if not repos:
         return 0
-    try:
-        head_shas = poll_head_shas(base_url, _auth, repos)
-    except Exception:  # noqa: BLE001
-        LOG.exception("Poll (GraphQL batch HEAD) basarisiz")
-        return 0
-    return _trigger_changed(repos, head_shas)
+    return _trigger_changed(session, repos, poll_head_shas(base_url, _auth, repos))
 
 
-def _scheduled_check_due(now: Optional[dt.datetime] = None) -> tuple[bool, bool]:
-    """(zamanlanmis mod mu, degisim kontrolu simdi yapilmali mi). Repo tarama politikasi (core/repo_scan_policy.py)
-    repo nasil eklenmis olursa olsun AYNI uygulanir."""
+# Transaction lock shared by scheduled and user-requested database rematches.
+_REPO_CYCLE_LOCK = 734191826
+
+
+def _poll_tick(now: Optional[dt.datetime] = None) -> None:
     now = now or dt.datetime.now(dt.timezone.utc)
     with session_scope() as session:
         policy = effective_repo_scan_policy(session)
-        row = session.get(SystemHeartbeat, SCHEDULED_CHECK_BEAT)
-        last = row.last_success_at if row is not None else None
-    scheduled = policy["mode"] == MODE_SCHEDULED
-    return scheduled, scheduled_check_due(policy, last, now)
-
-
-def _poll_tick() -> None:
+        if scheduled_check_due(policy, None, now):
+            # Serialize the slot check and its durable result across orchestrator instances.
+            with _job_locks["hat_b"]:
+                if session.scalar(select(func.pg_try_advisory_xact_lock(_REPO_CYCLE_LOCK))):
+                    beat = session.get(SystemHeartbeat, SCHEDULED_CHECK_BEAT)
+                    if scheduled_check_due(policy, beat.last_success_at if beat else None, now):
+                        _scheduled_cycle(session, now)
     _process_onboarding_requests()
-    scheduled, due = _scheduled_check_due()
-    if not due:
-        return
-    sources = (("pat", lambda: _poll_pat_repos(force=scheduled)), ("connection", _poll_connection_repos),
-               ("app", _poll_app_repos))
-    for name, poll in sources:
+
+
+def _scheduled_cycle(session: Any, now: dt.datetime) -> None:
+    counts = dict(session.execute(
+        select(Repository.discovered_via, func.count()).where(
+            Repository.is_active.is_(True), Repository.scan_excluded.is_(False)
+        ).group_by(Repository.discovered_via)
+    ).all())
+    queued, errors = 0, []
+    for name, eligible in counts.items():
         try:
-            poll()
-        except Exception:  # noqa: BLE001 - bir kaynagin hatasi digerlerinin yoklamasini durdurmamali
+            with session.begin_nested():
+                triggered = covered = 0
+                if name == "github_app" and _auth is not None:
+                    triggered = _poll_app_repos(session)
+                    covered = eligible
+                elif name == "connection":
+                    triggered, covered = _poll_connection_repos(session)
+                elif name == "manual_pat" and _repo_token_fernet_key():
+                    triggered = covered = _poll_pat_repos(session)
+            queued += triggered
+            if covered < eligible:
+                errors.append(name)
+        except Exception:  # noqa: BLE001
             LOG.exception("Repo yoklamasi basarisiz (%s)", name)
-    with session_scope() as session:
-        if scheduled:
-            _write_heartbeat(session, SCHEDULED_CHECK_BEAT)
-        _write_heartbeat(session, "poll_loop")
+            errors.append(name)
+    try:
+        with session.begin_nested():
+            _enqueue_ref_checks(session, now)
+    except Exception:  # noqa: BLE001
+        LOG.exception("Ek dal kontrolu basarisiz")
+        errors.append("ref_check")
+    info = {"trigger_reason": "scheduled", "repos_eligible": sum(counts.values()), "queued": queued,
+            "check_errors": errors}
+    run = _full_match(session, info)
+    # This beat records the attempt, even on failure. Health uses the separate success beat.
+    _write_heartbeat(session, SCHEDULED_CHECK_BEAT, {"run_id": run.id, "status": run.status}, at=now)
+    _write_heartbeat(session, "poll_loop")
 
 
 # GitHub baglantilari: yeni / elle istenen / suresi dolan senkronlar kisa aralikla kontrol edilir (poll araligi
@@ -714,13 +706,13 @@ def _connection_loop() -> None:
 
 
 def _poll_loop() -> None:
-    LOG.info("Poll loop basladi (varsayilan interval=%ss, panelden degistirilebilir)", settings.poll_interval_seconds)
+    LOG.info("Gunluk repo kontrolu zamanlayicisi basladi")
     while not _stop_event.is_set():
         try:
             _poll_tick()
         except Exception:  # noqa: BLE001
             LOG.exception("Poll loop dongusunde beklenmeyen hata")
-        _stop_event.wait(_poll_interval_seconds())
+        _stop_event.wait(max(1, min(60, settings.poll_interval_seconds)))
 
 
 def _send_daily_digest(
@@ -846,49 +838,77 @@ def _run_mirror_sync(collect: Optional[List[Dict[str, Any]]] = None) -> None:
 def _has_inventory(session: Any) -> bool:
     """Hat B'nin eslestirecegi guncel bir bilesen (lockfile) ya da manifest bagimliligi var mi."""
     for model in (ComponentSnapshot, ManifestDependency):
-        if session.execute(select(model.id).where(model.is_current.is_(True)).limit(1)).first() is not None:
+        if session.execute(select(model.id).where(model.is_current.is_(True), in_daily_scope(model)).limit(1)).first() is not None:
             return True
     return False
 
 
 def _run_hat_b_full_match() -> None:
-    """V3 R3: tam eslestirme (yeni advisory'yi yakalayan TEK yol) -- varsayilan
-    6 saatte bir (HAT_B_INTERVAL_HOURS)."""
-    with _job_locks["hat_b"]:
-        _run_hat_b_full_match_locked()
+    """A requested database update does not consume the daily slot."""
+    with _job_locks["hat_b"], session_scope() as session:
+        session.execute(select(func.pg_advisory_xact_lock(_REPO_CYCLE_LOCK)))
+        run = _full_match(session, {"trigger_reason": "database_update"})
+        run_id, status = run.id, run.status
+    if status != "success":
+        raise RuntimeError(f"Repo eslestirmesi tamamlanamadi (#{run_id}, {status})")
 
 
-def _run_hat_b_full_match_locked() -> None:
-    staging_dir = Path(settings.staging_dir)
-    with session_scope() as session:
-        if not _has_inventory(session):
-            # Envanter bos (ör. yeni kurulum, henuz repo yok): eslestirilecek bir sey yok. Bos bir "basarili
-            # tarama" kaydi yazilmaz -- tarama gecmisinde kaynak yokken "2 basarili tarama" gorunuyordu
-            # (2026-12-11). Saglik ekrani heartbeat'e bakar, o yine yazilir.
-            _write_heartbeat(session, "hat_b")
-            return
-        db_fresh = is_advisory_data_fresh(session, settings.advisory_max_age_seconds, current_ecosystems(session))
-        smtp_settings, notify_recipients = _build_notification_config(session)
-        teams_settings = _build_teams_config(session)
-        run_daily_match(
-            session, staging_dir, _osv_binary_path, settings.db_cache_dir, db_is_fresh=db_fresh,
-            smtp_settings=smtp_settings, notify_recipients=notify_recipients, teams_settings=teams_settings,
-        )
-        # Yamasi SONRADAN yayimlanan kritik repo bulgulari ("yalniz yamali" kapsaminda ilk kez burada bildirilir).
-        try:
-            with session.begin_nested():
-                notify_sca_fix_published(session, smtp_settings, notify_recipients, teams_settings,
-                                         effective_panel_url(session, settings.panel_base_url),
-                                         tz_name=settings.display_timezone)
-        except Exception:  # noqa: BLE001 - bildirim hatasi eslestirmeyi bozmamali
-            LOG.exception("Yama yayimlandi bildirimleri islenemedi")
-        # R4: lockfile'siz manifest kisitlari (POSSIBLY_AFFECTED / Needs Review) -- ayri savepoint'te.
-        try:
-            with session.begin_nested():
-                run_manifest_match(session, Path(settings.db_cache_dir), db_fresh)
-        except Exception:  # noqa: BLE001 - manifest hatasi tam eslestirmeyi bozmamali
-            LOG.exception("Manifest aralik eslestirmesi basarisiz")
+def _full_match(session: Any, info: dict) -> ScanRun:
+    try:
+        with session.begin_nested():
+            if _has_inventory(session):
+                run = _match_inventory(session)
+            else:
+                run = ScanRun(run_type="daily_match", status="success",
+                              details={**cycle_summary([]), "empty_inventory": True})
+                session.add(run)
+    except Exception:  # noqa: BLE001 - retain the failed attempt in history
+        LOG.exception("Repo eslestirmesi basarisiz")
+        run = ScanRun(run_type="daily_match", status="failed", error="repo_match_failed")
+        session.add(run)
+    if info.get("check_errors") and run.status == "success":
+        run.status = "partial"
+    run.details = {**(run.details or {}), **info}
+    run.scanner_name = "repo-cycle"
+    run.finished_at = dt.datetime.now(dt.timezone.utc)
+    session.flush()
+    if run.status == "success":
         _write_heartbeat(session, "hat_b")
+    return run
+
+
+def _match_inventory(session: Any) -> ScanRun:
+    ecosystems = set(current_ecosystems(session))
+    ecosystems.update(session.scalars(select(ManifestDependency.ecosystem)
+                                      .where(ManifestDependency.is_current.is_(True), in_daily_scope(ManifestDependency)).distinct()))
+    db_fresh = is_advisory_data_fresh(session, settings.advisory_max_age_seconds, ecosystems)
+    smtp_settings, notify_recipients = _build_notification_config(session)
+    teams_settings = _build_teams_config(session)
+    run = run_daily_match(
+        session, Path(settings.staging_dir), _osv_binary_path, settings.db_cache_dir, db_is_fresh=db_fresh,
+        smtp_settings=smtp_settings, notify_recipients=notify_recipients, teams_settings=teams_settings,
+    )
+    engines = [engine_result(run)]
+    try:
+        with session.begin_nested():
+            manifest, _stats = run_manifest_match(session, Path(settings.db_cache_dir), db_fresh, parent_id=run.id)
+            result = engine_result(manifest)
+    except Exception:  # noqa: BLE001
+        LOG.exception("Manifest aralik eslestirmesi basarisiz")
+        result = engine_result(ScanRun(scanner_name="manifest-range", status="failed"))
+    engines.append(result)
+    run.status = cycle_status(e["status"] for e in engines)
+    if not db_fresh and run.status == "success":
+        run.status = "needs_review"
+    run.details = {**(run.details or {}), **cycle_summary(engines), "db_fresh": db_fresh}
+    try:
+        with session.begin_nested():
+            notify_sca_fix_published(session, smtp_settings, notify_recipients, teams_settings,
+                                     effective_panel_url(session, settings.panel_base_url),
+                                     tz_name=settings.display_timezone)
+    except Exception:  # noqa: BLE001
+        LOG.exception("Yama yayimlandi bildirimleri islenemedi")
+    return run
 
 
 def _recent_trivy_attempt(session: Any, min_gap_seconds: int = 3600) -> bool:
@@ -989,7 +1009,7 @@ def _process_update_request(resume_running: bool = False) -> bool:
             _run_trivy_db_sync(_MANUAL_DB_MIN_GAP_SECONDS, collect=results)
             if settings.grype_enabled:
                 _run_grype_db_sync(_MANUAL_DB_MIN_GAP_SECONDS, collect=results)
-        # Yeni OSV verisi ancak tam eslestirmeyle bulguya donusur (normalde 6 saatte bir): hemen calistir.
+        # Yeni OSV verisi ancak tam eslestirmeyle bulguya donusur: hemen calistir.
         if any(r["source"].startswith("osv-") and r["result"] == RESULT_UPDATED for r in results):
             _run_hat_b_full_match()
             rematched = True
@@ -1173,26 +1193,17 @@ def _mirror_loop() -> None:
     _interval_loop("Mirror sync", "mirror_sync", _mirror_sync_interval_hours, _run_mirror_sync)
 
 
-def _hat_b_loop() -> None:
-    _interval_loop("Hat B tam eslestirme", "hat_b", _hat_b_interval_hours, _run_hat_b_full_match, requires_heartbeat="mirror_sync")
-
-
-def _enqueue_ref_checks() -> None:
-    """R2: aktif/dahil her repo icin saatlik bir 'ref_check' isi (idempotent anahtar)."""
+def _enqueue_ref_checks(session: Any, now: dt.datetime) -> None:
+    """R2: aktif/dahil her repo icin gunluk bir 'ref_check' isi (idempotent anahtar)."""
     if not (parse_patterns(settings.extra_refs_branch_patterns) or settings.extra_refs_last_tags > 0):
         return
-    bucket = int(time.time() // (settings.extra_refs_check_interval_minutes * 60))
-    with session_scope() as session:
-        repos = session.execute(
-            select(Repository.github_repo_id).where(Repository.is_active.is_(True), Repository.scan_excluded.is_(False))
-        ).scalars().all()
-        for repo_id in repos:
-            enqueue_job(session, "ref_check", build_idempotency_key("ref_check", repo_id, str(bucket)), repo_id=repo_id, priority=50)
-        _write_heartbeat(session, "ref_check")
-
-
-def _ref_check_loop() -> None:
-    _interval_loop("Ek ref kontrolu", "ref_check", settings.extra_refs_check_interval_minutes / 60, _enqueue_ref_checks)
+    bucket = int(now.timestamp() // 3600)
+    repos = session.execute(
+        select(Repository.github_repo_id).where(Repository.is_active.is_(True), Repository.scan_excluded.is_(False))
+    ).scalars().all()
+    for repo_id in repos:
+        enqueue_job(session, "ref_check", build_idempotency_key("ref_check", repo_id, str(bucket)), repo_id=repo_id, priority=50)
+    _write_heartbeat(session, "ref_check")
 
 
 def _trivy_db_loop() -> None:
@@ -1227,10 +1238,8 @@ async def lifespan(_app: FastAPI):
         threading.Thread(target=_poll_loop, daemon=True, name="poll-loop"),
         threading.Thread(target=_connection_loop, daemon=True, name="connection-loop"),
         threading.Thread(target=_mirror_loop, daemon=True, name="mirror-loop"),
-        threading.Thread(target=_hat_b_loop, daemon=True, name="hat-b-loop"),
         threading.Thread(target=_daily_digest_loop, daemon=True, name="daily-digest-loop"),
         threading.Thread(target=_canary_loop, daemon=True, name="canary-loop"),
-        threading.Thread(target=_ref_check_loop, daemon=True, name="ref-check-loop"),
         threading.Thread(target=_update_check_loop, daemon=True, name="update-check-loop"),
         threading.Thread(target=_owner_sync_loop, daemon=True, name="owner-sync-loop"),
     ]

@@ -23,21 +23,25 @@ def _source(run):
     return Finding, FindingEvent, target, "/findings/"
 
 
+def _run_ids(run):
+    return getattr(run, "source_ids", (run.id,))
+
+
 def _linked(model, run):
     if model is Finding:
-        return model.id.in_(select(FindingSource.finding_id).where(FindingSource.scan_run_id == run.id))
+        return model.id.in_(select(FindingSource.finding_id).where(FindingSource.scan_run_id.in_(_run_ids(run))))
     return model.last_scan_run_id == run.id
 
 
 def _legacy(model, run, kind):
     """Additional evidence for old runs if the event link could not be recovered."""
     if kind == "resolved" and model is Finding:
-        return Finding.resolved_scan_run_id == run.id
+        return Finding.resolved_scan_run_id.in_(_run_ids(run))
     if kind == "created" and model is Finding:
         # The first source is inserted with the finding, later scans append sources.
         first = (select(FindingSource.scan_run_id).where(FindingSource.finding_id == Finding.id)
                  .order_by(FindingSource.id).limit(1).scalar_subquery())
-        return _linked(model, run) & (first == run.id)
+        return _linked(model, run) & first.in_(_run_ids(run))
     if kind == "created" and run.finished_at:
         return model.first_seen_at.between(run.started_at, run.finished_at)
     if kind == "resolved" and model in (HostFinding, ImageFinding):
@@ -47,7 +51,9 @@ def _legacy(model, run, kind):
 
 def _change_query(db, run, model, event, base, kind, expected):
     key = event.secret_finding_id if model is SecretFinding else event.finding_id
-    events = select(key).where(event.scan_run_id == run.id, event.event_type == kind.upper())
+    events = select(key).where(event.scan_run_id.in_(_run_ids(run)), event.event_type == kind.upper())
+    if kind in ("resolved", "reopened") and getattr(run, "cancelled_ids", None):
+        base = base.where(model.id.not_in(run.cancelled_ids))
     query = base.where(model.id.in_(events))
     count = db.scalar(query.with_only_columns(func.count(model.id)))
     if count >= expected:

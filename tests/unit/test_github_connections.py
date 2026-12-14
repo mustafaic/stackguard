@@ -62,29 +62,22 @@ def test_group_by_owner_and_busy_flag():
 
 
 def test_policy_normalization():
-    assert normalize_policy(None) == {"mode": "scheduled", "interval_hours": 24.0, "hour_utc": None}
-    assert normalize_policy({"mode": "x", "interval_hours": "abc"})["mode"] == "scheduled"
-    assert normalize_policy({"interval_hours": 9999})["interval_hours"] == 336
-    assert normalize_policy({"interval_hours": 24, "hour_utc": 5})["hour_utc"] == 5
-    assert normalize_policy({"interval_hours": 6, "hour_utc": 5})["hour_utc"] is None, "saat yalniz >= 24 saatte"
-    assert normalize_policy({"interval_hours": 24, "hour_utc": True})["hour_utc"] is None
-    assert normalize_policy({"interval_hours": 24, "hour_utc": 24})["hour_utc"] is None
+    daily = {"mode": "scheduled", "interval_hours": 24, "hour_utc": 0}
+    for old in (None, {"mode": "on_commit"}, {"interval_hours": 6}, {"hour_utc": True}, {"hour_utc": 24}):
+        assert normalize_policy(old) == daily
+    assert normalize_policy({"interval_hours": 48, "hour_utc": 5}) == {**daily, "hour_utc": 5}
 
 
 def test_scheduled_check_due_and_next_estimate():
-    now = dt.datetime(2026, 12, 11, 10, 0, tzinfo=UTC)
-    on_commit = normalize_policy({"mode": "on_commit"})
-    assert scheduled_check_due(on_commit, now, now) and next_scheduled_check(on_commit, now, now) is None
-
-    daily = normalize_policy({"mode": "scheduled", "interval_hours": 24})
-    assert scheduled_check_due(daily, None, now), "hic kontrol yapilmadiysa hemen"
-    assert not scheduled_check_due(daily, now - dt.timedelta(hours=23), now)
-    assert scheduled_check_due(daily, now - dt.timedelta(hours=24), now)
-    assert next_scheduled_check(daily, now - dt.timedelta(hours=20), now) == now + dt.timedelta(hours=4)
-    assert next_scheduled_check(daily, None, now) == now
-
-    at_three = normalize_policy({"mode": "scheduled", "interval_hours": 24, "hour_utc": 3})
-    last = dt.datetime(2026, 12, 10, 3, 2, tzinfo=UTC)
-    assert not scheduled_check_due(at_three, last, now), "saat 03 degil"
-    assert scheduled_check_due(at_three, last, dt.datetime(2026, 12, 11, 3, 0, tzinfo=UTC)), "1 saat erken esik"
-    assert next_scheduled_check(at_three, last, now) == dt.datetime(2026, 12, 12, 3, 0, tzinfo=UTC)
+    policy = normalize_policy(None)
+    slot = dt.datetime(2026, 12, 14, 0, tzinfo=UTC)
+    last = slot - dt.timedelta(hours=23, minutes=1)
+    before, late = slot - dt.timedelta(seconds=1), slot + dt.timedelta(minutes=59)
+    assert not scheduled_check_due(policy, last, before)
+    assert next_scheduled_check(policy, last, before) == slot
+    assert scheduled_check_due(policy, last, slot)
+    assert scheduled_check_due(policy, None, late)
+    assert next_scheduled_check(policy, None, late) == late
+    assert not scheduled_check_due(policy, slot, late)
+    assert not scheduled_check_due(policy, None, slot + dt.timedelta(hours=1))
+    assert next_scheduled_check(policy, slot, late) == slot + dt.timedelta(days=1)

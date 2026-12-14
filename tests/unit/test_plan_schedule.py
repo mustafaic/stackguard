@@ -29,26 +29,27 @@ def _settings(**kw):
 
 
 def test_defaults_come_from_env_and_panel_values_override():
-    s = _settings(poll_interval_seconds=120, hat_b_interval_hours=6)
+    s = _settings(mirror_sync_interval_hours=6)
     defaults = effective_scan_schedule(None, s)
-    assert defaults["repo_poll_interval_minutes"].value == 2 and defaults["repo_poll_interval_minutes"].source == SOURCE_DEFAULT
-    assert defaults["hat_b_interval_hours"].hours == 6
-    panel = effective_scan_schedule(_FakeSession({"scan_schedule": {"hat_b_interval_hours": 12, "repo_poll_interval_minutes": 5}}), s)
-    assert panel["hat_b_interval_hours"].value == 12 and panel["hat_b_interval_hours"].source == SOURCE_PANEL
-    assert panel["repo_poll_interval_minutes"].hours == 5 / 60
+    assert defaults["mirror_sync_interval_hours"].hours == 6
+    panel = effective_scan_schedule(_FakeSession({"scan_schedule": {
+        "hat_b_interval_hours": 6, "repo_poll_interval_minutes": 5, "mirror_sync_interval_hours": 12,
+    }}), s)
+    assert "hat_b_interval_hours" not in panel and "repo_poll_interval_minutes" not in panel
+    assert panel["mirror_sync_interval_hours"].value == 12 and panel["mirror_sync_interval_hours"].source == SOURCE_PANEL
 
 
 def test_out_of_range_stored_value_falls_back_to_default():
-    s = _settings(hat_b_interval_hours=6)
-    sched = effective_scan_schedule(_FakeSession({"scan_schedule": {"hat_b_interval_hours": 9999}}), s)
-    assert sched["hat_b_interval_hours"].value == 6 and sched["hat_b_interval_hours"].source == SOURCE_DEFAULT
+    s = _settings(mirror_sync_interval_hours=6)
+    sched = effective_scan_schedule(_FakeSession({"scan_schedule": {"mirror_sync_interval_hours": 9999}}), s)
+    assert sched["mirror_sync_interval_hours"].value == 6 and sched["mirror_sync_interval_hours"].source == SOURCE_DEFAULT
 
 
 def test_parse_schedule_field_bounds_and_empty():
-    assert parse_schedule_field("repo_poll_interval_minutes", "") == (None, True)
-    assert parse_schedule_field("repo_poll_interval_minutes", "5") == (5, True)
-    assert parse_schedule_field("repo_poll_interval_minutes", "61") == (None, False)
-    assert parse_schedule_field("hat_b_interval_hours", "1,5") == (1.5, True)
+    assert parse_schedule_field("mirror_sync_interval_hours", "") == (None, True)
+    assert parse_schedule_field("mirror_sync_interval_hours", "5") == (5, True)
+    assert parse_schedule_field("mirror_sync_interval_hours", "337") == (None, False)
+    assert parse_schedule_field("mirror_sync_interval_hours", "1,5") == (1.5, True)
     assert parse_schedule_field("image_cycle_interval_hours", "abc") == (None, False)
 
 

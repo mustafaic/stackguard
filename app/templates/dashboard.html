@@ -127,7 +127,7 @@
       <tr class="row-link" data-href="/scan-history/{{ row.run.id }}">
         <td><a class="row-link-target" href="/scan-history/{{ row.run.id }}">{{ row.run.started_at | ts }}</a></td>
         <td>{{ cat_labels.get(row.category, row.category) }}</td>
-        <td>{% if row.image_name %}{{ row.image_name }}<br>{% endif %}{{ row.target }}</td>
+        <td>{% if row.image_name %}{{ row.image_name }}<br>{% endif %}{{ row.target }}<div class="hint">{{ tr(row.trigger) }}</div></td>
         <td>{{ row.run.status | run_status_badge }}</td>
       </tr>
       {% endfor %}

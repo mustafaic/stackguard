@@ -274,11 +274,13 @@ def process_raw(session: Session, cfg: HostCfg, raw_id: int) -> Optional[HostSca
         return None
     ok = raw.outcome == "ok" and payload is not None
     error = None if ok else (raw.outcome if raw.outcome != "ok" else "empty_output")
+    initial = host.last_collect_at is None
     host.last_collect_at = raw.collected_at
     host.last_collect_status, host.last_collect_error = ("ok" if ok else "failed"), error
     if raw.executed:
         host.last_executed_at = raw.collected_at
-    details = {"job_id": job.id, "duration_ms": raw.duration_ms}
+    details = {"job_id": job.id, "duration_ms": raw.duration_ms,
+               "trigger_reason": "manual" if job.reason == "manual" else ("initial" if initial else "scheduled")}
     scan = HostScan(host_id=host.id, status="collected" if ok else "collect_failed", error=error, raw_bytes=raw.payload_bytes,
                     details=details if ok else {**details, "detail": raw.detail}, started_at=raw.collected_at,
                     finished_at=None if ok else _now())
@@ -351,7 +353,9 @@ def match_host_scan(session: Session, cfg: HostCfg, scan: HostScan, host: Host, 
     if rhel_blocked((scan.details or {}).get("os_id"), host.environment, cfg.rhel_validated):
         return "blocked"
     run = ScanRun(run_type="host_scan", repo_id=None, status="failed", scanner_name="trivy", advisory_db_as_of=db.updated_at,
-                  details={"host_id": host.id, "scan_id": scan.id, "db_version": db.version}, started_at=_now())
+                  details={"host_id": host.id, "scan_id": scan.id, "db_version": db.version,
+                           "trigger_reason": "database_update" if scan.last_matched_at and scan.last_match_db_as_of != db.updated_at
+                           else (scan.details or {}).get("trigger_reason", "legacy")}, started_at=_now())
     session.add(run)
     session.flush()
     os_id = (scan.details or {}).get("os_id")

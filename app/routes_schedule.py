@@ -27,7 +27,7 @@ from core.host_schedule import PERMANENT_ERRORS, PERMANENT_RETRY_HOURS, TRANSIEN
 from app.image_inventory import image_inventory
 from core.models import Host, Repository, SystemHeartbeat, User
 from core.repo_scan_policy import (
-    INTERVAL_CHOICES, INTERVAL_MAX, INTERVAL_MIN, MODE_SCHEDULED, MODES as REPO_POLICY_MODES, SCHEDULED_CHECK_BEAT,
+    SCHEDULED_CHECK_BEAT,
     effective_repo_scan_policy, next_scheduled_check, normalize_policy,
 )
 from core.schedule import (
@@ -43,8 +43,6 @@ router = APIRouter()
 
 # Form alani -> hata metni (sinirlar core/schedule.py ile ayni).
 _FIELD_ERRORS = {
-    "repo_poll_interval_minutes": N_("Yeni commit kontrol aralığı 1-60 dakika olmalı (boş = varsayılan)."),
-    "hat_b_interval_hours": N_("Tüm repoları yeniden eşleştirme aralığı 1-336 saat olmalı (boş = varsayılan)."),
     "mirror_sync_interval_hours": N_("OSV / KEV / EPSS güncelleme aralığı 1-336 saat olmalı (boş = varsayılan)."),
     "advisory_db_sync_interval_hours": N_("CVE veritabanı (Trivy/Grype) senkron periyodu 1-336 saat arasında olmalı (boş = varsayılanı kullan)."),
     "image_cycle_interval_hours": N_("İmaj tarama periyodu 1-336 saat arasında olmalı (boş = varsayılanı kullan)."),
@@ -67,22 +65,15 @@ def _job(key: str, title: str, desc: str, hours: float, *, beat: str, beats: Dic
             "editable": True}
 
 
-def _repo_check_job(db: DbSession, sched: Dict[str, Any], beats: Dict[str, dt.datetime], policy: Dict[str, Any],
+def _repo_check_job(db: DbSession, beats: Dict[str, dt.datetime], policy: Dict[str, Any],
                     now: dt.datetime) -> Dict[str, Any]:
-    """"Repolar" grubunun ilk satiri repo tarama politikasina gore (core/repo_scan_policy.py). Yoklama GitHub App,
-    GitHub baglantisi ve tekil token repolarinin HEPSINI kapsar (2026-12-11: eskiden App yoksa "kapali" yaziyordu)."""
-    if policy["mode"] == MODE_SCHEDULED:
-        job = _job("repo_scan_policy", N_("Değişiklik kontrolü"),
-                   N_("Son kontrolden bu yana yeni commit'i olan repolar taranır. Sıklığı aşağıdaki \"Repo tarama politikası\" kartından değişir."),
-                   policy["interval_hours"], beat=SCHEDULED_CHECK_BEAT, beats=beats,
-                   source=SOURCE_PANEL if get_setting(db, REPO_SCAN_POLICY_KEY) else "default")
-        job["editable"] = False
-        job["next"] = next_scheduled_check(policy, beats.get(SCHEDULED_CHECK_BEAT), now)
-        return job
-    poll = sched["repo_poll_interval_minutes"]
-    return _job("repo_poll_interval_minutes", N_("Yeni commit kontrolü"),
-                N_("GitHub'da yeni commit var mı diye bakılır; yeni commit bulunan repo hemen taranır."),
-                poll.hours, beat="poll_loop", beats=beats, source=poll.source)
+    job = _job("repo_scan_policy", N_("Değişiklik kontrolü ve yeniden eşleştirme"),
+               N_("Yeni commit’ler kontrol edilir ve mevcut bağımlılıklar güncel zafiyet verisiyle eşleştirilir."),
+               24, beat=SCHEDULED_CHECK_BEAT, beats=beats,
+               source=SOURCE_PANEL if get_setting(db, REPO_SCAN_POLICY_KEY) else "default")
+    job["editable"] = False
+    job["next"] = next_scheduled_check(policy, beats.get(SCHEDULED_CHECK_BEAT), now)
+    return job
 
 
 def _host_rows(db: DbSession, min_interval: float, default_window: str, kill_on: bool, now: dt.datetime,
@@ -163,10 +154,7 @@ def _schedule_context(db: DbSession, scope: AccessScope = FULL_ACCESS, params=No
 
     groups = [
         {"title": N_("Repolar"), "jobs": [
-            _repo_check_job(db, sched, beats, policy, now),
-            _job("hat_b_interval_hours", N_("Tüm repoları yeniden eşleştirme"),
-                 N_("Kod değişmese bile yeni yayımlanan zafiyetler mevcut bağımlılıklarla eşleştirilir."),
-                 item("hat_b_interval_hours").hours, beat="hat_b", beats=beats, source=item("hat_b_interval_hours").source),
+            _repo_check_job(db, beats, policy, now),
         ]},
         {"title": N_("Zafiyet verisi"), "jobs": [
             _job("mirror_sync_interval_hours", N_("OSV / KEV / EPSS güncellemesi"),
@@ -191,9 +179,6 @@ def _schedule_context(db: DbSession, scope: AccessScope = FULL_ACCESS, params=No
         _job("canary", N_("Uçtan uca kontrol (canary)"),
              N_("Sahte bir zafiyetle hattın bulgu üretebildiği doğrulanır."),
              float(_settings.canary_interval_hours), beat="canary", beats=beats),
-        _job("ref_check", N_("Ek dal / etiket kontrolü"),
-             N_("Yalnız sunucuda ek dal veya etiket kuralı tanımlıysa çalışır."),
-             _settings.extra_refs_check_interval_minutes / 60, beat="ref_check", beats=beats),
         _job("host_scan", N_("Sunucu zamanlayıcısı"),
              N_("Sırası gelen sunucular için toplama işi oluşturur ve toplanan veriyi işler."),
              _settings.host_cycle_interval_minutes / 60, beat="host_scan", beats=beats,
@@ -230,9 +215,7 @@ def _schedule_context(db: DbSession, scope: AccessScope = FULL_ACCESS, params=No
         "host_min_interval_is_panel": bool(host_schedule.get("min_interval_hours")),
         "default_window_local": default_window_local,
         "viewer_trigger": {**DEFAULT_VIEWER_TRIGGER, **(get_setting(db, VIEWER_TRIGGER_KEY) or {})},
-        "repo_policy": policy,
-        "repo_policy_hour_local": None if policy["hour_utc"] is None else utc_hour_to_local(policy["hour_utc"]),
-        "repo_policy_choices": sorted(set(INTERVAL_CHOICES) | {policy["interval_hours"]}),
+        "repo_policy_hour_local": utc_hour_to_local(policy["hour_utc"]),
         "now": now,
     }
 
@@ -256,8 +239,6 @@ async def _schedule_form_keys(request: Request) -> set[str]:
 def update_scan_schedule(
     request: Request,
     submitted_keys: set[str] = Depends(_schedule_form_keys),
-    repo_poll_interval_minutes: Optional[str] = Form(None),
-    hat_b_interval_hours: Optional[str] = Form(None),
     mirror_sync_interval_hours: Optional[str] = Form(None),
     advisory_db_sync_interval_hours: Optional[str] = Form(None),
     image_cycle_interval_hours: Optional[str] = Form(None),
@@ -265,8 +246,9 @@ def update_scan_schedule(
 ):
     """Her kart yalniz kendi alanlarini gonderir: formda OLMAYAN alan (None) kayitli degerini korur,
     BOS gonderilen alan varsayilana doner."""
+    if submitted_keys.intersection({"repo_poll_interval_minutes", "hat_b_interval_hours"}):
+        return _page(request, db, user, status_code=400, error=_("Geçersiz tarama politikası."))
     submitted = {
-        "repo_poll_interval_minutes": repo_poll_interval_minutes, "hat_b_interval_hours": hat_b_interval_hours,
         "mirror_sync_interval_hours": mirror_sync_interval_hours,
         "advisory_db_sync_interval_hours": advisory_db_sync_interval_hours,
         "image_cycle_interval_hours": image_cycle_interval_hours,
@@ -338,30 +320,15 @@ def update_repo_scan_policy(
     request: Request, mode: str = Form(""), interval_hours: str = Form(""), hour: str = Form(""),
     db: DbSession = Depends(get_db), user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
 ):
-    """Yeni commit'ler ne zaman taransin (repo nasil eklenmis olursa olsun AYNI kural). Saat gosterim diliminde
-    (Turkiye saati) secilir, UTC saklanir; yalniz gunde bir ya da daha seyrek kontrolde uygulanir."""
-    if mode not in REPO_POLICY_MODES:
+    if mode not in ("", "scheduled") or interval_hours not in ("", "24", "24.0"):
         return _page(request, db, user, status_code=400, error=_("Geçersiz tarama politikası."))
-    current = effective_repo_scan_policy(db)
-    hours = current["interval_hours"]
-    if interval_hours.strip():
-        try:
-            hours = float(interval_hours.replace(",", "."))
-        except ValueError:
-            hours = -1.0
-        if not INTERVAL_MIN <= hours <= INTERVAL_MAX:
-            return _page(request, db, user, status_code=400,
-                         error=_("Kontrol sıklığı 1-336 saat arasında olmalı."))
-    hour_utc = None
-    if hour.strip():
-        try:
-            local_hour = int(hour)
-        except ValueError:
-            local_hour = -1
-        if not 0 <= local_hour <= 23:
-            return _page(request, db, user, status_code=400, error=_("Kontrol saati 0-23 arasında olmalı."))
-        hour_utc = local_hour_to_utc(local_hour)
-    value = normalize_policy({"mode": mode, "interval_hours": hours, "hour_utc": hour_utc})
+    try:
+        local_hour = int(hour)
+    except ValueError:
+        local_hour = -1
+    if not 0 <= local_hour <= 23:
+        return _page(request, db, user, status_code=400, error=_("Kontrol saati 0-23 arasında olmalı."))
+    value = normalize_policy({"hour_utc": local_hour_to_utc(local_hour)})
     set_setting(db, REPO_SCAN_POLICY_KEY, value, updated_by_user_id=user.id)
     record_audit(db, user, "settings_repo_scan_policy_updated", "settings", REPO_SCAN_POLICY_KEY, value)
     return _page(request, db, user, flash_ok=_("Repo tarama politikası kaydedildi."))

@@ -209,16 +209,6 @@ function revealSection() {
 window.addEventListener('hashchange', revealSection);
 revealSection();
 
-const interval = document.getElementById('interval_hours');
-if (interval) {
-  const time = document.getElementById('policy-time');
-  function updateTime() {
-    time.hidden = Number(interval.value) < 24;
-  }
-  interval.addEventListener('change', updateTime);
-  updateTime();
-}
-
 const triggerLimit = document.getElementById('trigger-limit');
 if (triggerLimit) {
   const enabled = triggerLimit.closest('form').elements.enabled;

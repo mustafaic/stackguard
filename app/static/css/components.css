@@ -996,6 +996,8 @@ code.secret {
 [style*="color:#9b1c1c"], [style*="color: #9b1c1c"] { color: var(--danger-text) !important; }
 
 /* ---- Genis bulgu tablolari ve anahtar-deger tablolari ---- */
+.scan-history-table td:nth-child(4) { overflow-wrap: anywhere; }
+.scan-history-table td:last-child { width: 21%; }
 .wrap-cells td .badge { white-space: normal; }
 .wrap-cells code, table.kv code { overflow-wrap: anywhere; }
 .wrap-cells td.nowrap, .wrap-cells td.nowrap .badge, .wrap-cells td.nowrap code { white-space: nowrap; overflow-wrap: normal; }
@@ -1327,10 +1329,6 @@ a.btn-icon { text-decoration: none; }
 .btn-link { background: none; border: 0; padding: 0; color: var(--brand); font: inherit; font-size: var(--fs-xs); font-weight: 500; cursor: pointer; }
 .btn-link:hover { text-decoration: underline; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-/* Repo tarama politikasi formu: "her commit'te" secilince aralik/saat alanlari gizlenir (JS'siz). */
-.policy-form .policy-on-commit { display: none; }
-.policy-form:has(input[name="mode"][value="on_commit"]:checked) .policy-scheduled { display: none; }
-.policy-form:has(input[name="mode"][value="on_commit"]:checked) .policy-on-commit { display: flex; }
 
 /* ---- Kose bildirimleri (toast), 2026-12-11 (app/static/toast.js) ----
    Islem sonucu metni sag ust kosede kayarak belirir, birkac saniye sonra kayarak kaybolur; carpi ile
@@ -1742,7 +1740,7 @@ dialog.photo-viewer::backdrop { backdrop-filter: blur(8px); -webkit-backdrop-fil
   }
   .toc[data-sections] a[aria-current] { border-color: var(--brand); color: var(--brand); }
   .toc[data-sections] a.has-edits::after { content: '•'; margin-left: .45rem; }
-  .section-panel:not(.is-current), #policy-time[hidden], #trigger-limit[hidden] { display: none; }
+  .section-panel:not(.is-current), #trigger-limit[hidden] { display: none; }
   .section-panel:target, .section-panel :target { scroll-margin-top: 10rem; }
   .integration-grid, .field-grid {
     display: grid;
@@ -1763,7 +1761,6 @@ dialog.photo-viewer::backdrop { backdrop-filter: blur(8px); -webkit-backdrop-fil
   .card > .inline-fields, .card > .channel-problems, .card > .card-head + .table-wrap,
   .card > .table-wrap + form, .card .table-wrap + .field-grid { margin-top: 1rem; }
   .card .inline-fields { gap: 1rem 1.25rem; }
-  .policy-form .checkbox-list { gap: .4rem; margin-block: 1rem; }
   .policy-form .policy-scheduled { margin-top: 1.25rem; }
   .plan-table td { vertical-align: middle; }
   #plan-now .plan-table td:first-child { width: 32%; }

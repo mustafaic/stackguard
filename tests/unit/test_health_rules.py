@@ -20,10 +20,10 @@ def test_enabled_flags_follow_the_orchestrator_start_conditions():
 
 
 def test_status_uses_two_periods_plus_one_hour():
-    component = next(c for c in components(_settings(hat_b_interval_hours=6)) if c.name == "hat_b")
-    assert component.stale_after_seconds == 13 * 3600
+    component = next(c for c in components(_settings()) if c.name == "hat_b")
+    assert component.stale_after_seconds == 49 * 3600
     assert component_status(component, None) == STATUS_NEVER
-    assert component_status(component, 13 * 3600) == STATUS_OK
-    assert component_status(component, 13 * 3600 + 1) == STATUS_STALE
+    assert component_status(component, 49 * 3600) == STATUS_OK
+    assert component_status(component, 49 * 3600 + 1) == STATUS_STALE
     disabled = next(c for c in components(_settings()) if c.name == "image_scan")
     assert component_status(disabled, 10**9) == STATUS_DISABLED

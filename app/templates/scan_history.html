@@ -42,8 +42,8 @@
   <a href="{{ url_with(q=none, date=none, status=none) }}">{{ _("Temizle") }}</a>
 </form>
 <div class="table-wrap">
-<table data-responsive>
-  <thead><tr><th class="col-num">#</th><th>{{ _("Zaman") }}</th><th>{{ _("Kategori") }}</th><th>{{ _("Hedef") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Değişim") }}</th></tr></thead>
+<table data-responsive class="scan-history-table">
+  <thead><tr><th class="col-num">#</th><th>{{ _("Zaman") }}</th><th>{{ _("Kategori") }}</th><th>{{ _("Hedef") }}</th><th>{{ _("Başlatma nedeni") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Değişim") }}</th></tr></thead>
   <tbody>
     {% for row in rows %}
     {% set r = row.run %}
@@ -51,16 +51,20 @@
       <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
       <td><a class="row-link-target" href="{{ detail_href("/scan-history/" ~ r.id) }}">{{ r.started_at | ts }}</a></td>
       <td><span class="badge badge-neutral">{{ tr(categories.get(row.category, row.category)) }}</span></td>
-      <td>{% if row.image_name %}{{ row.image_name }}<br>{% endif %}{{ row.target }}</td>
+      <td>{% if row.image_name %}{{ row.image_name }}<br>{% endif %}{{ row.target }}{% if (r.details or {}).get("queued") is not none %}
+        <div class="hint">{{ _("Kontrol için sıraya alınan repo sayısı %(n)s", n=r.details.queued) }}</div>{% endif %}</td>
+      <td>{{ tr(row.trigger) }}</td>
       <td>{{ r.status | run_status_badge }}</td>
       <td>
-        {% if row.created is not none or row.resolved is not none %}
+        {% if r.run_type == "daily_match" and r.status == "success" and not (row.created or row.resolved or row.reopened) %}
+        <span class="muted">{{ _("Eşleştirilecek bağımlılık yok") if (r.details or {}).get("empty_inventory") else _("Bulgu değişikliği yok") }}</span>
+        {% elif row.created is not none or row.resolved is not none %}
         <span class="muted">{{ row.created | num if row.created is not none else 0 }} {{ _("yeni ·") }} {{ row.resolved | num if row.resolved is not none else 0 }} {{ _("kapandı") }}{% if row.reopened %} · {{ row.reopened | num }} {{ _("yeniden açıldı") }}{% endif %}</span>
         {% else %}<span class="muted">-</span>{% endif %}
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="6">{{ _("Eşleşme yok.") if filters.q or filters.status or filters.date else _("Henüz tarama kaydı yok.") }}</td></tr>
+    <tr><td colspan="7">{{ _("Eşleşme yok.") if filters.q or filters.status or filters.date else _("Henüz tarama kaydı yok.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

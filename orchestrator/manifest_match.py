@@ -36,6 +36,7 @@ from core.finding_model import (
     ingest_lockfile_findings, normalize_name_for_ecosystem,
 )
 from core.manifest_parser import _normalize_pep440_spec
+from core.repo_cycle import in_daily_scope
 from core.models import DEFAULT_REF, Finding, ManifestDependency, ScanRun
 
 LOG = logging.getLogger(__name__)
@@ -189,16 +190,21 @@ class ManifestMatchStats:
     reopened: int = 0
 
 
-def run_manifest_match(session: Session, db_cache_dir: Path, db_is_fresh: bool) -> Tuple[ScanRun, ManifestMatchStats]:
+def run_manifest_match(session: Session, db_cache_dir: Path, db_is_fresh: bool, *,
+                       parent_id: int | None = None) -> Tuple[ScanRun, ManifestMatchStats]:
     """Tum guncel manifest bagimliliklarini offline OSV DB'sine karsi aralik
     kesisimiyle eslestirir; (repo, ref, manifest) bazinda ingest eder.
     DB bayatsa 'needs_review' ile ingest edilir -> hicbir bulgu RESOLVED olmaz."""
     run = ScanRun(run_type="daily_match", scanner_name="manifest-range", status="success")
-    session.add(run)
-    session.flush()
+    # A combined cycle persists only its parent. The transient run carries the engine result.
+    if parent_id is None:
+        session.add(run)
+        session.flush()
+        parent_id = run.id
     stats = ManifestMatchStats()
 
-    deps = session.execute(select(ManifestDependency).where(ManifestDependency.is_current.is_(True))).scalars().all()
+    deps = session.execute(select(ManifestDependency).where(
+        ManifestDependency.is_current.is_(True), in_daily_scope(ManifestDependency))).scalars().all()
     stats.dependencies = len(deps)
     by_eco: Dict[str, List[ManifestDependency]] = {}
     for d in deps:
@@ -241,7 +247,7 @@ def run_manifest_match(session: Session, db_cache_dir: Path, db_is_fresh: bool) 
     # Onceden manifest bulgusu olup artik aday OLMAYAN manifest'ler (lockfile eklendi/silindi):
     # bos built ile ingest -> (guvenliyse) RESOLVED.
     known_paths = {(f.repo_id, f.ref, f.lockfile_path) for f in session.execute(
-        select(Finding).where(Finding.needs_review_reason.like(f"{REASON_PREFIX}%"))).scalars().all()}
+        select(Finding).where(in_daily_scope(Finding), Finding.needs_review_reason.like(f"{REASON_PREFIX}%"))).scalars().all()}
     for key in known_paths:
         per_manifest.setdefault(key, [])
 
@@ -252,7 +258,7 @@ def run_manifest_match(session: Session, db_cache_dir: Path, db_is_fresh: bool) 
         for b in unique.values():
             b.lockfile_path = path
         s, created = ingest_lockfile_findings(
-            session, repo_id, path, run.id, ingest_status, list(unique.values()), False, ref=ref, manifest=True,
+            session, repo_id, path, parent_id, ingest_status, list(unique.values()), False, ref=ref, manifest=True,
         )
         stats.findings_created += s["created"]
         stats.resolved += s["resolved"]

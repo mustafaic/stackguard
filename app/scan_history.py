@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import String, func, literal, or_, select, true, union_all
+from sqlalchemy import String, case, func, literal, or_, select, true, union_all
 from sqlalchemy.orm import Session as DbSession
 
 from app.deps import clamp_page, filter_local_date
@@ -14,6 +14,7 @@ from core.access import image_name_index
 from core.digest import image_labels
 from app.i18n import N_, gettext as _
 from core.access import AccessScope, FULL_ACCESS
+from core.repo_cycle import cycle_summary, engine_result
 from core.models import CollectionJob, FindingEvent, Host, Image, Job, Repository, ScanRun, ScanTrigger
 
 CATEGORY_RUN_TYPES: dict[str, tuple[str, ...]] = {
@@ -25,6 +26,83 @@ _RUN_TYPE_CATEGORY = {rt: cat for cat, types in CATEGORY_RUN_TYPES.items() for r
 CATEGORY_LABELS: dict[str, str] = {"repo": N_("Repo"), "image": N_("İmaj"), "host": N_("Sunucu")}
 
 
+TRIGGERS = {
+    "scheduled": N_("Zamanlanmış"), "manual": N_("Manuel"), "initial": N_("İlk tarama"),
+    "database_update": N_("Veritabanı güncellemesi"), "legacy": N_("Eski kayıt"),
+}
+
+
+def trigger_code(value):
+    return value if isinstance(value, str) and value in TRIGGERS else "legacy"
+
+
+def legacy_pairs():
+    """Old engines shared PostgreSQL's transaction timestamp. Only pair unambiguous global runs."""
+    engine = ScanRun.scanner_name
+    failed = func.count().filter(ScanRun.status == "failed")
+    status = case(
+        (failed == 2, "failed"),
+        ((failed > 0) | (func.count().filter(ScanRun.status == "partial") > 0), "partial"),
+        (func.count().filter(ScanRun.status == "needs_review") > 0, "needs_review"),
+        else_="success",
+    )
+    return (select(func.min(ScanRun.id).filter(engine == "osv-scanner").label("primary_id"),
+                   func.min(ScanRun.id).filter(engine == "manifest-range").label("partner_id"),
+                   status.label("status"))
+            .where(ScanRun.run_type == "daily_match", ScanRun.repo_id.is_(None),
+                   engine.in_(("osv-scanner", "manifest-range")))
+            .group_by(ScanRun.started_at)
+            .having(func.count() == 2, func.count(func.distinct(engine)) == 2).subquery())
+
+
+def grouped_runs(query, status="", *, include_status=False):
+    pairs = legacy_pairs()
+    if status or include_status:
+        query = query.outerjoin(pairs, ScanRun.id == pairs.c.primary_id)
+        combined_status = func.coalesce(pairs.c.status, ScanRun.status)
+        if status:
+            query = query.where(combined_status == status)
+        if include_status:
+            query = query.add_columns(combined_status)
+    return query.where(ScanRun.id.not_in(select(pairs.c.partner_id)))
+
+
+def _combine_legacy(db, runs):
+    ids = [r.id for r in runs if r.run_type == "daily_match" and r.repo_id is None
+           and r.scanner_name in ("osv-scanner", "manifest-range")]
+    if not ids:
+        return {}
+    pairs = legacy_pairs().c
+    rows = db.execute(select(pairs).where(or_(pairs.primary_id.in_(ids), pairs.partner_id.in_(ids)))).all()
+    if not rows:
+        return {}
+    all_ids = [i for a, b, _ in rows for i in (a, b)]
+    records = {r.id: r for r in db.scalars(select(ScanRun).where(ScanRun.id.in_(all_ids)))}
+    changes = {}
+    for rid, kind, fid in db.execute(select(FindingEvent.scan_run_id, FindingEvent.event_type, FindingEvent.finding_id)
+                                    .where(FindingEvent.scan_run_id.in_(all_ids),
+                                           FindingEvent.event_type.in_(("RESOLVED", "REOPENED")))):
+        changes.setdefault((rid, kind), set()).add(fid)
+    combined = {}
+    for a, b, status in rows:
+        primary, partner = records[a], records[b]
+        engines = [engine_result(primary), engine_result(partner)]
+        for e, r in zip(engines, (primary, partner)):
+            for key in ("resolved", "reopened"):
+                e[key] = max(e[key], len(changes.get((r.id, key.upper()), ())))
+        cancelled = ((changes.get((a, "RESOLVED"), set()) & changes.get((b, "REOPENED"), set())) |
+                     (changes.get((a, "REOPENED"), set()) & changes.get((b, "RESOLVED"), set())))
+        # Detached projection keeps both audit records intact, including old direct links.
+        view = ScanRun(**{c.name: getattr(primary, c.name) for c in ScanRun.__table__.columns})
+        view.status, view.scanner_name = status, "repo-cycle"
+        view.finished_at = max((r.finished_at for r in (primary, partner) if r.finished_at), default=None)
+        view.details = {**(primary.details or {}), **cycle_summary(engines, len(cancelled)), "legacy_ids": [a, b]}
+        view.error = primary.error or partner.error
+        view.source_ids, view.cancelled_ids = (a, b), cancelled
+        combined[a] = combined[b] = view
+    return combined
+
+
 def run_category(run_type: str) -> str:
     return _RUN_TYPE_CATEGORY.get(run_type, run_type)
 
@@ -34,6 +112,8 @@ def _target_label(run: ScanRun, repo_names: dict, host_names: dict) -> str:
     details = run.details or {}
     if category == "repo":
         if run.repo_id is None:
+            if run.run_type == "daily_match" and details.get("trigger_reason") == "scheduled":
+                return _("Günlük repo kontrolü")
             # Hat B: tek bir repo degil, tum repolarin envanteri yeni yayimlanan aciklarla yeniden eslestirilir.
             return _("Tüm repolar (yeni açık eşleştirmesi)") if run.run_type == "daily_match" else "-"
         return repo_names.get(run.repo_id, f"repo #{run.repo_id}")
@@ -48,6 +128,8 @@ def _target_label(run: ScanRun, repo_names: dict, host_names: dict) -> str:
 
 def annotate(db: DbSession, runs: list[ScanRun]) -> list[dict]:
     """Her run'a kategori, hedef adi ve ozet bulgu sayilarini (varsa) ekler."""
+    combined = _combine_legacy(db, runs)
+    runs = [combined.get(r.id, r) for r in runs]
     repo_ids = {r.repo_id for r in runs if r.repo_id is not None}
     host_ids = {(r.details or {}).get("host_id") for r in runs if run_category(r.run_type) == "host"}
     host_ids.discard(None)
@@ -73,6 +155,7 @@ def annotate(db: DbSession, runs: list[ScanRun]) -> list[dict]:
     for run in runs:
         details = run.details or {}
         out.append({
+            "trigger": TRIGGERS[trigger_code(details.get("trigger_reason"))],
             "run": run, "category": run_category(run.run_type), "target": _target_label(run, repo_names, host_names),
             "image_name": labels.get(details.get("digest")) if run.run_type == "image_scan" else None,
             "created": details.get("created"), "resolved": details.get("resolved"),
@@ -117,7 +200,9 @@ def list_runs(db: DbSession, category: str = "", page: int = 1, page_size: int =
     if run_types:
         query = query.where(ScanRun.run_type.in_(run_types))
     query = filter_local_date(query, ScanRun.started_at, date)
-    if status:
+    if scope.unrestricted and category in ("", "repo") and not q.strip():
+        query = grouped_runs(query, status)
+    elif status:
         query = query.where(ScanRun.status == status)
     if q.strip():
         term = q.strip()
@@ -140,9 +225,9 @@ def list_runs(db: DbSession, category: str = "", page: int = 1, page_size: int =
 
 def last_run(db: DbSession, category: str, scope: AccessScope = FULL_ACCESS) -> Optional[ScanRun]:
     run_types = CATEGORY_RUN_TYPES[category]
-    return db.execute(
-        select(ScanRun).where(ScanRun.run_type.in_(run_types), run_scope_clause(scope)).order_by(ScanRun.started_at.desc()).limit(1)
-    ).scalar_one_or_none()
+    run = db.scalar(select(ScanRun).where(ScanRun.run_type.in_(run_types), run_scope_clause(scope))
+                    .order_by(ScanRun.started_at.desc(), ScanRun.id.desc()).limit(1))
+    return _combine_legacy(db, [run]).get(run.id, run) if run else None
 
 
 def active_scans(db: DbSession, category: str, scope: AccessScope, *, include_images: bool) -> tuple[list, int]:

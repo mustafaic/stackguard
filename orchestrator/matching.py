@@ -40,6 +40,7 @@ from core.enrichment import enrich_findings
 from core.config import load_settings
 from core.infra_notifications import sca_email_html, sca_email_text
 from core.settings_store import effective_panel_url, notification_rules
+from core.repo_cycle import in_daily_scope
 from core.models import DEFAULT_REF, AdvisoryMirrorSync, ComponentSnapshot, Finding, Repository, ScanRun
 from core.access import KIND_REPO, recipients_for
 from core.notifications import (
@@ -122,6 +123,8 @@ def current_ecosystems(session: Session, repo_id: Optional[int] = None) -> List[
     stmt = select(ComponentSnapshot.ecosystem).where(ComponentSnapshot.is_current.is_(True)).distinct()
     if repo_id is not None:
         stmt = stmt.where(ComponentSnapshot.repo_id == repo_id)
+    else:
+        stmt = stmt.where(in_daily_scope(ComponentSnapshot))
     return list(session.execute(stmt).scalars().all())
 
 
@@ -293,7 +296,7 @@ def run_daily_match(
     session.flush()
 
     all_current = session.execute(
-        select(ComponentSnapshot).where(ComponentSnapshot.is_current.is_(True))
+        select(ComponentSnapshot).where(ComponentSnapshot.is_current.is_(True), in_daily_scope(ComponentSnapshot))
     ).scalars().all()
 
     unique_components: Dict[Tuple[str, str, str], Optional[str]] = {}

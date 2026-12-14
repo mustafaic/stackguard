@@ -47,20 +47,14 @@ class Settings(BaseSettings):
     # GitHub baglantilari (2026-12-11): token'in gordugu repo listesinin yenilenme araligi (yeni repo / erisimi
     # kalkan repo bu aralikla fark edilir; panelden "Simdi senkronize et" her zaman hemen calistirir).
     connection_sync_interval_hours: float = 6
-    # V3 R3: eskiden TEK 24 saatlik dongu mirror + tam eslestirme + ozeti
-    # birlikte calistiriyordu. Simdi uc ayri, config'li periyot:
-    #   - mirror (OSV/KEV/EPSS) senkronu,
-    #   - Hat B tam eslestirme (yeni advisory'yi yakalayan TEK yol; varsayilan 6 saat),
-    #   - gunluk ozet (bildirim; penceresi de bu periyottur).
+    # Ayna ve ozet periyotlari gunluk repo kontrolunden bagimsizdir.
     daily_jobs_interval_hours: int = 24  # gunluk ozet periyodu (geriye uyum icin ad korundu)
     mirror_sync_interval_hours: int = 24
-    hat_b_interval_hours: int = 6
     # V3 R2: ek branch/tag taramasi. Varsayilan KAPALI (hicbir ek GitHub cagrisi yok).
     #   EXTRA_REFS_BRANCH_PATTERNS="release/*,production"   EXTRA_REFS_LAST_TAGS=3
     extra_refs_branch_patterns: str = ""
     extra_refs_last_tags: int = 0
     extra_refs_max_per_repo: int = 10
-    extra_refs_check_interval_minutes: int = 60
     # V3 R7: uctan uca canary periyodu (saat).
     canary_interval_hours: int = 24
     # master_prompt.md 3.3/4.6: taze olmayan DB hicbir bulguyu kapatamaz.

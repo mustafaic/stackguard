@@ -219,3 +219,84 @@ def test_sync_writes_rows_for_lockfileless_manifest_and_closes_them_when_lockfil
         sync_manifest_dependencies(s, "https://api.github.com", _Auth(), repo, DEFAULT_REF, run.id, tree2, ["package-lock.json"], {}, False, _client({}))
         s.commit()
         assert s.query(ManifestDependency).filter_by(is_current=True).count() == 0
+
+
+def test_daily_cycle_one_slot_no_change_and_manual_update(engine, monkeypatch):
+    import datetime as dt
+
+    from core.db import init_engine
+    from core.models import SystemHeartbeat
+    from core.repo_scan_policy import SCHEDULED_CHECK_BEAT
+    from orchestrator import main as scheduler
+
+    init_engine(DATABASE_URL)
+    slot = dt.datetime(2026, 12, 14, 0, tzinfo=dt.timezone.utc)
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM system_heartbeats WHERE component IN ('repo_scan_cycle','hat_b','poll_loop')"))
+        conn.execute(text("DELETE FROM settings WHERE key='repo_scan_policy'"))
+        conn.execute(text("DELETE FROM component_snapshots"))
+    calls = []
+    monkeypatch.setattr(scheduler, "_process_onboarding_requests", lambda: None)
+    monkeypatch.setattr(scheduler, "_auth", object())
+    monkeypatch.setattr(scheduler, "_github_base_url", lambda session: "unused")
+    monkeypatch.setattr(scheduler, "poll_head_shas", lambda url, auth, repos: calls.append(len(repos)) or {1: "same"})
+    with sessionmaker(bind=engine)() as db:
+        db.add(Repository(github_repo_id=1, full_name="sample/one", owner="sample", name="one",
+                          default_branch="main", visibility="private", last_seen_sha="same"))
+        db.commit()
+        scheduler._poll_tick(slot - dt.timedelta(seconds=1))
+        assert not calls and db.query(ScanRun).count() == 0
+        scheduler._run_hat_b_full_match()
+        assert db.query(ScanRun).one().details["trigger_reason"] == "database_update"
+        assert db.get(SystemHeartbeat, SCHEDULED_CHECK_BEAT) is None
+        scheduler._poll_tick(slot)
+        scheduler._poll_tick(slot + dt.timedelta(minutes=55))
+        scheduler._poll_tick(slot + dt.timedelta(hours=6))
+        assert calls == [1] and db.query(ScanRun).count() == 2
+        run = db.query(ScanRun).order_by(ScanRun.id.desc()).first()
+        assert run.status == "success" and run.details["trigger_reason"] == "scheduled"
+        assert run.details["queued"] == 0 and run.details["repos_eligible"] == 1 and run.details["empty_inventory"]
+        assert db.get(SystemHeartbeat, SCHEDULED_CHECK_BEAT).last_success_at == slot
+        monkeypatch.setattr(scheduler, "_auth", None)
+        scheduler._poll_tick(slot + dt.timedelta(days=1))
+        scheduler._poll_tick(slot + dt.timedelta(days=1, minutes=1))
+        assert db.query(ScanRun).count() == 3
+        failed = db.query(ScanRun).order_by(ScanRun.id.desc()).first()
+        assert failed.status == "partial" and failed.details["check_errors"] == ["github_app"]
+        db.execute(text("DELETE FROM system_heartbeats WHERE component IN ('repo_scan_cycle','hat_b','poll_loop')"))
+        db.commit()
+
+
+def test_combined_cycle_links_manifest_events_and_survives_engine_failure(engine, tmp_path, monkeypatch):
+    from core.models import FindingEvent
+    from orchestrator import main as scheduler
+
+    _write_db(tmp_path, "npm", [_advisory("GHSA-example", "fixture", "0", "2.0.0")])
+    monkeypatch.setattr(scheduler.settings, "db_cache_dir", str(tmp_path))
+    monkeypatch.setattr(scheduler, "is_advisory_data_fresh", lambda session, age, ecos: "npm" in ecos)
+    with sessionmaker(bind=engine)() as db:
+        db.execute(text("DELETE FROM component_snapshots"))
+        _dep(db, "fixture", "^1.0.0")
+        for idx, excluded, active in [(2, True, True), (3, False, False)]:
+            db.add(Repository(github_repo_id=idx, full_name=f"sample/{idx}", owner="sample", name=str(idx),
+                              default_branch="main", visibility="private", scan_excluded=excluded, is_active=active))
+            _dep(db, "fixture", "^1.0.0", repo_id=idx)
+        db.flush()
+        info = {"trigger_reason": "scheduled"}
+        run = scheduler._full_match(db, info)
+        assert run.status == "success" and run.details["created"] == 1
+        assert db.query(ScanRun).count() == 1 and db.query(FindingEvent).one().scan_run_id == run.id
+        assert [e["created"] for e in run.details["engines"]] == [0, 1]
+        repeated = scheduler._full_match(db, info)
+        assert all(repeated.details[k] == 0 for k in ("created", "resolved", "reopened"))
+        monkeypatch.setattr(scheduler, "is_advisory_data_fresh", lambda *args: False)
+        stale = scheduler._full_match(db, info)
+        assert stale.status == "needs_review" and stale.details["resolved"] == 0
+
+        def fail(*args, **kwargs):
+            raise RuntimeError("offline engine fault")
+
+        monkeypatch.setattr(scheduler, "run_manifest_match", fail)
+        partial = scheduler._full_match(db, info)
+        assert partial.status == "partial" and partial.details["engines"][1]["status"] == "failed"
+        assert db.query(ScanRun).count() == 4

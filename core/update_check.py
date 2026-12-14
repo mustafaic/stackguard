@@ -7,7 +7,7 @@ Trivy / Grype) veritabanlarini indirir, her kaynak icin sonucu yazar:
   updated : yeni veri indirildi (icerik ozeti oncekinden farkli)
   current : zaten guncel (ayni icerik / Trivy-Grype "guncel, indirme atlandi")
   failed  : indirilemedi (hata metniyle)
-OSV verisi degistiyse repolar yeni veriyle hemen yeniden eslestirilir (normalde 6 saatte bir). Panel sonucu
+OSV verisi degistiyse repolar yeni veriyle hemen yeniden eslestirilir. Panel sonucu
 Sistem sagligi sayfasinda ve kose bildirimiyle gosterir.
 
 Durum: pending (istendi) -> running (calisiyor) -> done. Orchestrator yeniden baslarsa yarim kalan istek

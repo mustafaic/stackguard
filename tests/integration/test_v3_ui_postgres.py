@@ -235,3 +235,53 @@ def test_language_switch_renders_english_and_turkish_stays_default(engine):
     evil = client.post("/lang", data={"lang": "tr", "next": "https://evil.example/", "csrf_token": token}, follow_redirects=False)
     assert evil.headers["location"] == "/"
     assert '<html lang="tr">' in client.get("/findings").text
+
+
+def test_old_pair_one_history_entry_and_only_net_events(engine):
+    from app.scan_history import list_runs
+
+    with sessionmaker(bind=engine)() as db:
+        a = ScanRun(run_type="daily_match", scanner_name="osv-scanner", status="success",
+                    details={"created": 0, "resolved": 2, "reopened": 0})
+        b = ScanRun(run_type="daily_match", scanner_name="manifest-range", status="needs_review",
+                    details={"created": 0, "resolved": 0})
+        same, closed, reopened = [_finding(4, "GHSA-" + name, 7) for name in ("same", "closed", "reopened")]
+        db.add_all([a, b, same, closed, reopened])
+        db.flush()
+        for item, run, kind in [(same, a, "RESOLVED"), (same, b, "REOPENED"),
+                                (closed, a, "RESOLVED"), (reopened, b, "REOPENED")]:
+            db.add(FindingEvent(finding_id=item.id, scan_run_id=run.id, event_type=kind))
+        urls = [f"/scan-history/{run.id}" for run in (a, b)]
+        db.commit()
+        rows, total, page = list_runs(db, "repo", page=2, page_size=1, status="needs_review")
+        assert total == 1 and page == 1 and rows[0]["resolved"] == rows[0]["reopened"] == 1
+        assert list_runs(db, status="success")[1] == 0
+        assert db.query(ScanRun).count() == 2 and a.status == "success"
+    client = _login_client(engine)
+    for url in urls:
+        page = client.get(url).text
+        assert "GHSA-closed" in page and "GHSA-reopened" in page and "GHSA-same" not in page
+        assert "net değişime dahil edilmedi" in page
+
+
+def test_scan_diagnostics_allowlist_and_local_time(engine):
+    import datetime as dt
+
+    from app.diagnostic_report import render, scan_summary
+
+    with sessionmaker(bind=engine)() as db:
+        start = dt.datetime(2026, 12, 14, tzinfo=dt.timezone.utc)
+        run = ScanRun(run_type="daily_match", scanner_name="repo-cycle", status="success", started_at=start,
+                      details={"trigger_reason": "scheduled", "queued": 3, "token": "PRIVATE_VALUE"})
+        other = ScanRun(run_type="secret_scan", status="failed", started_at=start, error="PRIVATE_VALUE",
+                        details={"trigger_reason": "PRIVATE_VALUE"})
+        db.add_all([run, other])
+        db.flush()
+        report = {"generated_at": start.isoformat(), "since": start.isoformat(), "events": []}
+        scan_summary(db, report)
+        assert report["scans"]["total"] == 2
+        assert report["scans"][str(run.id)]["started_local"].endswith("03:00:00+03:00")
+        assert report["scans"][str(other.id)]["trigger"] == "legacy"
+        for fmt in ("txt", "json", "csv"):
+            exported = render(report, fmt)
+            assert "scheduled" in exported and "PRIVATE_VALUE" not in exported

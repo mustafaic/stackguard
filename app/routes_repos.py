@@ -43,7 +43,6 @@ from core.models import (
     ScanTrigger, SystemHeartbeat, User,
 )
 from core.repo_scan_policy import SCHEDULED_CHECK_BEAT, effective_repo_scan_policy, next_scheduled_check
-from core.schedule import effective_scan_schedule
 from core.settings_store import DEFAULT_VIEWER_TRIGGER, VIEWER_TRIGGER_KEY, get_setting
 
 LOG = logging.getLogger(__name__)
@@ -169,13 +168,9 @@ def _scan_policy_summary(db: DbSession, now: dt.datetime) -> dict:
     policy = effective_repo_scan_policy(db)
     beat = db.get(SystemHeartbeat, SCHEDULED_CHECK_BEAT)
     last = beat.last_success_at if beat is not None else None
-    hour = policy.get("hour_utc")
     return {
-        "mode": policy["mode"],
-        "interval_hours": policy["interval_hours"],
-        "hour_local": None if hour is None else f"{utc_hour_to_local(hour):02d}:00",
+        "hour_local": f"{utc_hour_to_local(policy['hour_utc']):02d}:00",
         "next": next_scheduled_check(policy, last, now),
-        "poll_hours": effective_scan_schedule(db, _settings)["repo_poll_interval_minutes"].hours,
     }
 
 

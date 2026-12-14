@@ -393,7 +393,7 @@ def test_schedule_selects_window_pair_and_scan_scope(session):
     session.commit()
     admin = _client(session)
     page = admin.get("/schedule").text
-    assert '<select class="input-sm" name="hat_b_interval_hours"' in page and 'action="/settings/repo-scan-policy"' in page
+    assert '<select class="input-sm" name="hat_b_interval_hours"' not in page and 'action="/settings/repo-scan-policy"' in page
     assert 'id="scan-scope"' in page and "acme/api" in page and "app-01" in page
     token = _csrf(admin, "/schedule")
     ok = admin.post("/settings/host-schedule", data={"csrf_token": token, "min_interval_hours": "12",
@@ -418,7 +418,7 @@ def test_schedule_selects_window_pair_and_scan_scope(session):
 
 # --- 3.1 (2026-12-08): GitHub App olmadan PAT repolari da duzenli kontrol edilir ------------------------------
 
-def test_pat_repos_are_polled_without_a_github_app_and_count_as_checked(session, monkeypatch):
+def test_pat_repos_are_polled_without_a_github_app_and_count_as_checked(session):
     from core.db import init_engine
     from core.models import Job, RepoCredential, ScanTrigger
     from orchestrator import main as orchestrator_main
@@ -432,12 +432,9 @@ def test_pat_repos_are_polled_without_a_github_app_and_count_as_checked(session,
     session.flush()
     session.add_all([RepoCredential(github_repo_id=i, encrypted_token="x", added_by_user_id=1) for i in (881, 882)])
     session.commit()
-    monkeypatch.setattr(orchestrator_main, "_last_pat_poll", None)
-    monkeypatch.setattr(orchestrator_main, "_poll_interval_seconds", lambda: 60.0)
     try:
-        assert orchestrator_main._poll_pat_repos(now_monotonic=1000.0) == 1, "yalniz token'li ve haric olmayan repo"
-        assert orchestrator_main._poll_pat_repos(now_monotonic=1060.0) == 0, "15 dakika dolmadan tekrar yok"
-        assert orchestrator_main._poll_pat_repos(now_monotonic=1901.0) == 1
+        assert orchestrator_main._poll_pat_repos(session) == 1, "yalniz token'li ve haric olmayan repo"
+        session.commit()
         session.expire_all()
         assert set(session.execute(select(ScanTrigger.repo_id, ScanTrigger.source)
                                    .where(ScanTrigger.repo_id.in_(ids))).all()) == {(881, "poll")}

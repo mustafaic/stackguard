@@ -348,7 +348,9 @@ def deployed_after_onboarding(session: Session, digest: str) -> bool:
 def match_image(session: Session, cfg: ImageCfg, img: Image, db: DbInfo, run_job: Any = run_worker_job) -> MatchOutcome:
     run = ScanRun(
         run_type="image_scan", repo_id=None, status="failed", scanner_name="trivy", advisory_db_as_of=db.updated_at,
-        details={"digest": img.digest, "db_version": db.version}, started_at=_now(),
+        details={"digest": img.digest, "db_version": db.version,
+                 "trigger_reason": "initial" if img.last_matched_at is None else
+                 ("database_update" if img.last_match_db_as_of != db.updated_at else "scheduled")}, started_at=_now(),
     )
     session.add(run)
     session.flush()

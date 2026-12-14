@@ -9,7 +9,7 @@ from starlette.requests import Request
 
 from app.auth_service import record_audit
 from app.csrf import require_csrf
-from app.diagnostic_report import TYPES, health_summary, render
+from app.diagnostic_report import TYPES, health_summary, render, scan_summary
 from app.deps import get_db, render_page, require_admin, require_user
 from app.health_queries import build_health
 from app.i18n import gettext as _
@@ -82,6 +82,7 @@ def download_logs(hours: int = Form(24), fmt: str = Form("json"), db: DbSession 
         report = diagnostics.snapshot(hours)
     except diagnostics.UNAVAILABLE:
         raise HTTPException(503, detail="diagnostics_unavailable") from None
+    scan_summary(db, report)
     report["health"] = health_summary(build_health(db, _settings))
     record_audit(db, user, "diagnostics_exported", "system", "diagnostics",
                  {"hours": hours, "format": fmt, "count": report["total"]})

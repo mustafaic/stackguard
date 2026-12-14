@@ -132,8 +132,8 @@
 {#- Repo tarama politikasi (core/repo_scan_policy.py): yeni commit'ler ne zaman taranir -- repo nasil eklenirse
     eklensin ayni. -#}
 <p class="hint" id="scan-policy-line">
-  {{ _("Commit kontrolü") }} · {{ (scan_policy.interval_hours if scan_policy.mode == "scheduled" else scan_policy.poll_hours) | every }}
-  {% if scan_policy.mode == "scheduled" and scan_policy.next %} · {{ _("Sonraki kontrol:") }} {{ scan_policy.next | when }}{% endif %}
+  {{ _("Commit kontrolü") }} · {{ 24 | every }} · {{ scan_policy.hour_local }} ({{ tz_label() }})
+  {% if scan_policy.next %} · {{ _("Sonraki kontrol:") }} {{ scan_policy.next | when }}{% endif %}
   · <a href="/schedule#repo-policy">{{ _("Tarama planı") }}</a>
 </p>
 <div id="repo-list">

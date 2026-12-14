@@ -49,22 +49,16 @@ DEFAULT_HOST_SCHEDULE: dict[str, Any] = {"min_interval_hours": None, "default_wi
 # TUTULMAZ (bkz. core/backup_crypto.py, Teams webhook ile AYNI desen).
 DEFAULT_NETBOX: dict[str, Any] = {"base_url": "", "api_key_encrypted": None}
 DEFAULT_GITHUB: dict[str, Any] = {"api_base_url": ""}
-# Yeni alanlar (2026-12-06, "Tarama plani" sayfasi): repo_poll_interval_minutes, hat_b_interval_hours,
-# mirror_sync_interval_hours. Etkin deger cozumlemesi: core/schedule.py.
 DEFAULT_SCAN_SCHEDULE: dict[str, Any] = {
     "image_cycle_interval_hours": None, "advisory_db_sync_interval_hours": None,
-    "repo_poll_interval_minutes": None, "hat_b_interval_hours": None, "mirror_sync_interval_hours": None,
+    "mirror_sync_interval_hours": None,
 }
 DEFAULT_DIGEST_SCHEDULE: dict[str, Any] = {"interval_hours": None, "send_hour_utc": None}
 # Repo tarama politikasi (2026-12-11 kullanici istegi: "her commit'te taramaya gerek yok ya da bir ayar olsun").
 # Nasil eklendigine bakmadan (GitHub App, baglanti, eski tekil token) TUM repolara ayni kural uygulanir.
-#   mode           : "scheduled" = belirli aralikla (varsayilan gunde bir) yalniz yeni commit'i olan repolar taranir |
-#                    "on_commit" = yeni commit `repo_poll_interval_minutes` araliginda kontrol edilip hemen taranir.
-#   interval_hours : "scheduled" modunda kontrol araligi.
-#   hour_utc       : None = araligi dolunca; sayi = o saatte (UTC saklanir, panelde Turkiye saati).
-# Yeni yayimlanan aciklar kod degismeden de "Tum repolari yeniden eslestirme" (Hat B) ile bulunur.
+# Gunluk ortak kontrol saati UTC saklanir. 00 UTC = 03 Europe/Istanbul.
 REPO_SCAN_POLICY_KEY = "repo_scan_policy"
-DEFAULT_REPO_SCAN_POLICY: dict[str, Any] = {"mode": "scheduled", "interval_hours": 24, "hour_utc": None}
+DEFAULT_REPO_SCAN_POLICY: dict[str, Any] = {"mode": "scheduled", "interval_hours": 24, "hour_utc": 0}
 
 # events: e-posta kanalinda hangi olaylarin gonderilecegi (Teams'teki olay setiyle ayni). Kayitli
 # deger yoksa/anahtar eksikse olay ACIK sayilir -- 2026-12-06 oncesi davranis korunur.

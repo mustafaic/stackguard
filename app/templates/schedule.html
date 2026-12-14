@@ -27,7 +27,7 @@
   <td>
     {% if not j.enabled %}<span class="badge badge-neutral">{{ _("Kapalı") }}</span>
     {% elif editable and j.editable %}{{ freq_select(j) }}
-    {% elif j.key == "repo_scan_policy" %}<a href="#repo-policy">{{ j.hours | every }}{% if editable %} · {{ _("Düzenle") }}{% endif %}</a>
+    {% elif j.key == "repo_scan_policy" %}<a href="#repo-policy">{{ j.hours | every }} · {{ '%02d:00' | format(repo_policy_hour_local) }}{% if editable %} · {{ _("Düzenle") }}{% endif %}</a>
     {% else %}{{ j.hours | every }}{% endif %}
   </td>
   <td>{% if j.last %}<span title="{{ j.last | relative }}">{{ j.last | when }}</span>{% else %}<span class="muted" title="{{ _('henüz çalışmadı') }}">—</span>{% endif %}</td>
@@ -90,43 +90,26 @@
   {% endif %}
 </div>
 
-{#- ---- Repo tarama politikasi (core/repo_scan_policy.py, 2026-12-11): yeni commit'ler ne zaman taranir. Repo
-    nasil eklenirse eklensin (GitHub App, GitHub baglantisi, tekil token) AYNI kural; SCA + secret birlikte. ---- -#}
-{% set rp = repo_policy %}
 <div class="card" id="repo-policy">
   <h2>{{ _("Repo tarama politikası") }}</h2>
+  <p>{{ _("Yeni commit’ler kontrol edilir ve mevcut bağımlılıklar güncel zafiyet verisiyle eşleştirilir.") }}</p>
   {% if is_admin %}
   <form data-guard method="post" action="/settings/repo-scan-policy" class="policy-form"
         data-confirm="{{ _('Repo tarama politikası değiştirilsin mi?') }}"
-        data-confirm-body="{{ _('Her commit\'te taramak yeni açıkları en hızlı gösterir ama çok commit alan repolarda sunucuya ve GitHub API limitine yük bindirir.') }}"
         data-confirm-label="{{ _('Kaydet') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <fieldset class="checkbox-list">
-      <legend>{{ _("Yeni commit'ler ne zaman taransın?") }}</legend>
-      <label class="checkbox-row"><input type="radio" name="mode" value="scheduled"{% if rp.mode == "scheduled" %} checked{% endif %}> {{ _("Belirli aralıklarla (önerilen)") }}</label>
-      <label class="checkbox-row"><input type="radio" name="mode" value="on_commit"{% if rp.mode == "on_commit" %} checked{% endif %}> {{ _("Her yeni commit’te") }}</label>
-    </fieldset>
     <div class="inline-fields policy-scheduled">
-      <div class="field">
-        <label for="interval_hours">{{ _("Kontrol sıklığı") }}</label>
-        <select class="input-sm" id="interval_hours" name="interval_hours">
-          {% for v in repo_policy_choices %}<option value="{{ '%g' | format(v) }}"{% if rp.interval_hours == v %} selected{% endif %}>{{ v | every }}</option>{% endfor %}
-        </select>
-      </div>
       <div class="field" id="policy-time">
         <label for="policy-hour">{{ _("Saat (%(tz)s)", tz=tz_label()) }}</label>
         <select class="input-sm" id="policy-hour" name="hour">
-          <option value=""{% if repo_policy_hour_local is none %} selected{% endif %}>{{ _("Herhangi bir saat") }}</option>
           {% for h in range(24) %}<option value="{{ h }}"{% if repo_policy_hour_local == h %} selected{% endif %}>{{ '%02d:00' | format(h) }}</option>{% endfor %}
         </select>
       </div>
       <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
     </div>
-    <p class="form-actions policy-on-commit"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></p>
   </form>
   {% else %}
-  <p>{% if rp.mode == "scheduled" %}{{ _("Yeni commit'ler %(every)s kontrol edilir; değişen repolar o kontrolde taranır.", every=rp.interval_hours | every) }}{% if repo_policy_hour_local is not none %} {{ _("Kontrol saati: %(h)s (%(tz)s).", h='%02d:00' | format(repo_policy_hour_local), tz=tz_label()) }}{% endif %}
-    {% else %}{{ _("Yeni commit'ler her kontrolde aranır ve bulunan hemen taranır.") }}{% endif %}</p>
+  <p>{{ _("Kontrol saati: %(h)s (%(tz)s).", h='%02d:00' | format(repo_policy_hour_local), tz=tz_label()) }}</p>
   {% endif %}
   <p class="hint">{{ _("İlk tarama ve elle başlatılan taramalar beklemez.") }}</p>
 </div>

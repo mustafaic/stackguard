@@ -113,38 +113,25 @@ def test_admin_scan_schedule_cards_merge_and_validate(session):
     page = admin.get("/schedule").text
     assert "/settings/scan-schedule" in page and 'id="plan-edit"' in page
     token = _csrf(admin, "/schedule")
-    # Yeni commit kontrol araligi yalniz "her commit'te tara" politikasinda plan tablosunda secilir.
-    assert '<select class="input-sm" name="repo_poll_interval_minutes"' not in page
-    assert admin.post("/settings/repo-scan-policy", data={"csrf_token": token, "mode": "on_commit"}).status_code == 200
-    assert '<select class="input-sm" name="repo_poll_interval_minutes"' in admin.get("/schedule").text
-    ok = admin.post("/settings/scan-schedule", data={"csrf_token": token, "repo_poll_interval_minutes": "5",
-                                                     "hat_b_interval_hours": "12"})
-    assert ok.status_code == 200 and "Tarama periyotları kaydedildi." in ok.text and "5 dakikada bir" in ok.text
-    # Baska kart yalniz kendi alanlarini gonderir: repo alanlari korunur.
-    admin.post("/settings/scan-schedule", data={"csrf_token": token, "image_cycle_interval_hours": "24",
-                                                "mirror_sync_interval_hours": "", "advisory_db_sync_interval_hours": ""})
+    assert 'name="hat_b_interval_hours"' not in page and 'name="repo_poll_interval_minutes"' not in page
+    assert 'id="policy-hour"' in page and 'value="3" selected>03:00' in page
+    assert admin.post("/settings/scan-schedule", data={"csrf_token": token, "hat_b_interval_hours": "6"}).status_code == 400
+    ok = admin.post("/settings/scan-schedule", data={"csrf_token": token, "mirror_sync_interval_hours": "12"})
+    assert ok.status_code == 200 and "Tarama periyotları kaydedildi." in ok.text
+    admin.post("/settings/scan-schedule", data={"csrf_token": token, "image_cycle_interval_hours": "24"})
     stored = _setting(session, "scan_schedule")
-    assert stored["repo_poll_interval_minutes"] == 5 and stored["hat_b_interval_hours"] == 12
-    assert stored["image_cycle_interval_hours"] == 24 and stored["mirror_sync_interval_hours"] is None
-    bad = admin.post("/settings/scan-schedule", data={"csrf_token": token, "repo_poll_interval_minutes": "0"})
-    assert bad.status_code == 400 and "1-60 dakika" in bad.text
-    assert _setting(session, "scan_schedule")["repo_poll_interval_minutes"] == 5
-
-    # Orchestrator ayni degerleri bir sonraki turda okur (yeniden baslatma gerekmez).
+    assert stored["image_cycle_interval_hours"] == 24 and stored["mirror_sync_interval_hours"] == 12
+    bad = admin.post("/settings/scan-schedule", data={"csrf_token": token, "mirror_sync_interval_hours": "0"})
+    assert bad.status_code == 400 and "1-336 saat" in bad.text
     from orchestrator import main as orchestrator_main
 
-    assert orchestrator_main._hat_b_interval_hours(session) == 12
-    assert orchestrator_main._image_cycle_interval_hours(session) == 24
-    assert orchestrator_main._mirror_sync_interval_hours(session) == orchestrator_main.settings.mirror_sync_interval_hours
-    assert orchestrator_main._poll_interval_seconds() == 300
-
-    # "Varsayılan" boş değer gönderir. Gönderilmeyen diğer sıklıklar korunmalı.
-    reset = admin.post("/settings/scan-schedule", data={"csrf_token": token, "hat_b_interval_hours": ""})
+    assert orchestrator_main._mirror_sync_interval_hours(session) == 12
+    reset = admin.post("/settings/scan-schedule", data={"csrf_token": token, "mirror_sync_interval_hours": ""})
     assert reset.status_code == 200
     stored = _setting(session, "scan_schedule")
-    assert stored["hat_b_interval_hours"] is None
-    assert stored["repo_poll_interval_minutes"] == 5 and stored["image_cycle_interval_hours"] == 24
-    assert orchestrator_main._hat_b_interval_hours(session) == orchestrator_main.settings.hat_b_interval_hours
+    assert stored["mirror_sync_interval_hours"] is None and stored["image_cycle_interval_hours"] == 24
+    assert orchestrator_main._mirror_sync_interval_hours(session) == orchestrator_main.settings.mirror_sync_interval_hours
+    assert orchestrator_main._image_cycle_interval_hours(session) == 24
 
 
 def test_notification_events_and_digest_hour_in_turkey_time(session, monkeypatch):
@@ -185,30 +172,18 @@ def test_channel_marked_on_but_unable_to_send_is_explained(session):
 
 
 def test_repo_scan_policy_saved_in_utc_and_read_by_orchestrator(session):
-    """Repo tarama politikasi (2026-12-11): saat Turkiye saatiyle secilir, UTC saklanir; saat yalniz gunde bir ya da
-    daha seyrek kontrolde gecerlidir; orchestrator ayni cozumlemeyi kullanir."""
-    import datetime as dt
-
-    from core.repo_scan_policy import effective_repo_scan_policy, scheduled_check_due
+    from core.repo_scan_policy import effective_repo_scan_policy
 
     admin = _client(session)
     token = _csrf(admin, "/schedule")
-    r = admin.post("/settings/repo-scan-policy", data={"csrf_token": token, "mode": "scheduled",
-                                                        "interval_hours": "48", "hour": "3"})
-    assert r.status_code == 200 and "Repo tarama politikası kaydedildi." in r.text and "2 günde bir" in r.text
-    assert _setting(session, "repo_scan_policy") == {"mode": "scheduled", "interval_hours": 48.0, "hour_utc": 0}
-    policy = effective_repo_scan_policy(session)
-    last = dt.datetime(2026, 12, 1, 0, 5, tzinfo=dt.timezone.utc)
-    assert not scheduled_check_due(policy, last, dt.datetime(2026, 12, 2, 0, 30, tzinfo=dt.timezone.utc))
-    assert scheduled_check_due(policy, last, dt.datetime(2026, 12, 3, 0, 1, tzinfo=dt.timezone.utc))
-    assert not scheduled_check_due(policy, last, dt.datetime(2026, 12, 3, 5, 0, tzinfo=dt.timezone.utc)), "yalniz o saatte"
-    # 6 saatte bir + saat secimi: saat yok sayilir (aksi halde gunde bire inerdi).
-    admin.post("/settings/repo-scan-policy", data={"csrf_token": token, "mode": "scheduled", "interval_hours": "6",
-                                                   "hour": "3"})
-    assert _setting(session, "repo_scan_policy") == {"mode": "scheduled", "interval_hours": 6.0, "hour_utc": None}
-    for bad in ({"mode": "sometimes"}, {"mode": "scheduled", "interval_hours": "0"},
-                {"mode": "scheduled", "interval_hours": "24", "hour": "24"}):
+    for hour, utc in ((3, 0), (1, 22)):
+        r = admin.post("/settings/repo-scan-policy", data={"csrf_token": token, "hour": str(hour)})
+        assert r.status_code == 200 and "Repo tarama politikası kaydedildi." in r.text
+        assert f'value="{hour}" selected>{hour:02d}:00' in r.text
+        assert _setting(session, "repo_scan_policy") == {"mode": "scheduled", "interval_hours": 24, "hour_utc": utc}
+        assert effective_repo_scan_policy(session)["hour_utc"] == utc
+    for bad in ({"mode": "on_commit"}, {"hour": "3", "interval_hours": "6"}, {"hour": "24"}, {"hour": ""}):
         assert admin.post("/settings/repo-scan-policy", data={"csrf_token": token, **bad}).status_code == 400, bad
-    assert _setting(session, "repo_scan_policy")["interval_hours"] == 6.0
+    assert _setting(session, "repo_scan_policy")["hour_utc"] == 22
     audit = session.execute(text("SELECT count(*) FROM audit_log WHERE action = 'settings_repo_scan_policy_updated'")).scalar()
     assert audit == 2

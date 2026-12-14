@@ -2095,5 +2095,22 @@
  "Seçilen kayıtların silinmesini onaylıyorum.": "I confirm deletion of the selected records.",
  "Sorumlu": "Owner",
  "Adı olmayan imajları seçimden çıkarın.": "Deselect images without a name.",
- "Atamalar ve repoya özel tokenlar da silinir. Otomatik keşif repoları tekrar ekleyebilir.": "Assignments and repository-specific tokens will also be deleted. Automatic discovery may add the repositories again."
+ "Atamalar ve repoya özel tokenlar da silinir. Otomatik keşif repoları tekrar ekleyebilir.": "Assignments and repository-specific tokens will also be deleted. Automatic discovery may add the repositories again.",
+ "Zamanlanmış": "Scheduled",
+ "Manuel": "Manual",
+ "İlk tarama": "Initial scan",
+ "Veritabanı güncellemesi": "Database update",
+ "Eski kayıt": "Legacy record",
+ "Başlatma nedeni": "Trigger",
+ "Değişiklik kontrolü ve yeniden eşleştirme": "Change check and dependency rematch",
+ "Yeni commit’ler kontrol edilir ve mevcut bağımlılıklar güncel zafiyet verisiyle eşleştirilir.": "Checks for new commits and matches existing dependencies against the latest vulnerability data.",
+ "Eşleştirilecek bağımlılık yok": "No dependencies to match",
+ "Bulgu değişikliği yok": "No finding changes",
+ "Kontrol için sıraya alınan repo sayısı %(n)s": "Repositories queued for checking · %(n)s",
+ "Plandaki repo sayısı %(n)s": "Repositories in scope · %(n)s",
+ "Bu sonuç mevcut bağımlılıklara aittir. Sıradaki repoların yeni taramaları tamamlandıkça geçmişe eklenir.": "This result covers the existing inventory. Scans for queued repositories appear in the history as they finish.",
+ "Bazı kaynaklarda commit kontrolü tamamlanamadı.": "Commit checks did not complete for some sources.",
+ "Zafiyet verisi güncel değil. Otomatik kapatma yapılmadı.": "Vulnerability data is stale. Automatic closure was skipped.",
+ "Eski taramada iki motor %(n)s bulgunun durumunu karşılıklı değiştirdi. Bu bulgular net değişime dahil edilmedi.": "The engines reversed each other’s changes to %(n)s findings in this older scan. These findings are excluded from the net totals.",
+ "Günlük repo kontrolü": "Daily repository check"
 }
