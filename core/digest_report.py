@@ -14,6 +14,8 @@ telefon) acilir, satirlar filtrelenip siralanabilir, aciliyet renkle gosterilebi
 Kurallar (eski .md ile ayni):
   * Satirlar ozet sayilariyla AYNI listeden gelir (`digest_counts(...)["items"]`, core/digest.py): "Acik bulgular"
     satir sayisi = ozetteki "Hala acik" toplami; ayni zafiyetin GHSA / PYSEC / CVE kayitlari tek satir.
+  * Yonetici / genel ozette ("Acik bulgular" ve "Kapananlar") her satirin SORUMLUSU ve e-postasi yazilir (admin kimi
+    uyaracagini bilsin; sorumlusuz kaynak "atanmamis"). Kaynak sahibine giden kapsamli ozette bu sutunlar yoktur.
   * IP adresi / SSH bilgisi YAZILMAZ. Hucre metni taranan sistemlerden gelir (GUVENILMEZ): kontrol karakterleri
     temizlenir, "=", "+", "-", "@" ile baslayan metin formul degil METIN olarak yazilir (formul enjeksiyonu)."""
 
@@ -32,8 +34,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from core.digest import (
-    CATEGORY_LABELS, DUE_SOON_DAYS, PATCH_AVAILABLE, DigestItem, _aware, _scope_line, _tz, failed_host_scans,
-    failed_repo_scans, fmt_time, scanned_sources, source_names, totals, tz_label, urgency_key,
+    CATEGORY_LABELS, DUE_SOON_DAYS, PATCH_AVAILABLE, UNASSIGNED, DigestItem, _aware, _scope_line, _tz,
+    failed_host_scans, failed_repo_scans, fmt_time, owner_list, owner_text, owner_tracking, scanned_sources,
+    source_names, totals, tz_label, urgency_key,
 )
 from core.access import AccessScope, FULL_ACCESS
 from core.models import Host, HostScan, ImageInstance, Repository, ScanRun
@@ -156,6 +159,17 @@ def _urgency(item: DigestItem) -> str:
 
 def _note(item: DigestItem) -> str:
     return ", ".join(m for m, on in ((STATUS_NEW, item.new), (STATUS_FIX, item.fix_published)) if on)
+
+
+_LABEL_KEY = {label: key for key, label in CATEGORY_LABELS.items()}
+
+
+def _owner_cells(counts: Dict[str, Any], category: str, item: DigestItem) -> tuple[str, str]:
+    """(sorumlu adlari | "atanmamış", sorumlu e-postalari) -- Excel hucreleri."""
+    key = _LABEL_KEY[category]
+    names = owner_text(counts, key, item.source) or UNASSIGNED
+    emails = ", ".join(dict.fromkeys(o.email for o in owner_list(counts, key, item.source) if o.email))
+    return names, emails or "-"
 
 
 # ---- kaynak adlari ------------------------------------------------------------------------------------------
@@ -293,6 +307,8 @@ def _summary_sheet(ws: Worksheet, counts: Dict[str, Any], tz_name: str, panel_ur
         "• Açık bulgular: kapanmamış her açık bir satırdır; en acil olan en üsttedir.",
         "   Kırmızı satır = hedef kapanma süresi geçmiş, turuncu = süre "
         f"{DUE_SOON_DAYS} gün içinde doluyor.",
+        *(("• Sorumlu / Sorumlu e-posta (sağdaki sütunlar): kaynağın sorumlusu; sarı \"atanmamış\" = uyarılacak kişi yok.",)
+          if owner_tracking(counts) else ()),
         "• Kapananlar: dönem içinde, son başarılı taramada artık görünmediği için kapanan açıklar.",
         "• Kapsam: hangi kaynak ne zaman tarandı, taranamayanlar ve taramadan çıkarılanlar.",
         "• Sütun başlıklarındaki filtre oklarıyla kaynağa, seviyeye ya da aciliyete göre süzebilirsiniz.",
@@ -308,11 +324,21 @@ def _summary_sheet(ws: Worksheet, counts: Dict[str, Any], tz_name: str, panel_ur
 _OPEN_HEADERS = ["Aciliyet", "Seviye", "Kategori", "Kaynak", "CVE / Açık", "Paket", "Kurulu sürüm",
                  "Düzeltilmiş sürüm (yama)", "CVSS", "Açık kalma (gün)", "Hedef kapanma tarihi", "İlk görülme", "Not",
                  "Konum (dosya / paket türü / kurulu paketler)", "Diğer kimlikler"]
+_OWNER_HEADERS = ["Sorumlu", "Sorumlu e-posta"]
+_OPEN_WIDTHS = [24, 18, 15, 34, 22, 22, 16, 20, 7, 9, 12, 16, 14, 36, 28]
 
 
-def _open_sheet(ws: Worksheet, rows: List[tuple], tz_name: str) -> None:
+def _with_owners(seq: Sequence[Any], owners: Optional[Sequence[Any]]) -> List[Any]:
+    """Sorumlu sutunlari SONA eklenir: mevcut sutun konumlari (E = CVE, J = acik kalma ...) degismez."""
+    return [*seq, *(owners or ())]
+
+
+def _open_sheet(ws: Worksheet, rows: List[tuple], tz_name: str, counts: Optional[Dict[str, Any]] = None) -> None:
     ws.sheet_properties.tabColor = "B91C1C"
-    _header(ws, 1, _OPEN_HEADERS)
+    track = counts is not None and owner_tracking(counts)
+    headers = _with_owners(_OPEN_HEADERS, _OWNER_HEADERS if track else None)
+    owner_col = len(_OPEN_HEADERS) + 1  # ilk sorumlu sutunu (1 tabanli)
+    _header(ws, 1, headers)
     if not rows:
         _put(ws, 2, 1, "Açık bulgu yok.")
     for n, (category, source, item) in enumerate(rows[:MAX_ROWS], start=2):
@@ -324,20 +350,29 @@ def _open_sheet(ws: Worksheet, rows: List[tuple], tz_name: str) -> None:
             (item.cvss, "0.0"), (item.days_open, "0"), (item.due, _DATE_FMT),
             (_local(item.first_seen, tz_name), _TIME_FMT), (_note(item), None), (item.where, None), (other_ids, None),
         ]
+        unowned = False
+        if track:
+            names, emails = _owner_cells(counts, category, item)
+            unowned = names == UNASSIGNED
+            values = _with_owners(values, [(names, None), (emails, None)])
+        wrap_cols = {4, 14, 15} | ({owner_col, owner_col + 1} if track else set())
         for col, (value, fmt) in enumerate(values, start=1):
             font = None
             if col == 1 and fill is not None:
                 font = _RED_FONT if item.overdue else _ORANGE_FONT
             elif col == 2 and item.critical:
                 font = Font(bold=True)
-            _put(ws, n, col, value if value != "" else None, fill=fill, fmt=fmt, border=True, font=font,
-                 wrap=col in (4, 14, 15))
+            cell_fill = fill
+            if track and col == owner_col and unowned:
+                cell_fill, font = _YELLOW_FILL, Font(bold=True)  # uyarilacak kisi yok: dikkat cek
+            _put(ws, n, col, value if value != "" else None, fill=cell_fill, fmt=fmt, border=True, font=font,
+                 wrap=col in wrap_cols)
     if len(rows) > MAX_ROWS:
         _put(ws, MAX_ROWS + 2, 1, f"… ve {len(rows) - MAX_ROWS} satır daha (panelde).", font=_MUTED_FONT)
     last = max(len(rows[:MAX_ROWS]) + 1, 2)
-    ws.auto_filter.ref = f"A1:{get_column_letter(len(_OPEN_HEADERS))}{last}"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{last}"
     ws.freeze_panes = "B2"
-    _widths(ws, [24, 18, 15, 34, 22, 22, 16, 20, 7, 9, 12, 16, 14, 36, 28])
+    _widths(ws, _with_owners(_OPEN_WIDTHS, (24, 28) if track else None))
     _print_setup(ws)
 
 
@@ -345,9 +380,12 @@ _CLOSED_HEADERS = ["Kategori", "Kaynak", "CVE / Açık", "Paket", "Sürüm", "CV
                    "Açık kaldığı süre (gün)"]
 
 
-def _closed_sheet(ws: Worksheet, rows: List[tuple], tz_name: str) -> None:
+def _closed_sheet(ws: Worksheet, rows: List[tuple], tz_name: str, counts: Optional[Dict[str, Any]] = None) -> None:
     ws.sheet_properties.tabColor = "15803D"
-    _header(ws, 1, _CLOSED_HEADERS)
+    track = counts is not None and owner_tracking(counts)
+    headers = _with_owners(_CLOSED_HEADERS, _OWNER_HEADERS if track else None)
+    owner_col = len(_CLOSED_HEADERS) + 1
+    _header(ws, 1, headers)
     if not rows:
         _put(ws, 2, 1, "Dönem içinde kapanan açık yok.")
     for n, (category, source, item) in enumerate(rows[:MAX_ROWS], start=2):
@@ -356,13 +394,19 @@ def _closed_sheet(ws: Worksheet, rows: List[tuple], tz_name: str) -> None:
         values = [(category, None), (source, None), (_ids(item)[0], None), (item.package, None), (item.version, None),
                   (item.cvss, "0.0"), (_level(item), None), (_local(first, tz_name), _TIME_FMT),
                   (_local(resolved, tz_name), _TIME_FMT), (days, "0")]
+        wrap_cols = {2}
+        if track:
+            names, emails = _owner_cells(counts, category, item)
+            values = _with_owners(values, [(names, None), (emails, None)])
+            wrap_cols |= {owner_col, owner_col + 1}
         for col, (value, fmt) in enumerate(values, start=1):
-            _put(ws, n, col, value, fmt=fmt, border=True, wrap=col == 2)
+            _put(ws, n, col, value, fmt=fmt, border=True, wrap=col in wrap_cols)
     if len(rows) > MAX_ROWS:
         _put(ws, MAX_ROWS + 2, 1, f"… ve {len(rows) - MAX_ROWS} satır daha (panelde).", font=_MUTED_FONT)
-    ws.auto_filter.ref = f"A1:{get_column_letter(len(_CLOSED_HEADERS))}{max(len(rows[:MAX_ROWS]) + 1, 2)}"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(len(rows[:MAX_ROWS]) + 1, 2)}"
     ws.freeze_panes = "A2"
-    _widths(ws, [15, 34, 22, 22, 16, 7, 18, 16, 16, 12])
+    widths = [15, 34, 22, 22, 16, 7, 18, 16, 16, 12]
+    _widths(ws, _with_owners(widths, (24, 28) if track else None))
     _print_setup(ws)
 
 
@@ -452,8 +496,8 @@ def digest_list_xlsx(session: Session, counts: Dict[str, Any], *, tz_name: str =
     wb.properties.creator = "Scanner Panel"
     wb.properties.title = "Günlük güvenlik özeti"
     _summary_sheet(wb.active, counts, tz_name, panel_url)
-    _open_sheet(wb.create_sheet(f"Açık bulgular ({len(rows['open'])})"), rows["open"], tz_name)
-    _closed_sheet(wb.create_sheet(f"Kapananlar ({len(rows['closed'])})"), rows["closed"], tz_name)
+    _open_sheet(wb.create_sheet(f"Açık bulgular ({len(rows['open'])})"), rows["open"], tz_name, counts)
+    _closed_sheet(wb.create_sheet(f"Kapananlar ({len(rows['closed'])})"), rows["closed"], tz_name, counts)
     _coverage_sheet(wb.create_sheet("Kapsam"), _scanned_sources(session, counts, images=images, servers=servers),
                     _not_scanned(session, since, images=images, servers=servers,
                                  access=counts.get("access") or FULL_ACCESS), rows["stale"], tz_name)

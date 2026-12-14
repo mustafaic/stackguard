@@ -23,7 +23,13 @@ PATCH_AVAILABLE bulgular sayilir; "yamasi yeni cikan" = pencere icinde FIX_AVAIL
 KRITIK bolumu (gecikmis, suresi dolmak uzere ya da kritik her acik bir satir: CVE - kaynak - CVSS - gecikme) ->
 Repolar / Sunucular / Docker imajlari basliklari altinda taranan HER kaynak bir satir (hala acik / yeni / kapanan)
 -> uyarilar -> panel linki. Bu metin ISIM icerir: yalniz kurum ici e-postaya gider. Teams'e (dis hizmet) giden
-metin ayridir ve yalniz sayi icerir (`build_digest(...)["teams"]`, docs/THREAT_MODEL.md madde 9)."""
+metin ayridir ve yalniz sayi icerir (`build_digest(...)["teams"]`, docs/THREAT_MODEL.md madde 9).
+
+2026-12-14 kullanici istegi (yonetici ozeti): yoneticiye / genel alicilara giden ozet TUM kaynaklari kapsar; admin
+gecikmis ya da kritik bir acik icin dogru kisiyi uyarabilsin diye her kaynagin SORUMLUSU (core/access.py
+`source_owners`) kritik listede, kaynak satirlarinda ve Excel ekinde yazilir; sorumlusu olmayan kaynak "atanmamis"
+diye isaretlenir. Kaynak sahibine giden (kapsamli) ozette sorumlu bilgisi YOKTUR: zaten kendi kaynaklari.
+Sorumlu adlari Teams metnine ASLA girmez."""
 
 from __future__ import annotations
 
@@ -36,7 +42,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from core.access import AccessScope, FULL_ACCESS
+from core.access import AccessScope, FULL_ACCESS, KIND_HOST, KIND_IMAGE, KIND_REPO, SourceOwner, source_owners
 from core.models import (
     Finding, FindingEvent, Host, HostFinding, HostFindingEvent, HostScan, Image, ImageFinding, ImageFindingEvent,
     ImageInstance, Job, RepoImageRef, Repository, ScanRun, SystemHeartbeat,
@@ -54,7 +60,6 @@ CATEGORY_LABELS = {"repos": "Repolar", "images": "Docker imajları", "servers": 
 EMAIL_CATEGORY_ORDER = ("repos", "servers", "images")  # e-posta metnindeki sira (kullanici istegi)
 CRITICAL_LIST_MAX = 50  # e-postadaki kritik listesi; fazlasi "ekteki Excel'de / panelde" notuyla kesilir
 SOURCE_LIST_MAX = 100  # kategori basina kaynak satiri; fazlasi tek satirda ozetlenir
-SOURCE_KIND = {"repos": "repo", "images": "imaj", "servers": "sunucu"}
 CATEGORY_TITLES = {"repos": "REPOLAR", "images": "DOCKER İMAJLARI", "servers": "SUNUCULAR"}  # str.upper() "İ" bilmez
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 _MODELS = {"repos": (Finding, FindingEvent), "images": (ImageFinding, ImageFindingEvent),
@@ -489,7 +494,26 @@ def digest_counts(
         known.update(source_names(session, key, missing))
         names[key] = known
     counts["names"] = names
+    if access.unrestricted:
+        counts["owners"] = _source_owner_map(session, items, counts["sources"])
     return counts
+
+
+_OWNER_KIND = {"repos": KIND_REPO, "images": KIND_IMAGE, "servers": KIND_HOST}
+
+
+def _source_owner_map(session: Session, items: Dict[str, Dict[str, List[DigestItem]]],
+                      sources: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Dict[Any, List[SourceOwner]]]:
+    """{kategori: {kaynak: [sorumlu]}} -- yalniz ozette gecen kaynaklar (taranan her kaynak + bulgusu olan). Yonetici
+    ozeti icin; sorumlusu olmayan kaynak sozlukte yoktur."""
+    out: Dict[str, Dict[Any, List[SourceOwner]]] = {}
+    for key, kind in _OWNER_KIND.items():
+        if key not in items:
+            continue
+        ids = {src["id"] for src in sources.get(key, [])}
+        ids |= {i.source for rows in items[key].values() for i in rows}
+        out[key] = source_owners(session, kind, ids)
+    return out
 
 
 # ---- metinler: e-posta govdesi (isimli) + Teams (yalniz sayi) -------------------------------------------------
@@ -648,10 +672,52 @@ class CriticalRow:
     source: str
     item: DigestItem
     packages: int = 1
+    owners: Optional[str] = None  # sorumlu(lar) | "atanmamış" | None (sahip ozeti: bilgi yok)
 
 
 def _source_name(counts: Dict[str, Any], key: str, source: Any) -> str:
     return plain((counts.get("names") or {}).get(key, {}).get(source) or source)
+
+
+UNASSIGNED = "atanmamış"
+
+
+def owner_tracking(counts: Dict[str, Any]) -> bool:
+    """Sorumlu bilgisi yalniz yonetici / genel ozette vardir (kapsamli sahip ozetinde yok)."""
+    return counts.get("owners") is not None
+
+
+def owner_list(counts: Dict[str, Any], key: str, source: Any) -> List[SourceOwner]:
+    return ((counts.get("owners") or {}).get(key) or {}).get(source) or []
+
+
+def owner_text(counts: Dict[str, Any], key: str, source: Any) -> Optional[str]:
+    """"Ali Yılmaz, Veli" | "atanmamış" | None (sorumlu bilgisi bu ozette yok). Pasif hesap "(pasif)" ile."""
+    if not owner_tracking(counts):
+        return None
+    owners = owner_list(counts, key, source)
+    if not owners:
+        return UNASSIGNED
+    return ", ".join(plain(o.label, 60) + ("" if o.active else " (pasif)") for o in owners)
+
+
+def _unowned_text(counts: Dict[str, Any]) -> Optional[str]:
+    """Acigi olup sorumlusu olmayan kaynaklar: admin kimi uyaracagini bilemez -> uyari. Yalniz e-posta (ad icerir)."""
+    if not owner_tracking(counts):
+        return None
+    names: List[str] = []
+    for key in EMAIL_CATEGORY_ORDER:
+        parts = (counts.get("items") or {}).get(key)
+        if counts.get(key) is None or not parts:
+            continue
+        for source in dict.fromkeys(i.source for i in parts["open"]):
+            if not owner_list(counts, key, source):
+                names.append(_source_name(counts, key, source))
+    if not names:
+        return None
+    shown = ", ".join(names[:5]) + (f" ve {len(names) - 5} kaynak daha" if len(names) > 5 else "")
+    return (f"Sorumlusu atanmamış {len(names)} kaynakta açık var: {shown}. Uyarılacak kişi belli değil; "
+            "panelden sorumlu atayın.")
 
 
 def critical_rows(counts: Dict[str, Any]) -> List[CriticalRow]:
@@ -668,7 +734,8 @@ def critical_rows(counts: Dict[str, Any]) -> List[CriticalRow]:
         vuln = plain(primary_id(item), 60)
         row = merged.get((key, item.source, vuln))
         if row is None:
-            merged[(key, item.source, vuln)] = CriticalRow(key, vuln, _source_name(counts, key, item.source), item)
+            merged[(key, item.source, vuln)] = CriticalRow(key, vuln, _source_name(counts, key, item.source), item,
+                                                           owners=owner_text(counts, key, item.source))
         else:
             row.packages += 1
     return list(merged.values())
@@ -690,13 +757,13 @@ def _source_rows(counts: Dict[str, Any], key: str) -> List[Dict[str, Any]]:
     rows: Dict[Any, Dict[str, Any]] = {}
     for src in (counts.get("sources") or {}).get(key, []):
         rows[src["id"]] = {"name": plain(src["name"]), "checked": src["checked"], "scanned": True,
-                           "open": 0, "overdue": 0, "new": 0, "closed": 0}
+                           "open": 0, "overdue": 0, "new": 0, "closed": 0, "id": src["id"]}
     parts = (counts.get("items") or {}).get(key) or {}
 
     def row(source: Any) -> Dict[str, Any]:
         if source not in rows:
             rows[source] = {"name": _source_name(counts, key, source), "checked": True, "scanned": False,
-                            "open": 0, "overdue": 0, "new": 0, "closed": 0}
+                            "open": 0, "overdue": 0, "new": 0, "closed": 0, "id": source}
         return rows[source]
 
     for item in parts.get("open", []):
@@ -706,6 +773,9 @@ def _source_rows(counts: Dict[str, Any], key: str) -> List[Dict[str, Any]]:
         r["new"] += int(item.new)
     for item in parts.get("closed", []):
         row(item.source)["closed"] += 1
+    for r in rows.values():
+        # Sorumlu yalniz acigi olan kaynak icin yazilir: temiz kaynaklarda "atanmamis" uyarisi gurultu olur.
+        r["owners"] = owner_text(counts, key, r["id"]) if r["open"] else None
     return sorted(rows.values(), key=lambda r: (-r["open"], -r["overdue"], -(r["new"] + r["closed"]), r["name"]))
 
 
@@ -758,7 +828,7 @@ def _status_lines(counts: Dict[str, Any]) -> List[str]:
 
 
 def _warnings(counts: Dict[str, Any]) -> List[str]:
-    return [w for w in (_gap_text(counts), _stale_text(counts)) if w]
+    return [w for w in (_unowned_text(counts), _gap_text(counts), _stale_text(counts)) if w]
 
 
 def _email_text(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
@@ -782,7 +852,8 @@ def _email_text(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
         if r.item.kev:
             cvss += ", aktif istismar"
         source = r.source + (f" ({r.packages} paket)" if r.packages > 1 else "")
-        lines.append(f"{r.vuln} · {source} · {cvss} · {_status_text(r.item)}")
+        who = f" · sorumlu: {r.owners}" if r.owners else ""
+        lines.append(f"{r.vuln} · {source} · {cvss} · {_status_text(r.item)}{who}")
     if len(rows) > CRITICAL_LIST_MAX:
         lines.append(f"… ve {len(rows) - CRITICAL_LIST_MAX} açık daha (tamamı ekte ve panelde).")
 
@@ -797,8 +868,9 @@ def _email_text(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
         for r in srows[:SOURCE_LIST_MAX]:
             late = f" ({r['overdue']} gecikmiş)" if r["overdue"] else ""
             note = _source_note(r)
+            who = f" · sorumlu: {r['owners']}" if r.get("owners") else ""
             lines.append(f"{r['name']}: açık {r['open']}{late}, yeni {r['new']}, kapanan {r['closed']}"
-                         + (f" – {note}" if note else ""))
+                         + (f" – {note}" if note else "") + who)
         if len(srows) > SOURCE_LIST_MAX:
             lines.append(f"… ve {len(srows) - SOURCE_LIST_MAX} kaynak daha (panelde).")
 
@@ -824,13 +896,23 @@ def _name_html(name: str) -> str:
     return f'{eh.esc(m.group(1))} {eh.muted(eh.esc(m.group(2)))}'
 
 
+def _owner_cell(owners: Optional[str]) -> str:
+    """Sorumlu sutunu: duz metin; sorumlusuz kaynak sari kalin "atanmamış" (uyarilacak kisi yok)."""
+    if not owners:
+        return eh.muted("-", 13)
+    if owners == UNASSIGNED:
+        return f'<b style="color:{eh.C["amber"]};">{UNASSIGNED}</b>'
+    return eh.esc(owners)
+
+
 def _critical_rows_html(rows: List[CriticalRow]) -> List[str]:
     if not rows:
         return [eh.callout("Acil kapatılması gereken açık yok.", eh.C["green"], eh.C["green_bg"])]
+    track = any(r.owners for r in rows)
     table = []
     for r in rows[:CRITICAL_LIST_MAX]:
         item = r.item
-        kind = SOURCE_KIND[r.key] + (f" · {r.packages} paket" if r.packages > 1 else "")
+        source = _name_html(r.source) + (f" {eh.muted(f'· {r.packages} paket')}" if r.packages > 1 else "")
         cvss = f"{item.cvss:.1f}" if item.cvss is not None else "-"
         if item.kev:
             cvss += "<br>" + eh.pill("aktif istismar", eh.C["red"], eh.C["red_bg"])
@@ -840,8 +922,14 @@ def _critical_rows_html(rows: List[CriticalRow]) -> List[str]:
             status = eh.pill(_status_text(item), eh.C["amber"], eh.C["amber_bg"])
         else:
             status = eh.muted(eh.esc(_status_text(item)), 13)
-        table.append([f'<b>{eh.esc(r.vuln)}</b>', f'{_name_html(r.source)}<br>{eh.muted(eh.esc(kind))}', cvss, status])
-    out = [eh.data_table((("CVE", 24, "left"), ("Kaynak", 36, "left"), ("CVSS", 16, "left"), ("Durum", 24, "left")), table)]
+        cells = [f'<b>{eh.esc(r.vuln)}</b>', source, cvss, status]
+        if track:
+            cells.insert(2, _owner_cell(r.owners))
+        table.append(cells)
+    cols = (("CVE", 19, "left"), ("Kaynak", 27, "left"), ("Sorumlu", 22, "left"), ("CVSS", 13, "left"),
+            ("Durum", 19, "left")) if track else (("CVE", 24, "left"), ("Kaynak", 36, "left"), ("CVSS", 16, "left"),
+                                                  ("Durum", 24, "left"))
+    out = [eh.data_table(cols, table)]
     if len(rows) > CRITICAL_LIST_MAX:
         out.append(eh.row(eh.muted(f"… ve {len(rows) - CRITICAL_LIST_MAX} açık daha (tamamı ekte ve panelde).", 13),
                           pad="6px 0 0 0"))
@@ -852,27 +940,30 @@ def _sources_rows_html(counts: Dict[str, Any], key: str) -> List[str]:
     rows = _source_rows(counts, key)
     if not rows:
         return [eh.row(eh.muted("Taramaya dahil kaynak yok.", 14))]
+    track = owner_tracking(counts)
 
     def num(value: int, strong: bool = False, color: Optional[str] = None) -> str:
+        if color:  # renkli sutun (Kapanan = yesil): sifirken de ayni renk, yalniz kalin degil
+            return f'<b style="color:{color};">{value}</b>' if value else f'<span style="color:{color};">{value}</span>'
         if not value:
             return f'<span style="color:{eh.C["muted"]};">{value}</span>'
-        if color:
-            return f'<b style="color:{color};">{value}</b>'
         return f"<b>{value}</b>" if strong else str(value)
 
     table = []
     for r in rows[:SOURCE_LIST_MAX]:
         note = _source_note(r)
-        extra = []
+        name = _name_html(r["name"]) + (f"<br>{eh.muted(eh.esc(note), 12)}" if note else "")
+        opened = num(r["open"], strong=True)
         if r["overdue"]:
-            extra.append(eh.pill(f"{r['overdue']} gecikmiş", eh.C["red"], eh.C["red_bg"]))
-        if note:
-            extra.append(eh.pill(note, eh.C["amber"], eh.C["amber_bg"]))
-        extra_html = f'<br>{" ".join(extra)}' if extra else ""
-        table.append([f'{_name_html(r["name"])}{extra_html}', num(r["open"], strong=True), num(r["new"]),
-                      num(r["closed"], color=eh.C["green"])])
-    out = [eh.data_table((("Kaynak", 52, "left"), ("Açık", 16, "right"), ("Yeni", 16, "right"),
-                          ("Kapanan", 16, "right")), table)]
+            opened += f' <span style="color:{eh.C["red"]};font-size:12px;">({r["overdue"]} gecikmiş)</span>'
+        cells = [name, opened, num(r["new"]), num(r["closed"], color=eh.C["green"])]
+        if track:
+            cells.insert(1, _owner_cell(r.get("owners")))
+        table.append(cells)
+    cols = (("Kaynak", 34, "left"), ("Sorumlu", 24, "left"), ("Açık", 20, "right"), ("Yeni", 11, "right"),
+            ("Kapanan", 11, "right")) if track else (("Kaynak", 52, "left"), ("Açık", 16, "right"), ("Yeni", 16, "right"),
+                                                     ("Kapanan", 16, "right"))
+    out = [eh.data_table(cols, table)]
     if len(rows) > SOURCE_LIST_MAX:
         out.append(eh.row(eh.muted(f"… ve {len(rows) - SOURCE_LIST_MAX} kaynak daha (panelde).", 13), pad="6px 0 0 0"))
     return out
@@ -895,7 +986,7 @@ def _email_html(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
             ("Süresi geçmiş", t["overdue"], late_color, late_bg),
             ("Açık", t["open"], c["text"], c["head"]),
             ("Yeni", t["new"], c["amber"] if t["new"] else c["text"], c["amber_bg"] if t["new"] else c["head"]),
-            ("Kapanan", t["closed"], c["green"] if t["closed"] else c["text"], c["green_bg"] if t["closed"] else c["head"]),
+            ("Kapanan", t["closed"], c["green"], c["green_bg"]),  # iyi haber: sifirken de yesil
         ]),
         eh.row("<br>".join(eh.esc(s) for s in _status_lines(counts)), pad="12px 0 0 0"),
         eh.heading("Acil kapatılması gerekenler"),

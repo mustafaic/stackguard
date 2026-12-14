@@ -381,6 +381,77 @@ def test_owner_digest_covers_only_owned_resources(db):
     assert own["scanned"]["repos"]["total"] == 1 and own["owner_scope"]
 
 
+def test_admin_digest_names_the_owner_of_every_resource(db):
+    """Yonetici ozeti: kritik liste, kaynak satirlari ve Excel eki her kaynagin sorumlusunu yazar; sorumlusu olmayan
+    kaynak "atanmamis"; sahip ozetinde ve Teams metninde sorumlu bilgisi YOKTUR."""
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from core.digest import build_digest, critical_rows
+    from core.digest_report import digest_list_xlsx
+
+    mine, theirs = _seed(db)
+    alice = _user(db, "alice", email="alice@corp.example")
+    alice.full_name = "Alice Yilmaz"
+    _assign(db, alice, mine)  # repo 1, sunucu web-mine, imaj reg.corp/team/api (=> D_OWN, D_HOST)
+    bob = _user(db, "bob", email="bob@corp.example")
+    set_owned(db, bob.id, KIND_REPO, ["1"])  # repo 1'in ikinci sorumlusu
+    db.commit()
+    since = NOW - dt.timedelta(days=1)
+    counts = digest_counts(db, since, images=True, servers=True)
+    names = {key: {src: [o.username for o in owners] for src, owners in per.items()}
+             for key, per in counts["owners"].items()}
+    assert names["repos"] == {1: ["alice", "bob"]}  # repo 2'nin sorumlusu yok
+    assert names["servers"] == {mine: ["alice"]}
+    assert names["images"] == {D_OWN: ["alice"], D_HOST: ["alice"]}  # D_OTHER: baskasinin sunucusunda, sorumlusuz
+
+    by_source = {r.source: r.owners for r in critical_rows(counts)}
+    assert by_source["acme/mine"] == "Alice Yilmaz, bob" and by_source["acme/theirs"] == "atanmamış"
+    assert by_source["web-mine"] == "Alice Yilmaz" and by_source["web-theirs"] == "atanmamış"
+
+    mail = build_digest(counts, tz_name="UTC")
+    critical = [ln for ln in mail["body"].splitlines() if ln.startswith("CVE-2099-")]
+    assert any(ln.startswith("CVE-2099-0101 · acme/mine") and ln.endswith("· sorumlu: Alice Yilmaz, bob") for ln in critical)
+    assert any(ln.startswith("CVE-2099-0202 · acme/theirs") and ln.endswith("· sorumlu: atanmamış") for ln in critical)
+    lines = mail["body"].splitlines()
+    assert any(ln.startswith("acme/mine: açık 1,") and ln.endswith(" · sorumlu: Alice Yilmaz, bob") for ln in lines)
+    assert any(ln.startswith("acme/theirs: açık 1,") and ln.endswith(" · sorumlu: atanmamış") for ln in lines)
+    assert "Sorumlusu atanmamış" in mail["body"] and "acme/theirs" in mail["body"]
+    assert ">Sorumlu</th>" in mail["html"] and ">Alice Yilmaz, bob</td>" in mail["html"] and ">atanmamış</b>" in mail["html"]
+    for private in ("Alice", "bob", "atanmamış", "acme/"):
+        assert private not in mail["teams"]
+
+    book = load_workbook(BytesIO(digest_list_xlsx(db, counts)))
+    sheet = next(book[n] for n in book.sheetnames if n.startswith("Açık bulgular"))
+    header = [c.value for c in sheet[1]]
+    assert header[:5] == ["Aciliyet", "Seviye", "Kategori", "Kaynak", "CVE / Açık"]  # mevcut konumlar degismez
+    assert header[-2:] == ["Sorumlu", "Sorumlu e-posta"]
+    rows = {r[3]: (r[-2], r[-1]) for r in sheet.iter_rows(min_row=2, values_only=True)}
+    assert rows["acme/mine"] == ("Alice Yilmaz, bob", "alice@corp.example, bob@corp.example")
+    assert rows["acme/theirs"] == ("atanmamış", "-")
+
+    own = digest_counts(db, since, images=True, servers=True, access=scope_for_user(db, alice))
+    assert "owners" not in own
+    own_mail = build_digest(own, tz_name="UTC")
+    assert "sorumlu:" not in own_mail["body"] and ">Sorumlu</th>" not in own_mail["html"]
+    own_book = load_workbook(BytesIO(digest_list_xlsx(db, own)))
+    own_sheet = next(own_book[n] for n in own_book.sheetnames if n.startswith("Açık bulgular"))
+    assert "Sorumlu" not in [c.value for c in own_sheet[1]]
+
+
+def test_digest_owner_marks_inactive_accounts(db):
+    from core.digest import owner_text
+
+    mine, _ = _seed(db)
+    gone = _user(db, "gone")
+    _assign(db, gone, mine)
+    gone.is_active = False
+    db.commit()
+    counts = digest_counts(db, NOW - dt.timedelta(days=1), images=False, servers=False)
+    assert owner_text(counts, "repos", 1) == "gone (pasif)"
+
+
 def test_infra_alerts_go_to_owners_only_for_their_resources(db, monkeypatch):
     mine, theirs = _seed(db)
     viewer = _user(db, "v", email="v@corp.example")

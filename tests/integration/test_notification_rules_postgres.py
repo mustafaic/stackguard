@@ -234,7 +234,8 @@ def test_overdue_critical_finding_reaches_the_subject_and_tops_the_excel_list(se
     # 2026-12-09: e-postanin KRITIK bolumu -- her acik bir satir: CVE - kaynak - CVSS - gecikme.
     body = build_digest(counts)["body"]
     lines = body.splitlines()
-    assert "CVE-2099-7 · web-09 · CVSS 9.8 · 17 gün gecikti" in lines
+    # Yonetici / genel ozet: her satirin sonuna kaynagin sorumlusu eklenir (burada sunucuya sorumlu atanmamis).
+    assert "CVE-2099-7 · web-09 · CVSS 9.8 · 17 gün gecikti · sorumlu: atanmamış" in lines
     assert "CVE-2099-8" not in body, "CVSS 7.5, suresi icinde: kritik listesine girmez (Excel'de var)"
     assert any(line.startswith("web-09: açık 2 (1 gecikmiş), yeni 1, kapanan 0") for line in lines)
     assert body.index("ACİL KAPATILMASI") < body.index("SUNUCULAR") < body.index("Panel linki ayarlanmadı")
