@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import section_pages, asset_delete, assets_nav, confirm_action, connection_status %}
-{% from "_asset_bulk.html" import asset_check, bulk_tools with context %}
+{% from "_asset_bulk.html" import asset_check, asset_menu, bulk_tools with context %}
 {% block content %}
 <div class="page-header"><h1>{{ _("Tüm varlıklar") if user.role == "admin" else _("Erişebildiğiniz varlıklar") }}</h1></div>
 {{ assets_nav("/repositories") }}
@@ -149,7 +149,6 @@
 </form>
 {{ section_pages(repo_page, "repo-list", _("Repolar")) }}
 </div>
-{% if user.role == "admin" and repos %}{{ bulk_tools("repo") }}{% endif %}
 <div class="table-wrap" id="repo-table"{% if auto_refresh %} data-auto-refresh="3" data-live-done="{{ _('Arka plandaki taramalar tamamlandı; tablo güncellendi.') }}"{% endif %}>
 <table class="mobile-rows">
   <thead>
@@ -233,9 +232,7 @@
              onay penceresi acar (bkz. _macros.html confirm_action). Yapay zeka
              brifi herkese acik; diger secenekler yalniz yonetici. Panel
              app/static/menus.js ile position:fixed konumlanir (tablo kirpmaz). #}
-          <details class="popover row-menu">
-            <summary class="btn-icon" title="{{ _('Diğer işlemler') }}" aria-label="{{ _('Diğer işlemler') }}">&ctdot;</summary>
-            <div class="popover-panel" role="menu">
+          {% call asset_menu() %}
               <a class="menu-option" href="/findings?repo={{ r.github_repo_id }}&amp;view=all">{{ _("Tüm bulgularını gör") }}</a>
               <a class="menu-option" href="/secrets?repo={{ r.github_repo_id }}">{{ _("Secret bulgularını gör") }}</a>
               <a class="menu-option" href="/remediation-brief.md?source=repo&repo={{ r.github_repo_id }}" title="{{ _('Açıkların nasıl kapatılacağını planlaması için bir yapay zeka aracına verilecek Markdown dosyası') }}">{{ _("Yapay zeka brifi (.md)") }}</a>
@@ -270,8 +267,7 @@
                    confirm_label=_("Token'ı kaldır")) }}
               {% endif %}
               {% if user.role == "admin" %}{{ asset_delete("repo", r.github_repo_id, r.full_name, csrf_token) }}{% endif %}
-            </div>
-          </details>
+          {% endcall %}
         </div>
       </td>
     </tr>
@@ -281,5 +277,6 @@
   </tbody>
 </table>
 </div>
+{% if user.role == "admin" and repos %}{{ bulk_tools("repo") }}{% endif %}
 {% if repo_page.total > repo_page.size %}{{ section_pages(repo_page, "repo-list", _("Repolar")) }}{% endif %}
 {% endblock %}

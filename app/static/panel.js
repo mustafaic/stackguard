@@ -357,20 +357,76 @@ if (assetForm) {
   const review = document.getElementById('asset-review');
   const operation = document.getElementById('asset-operation');
   const dialog = assetForm.closest('dialog');
+  const table = boxes[0].closest('table');
+  const toolbar = all.closest('.asset-toolbar');
+  const exit = document.getElementById('asset-exit');
   const selected = () => boxes.filter(box => box.checked);
-  const update = () => {
+  let opener;
+  const update = row => {
     const n = selected().length;
+    const active = n > 0;
+    if (active !== table.classList.contains('is-selecting')) {
+      // Mobile cards change height when their single-item actions disappear.
+      // Keep the same row in view even far down a long page.
+      const anchor = row || document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('tr');
+      const top = anchor?.getBoundingClientRect().top;
+      toolbar.hidden = !active;
+      table.classList.toggle('is-selecting', active);
+      boxes.forEach(box => { box.hidden = !active; });
+      if (!active) {
+        operation.selectedIndex = 0;
+        assetForm.reset();
+        (row?.querySelector('summary') || opener)?.focus({preventScroll: true});
+      }
+      if (anchor && table.contains(anchor)) {
+        window.scrollBy({top: anchor.getBoundingClientRect().top - top, behavior: 'instant'});
+        anchor.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
+      }
+    }
     all.checked = n === boxes.length;
     all.indeterminate = n > 0 && n < boxes.length;
     count.value = count.dataset.format.replace('{n}', n);
-    review.disabled = !n;
+    review.disabled = !active;
   };
-  all.addEventListener('change', () => {
-    boxes.forEach(box => { box.checked = all.checked; });
+  const selectAll = checked => {
+    boxes.forEach(box => { box.checked = checked; });
     update();
+  };
+  all.addEventListener('change', () => selectAll(all.checked));
+  exit.addEventListener('click', () => selectAll(false));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !toolbar.hidden && !document.querySelector('dialog[open]')) {
+      selectAll(false);
+    }
   });
-  boxes.forEach(box => box.addEventListener('change', update));
-  window.addEventListener('pageshow', update);
+
+  // A row click in selection mode must not reach the normal detail-page navigation.
+  table.addEventListener('click', event => {
+    const start = event.target.closest('[data-asset-start]');
+    if (toolbar.hidden && !start) return;
+    const row = event.target.closest('tr');
+    const box = row?.querySelector('[data-asset-select]');
+    if (!box || event.target === box) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (start) {
+      const menu = start.closest('details');
+      opener = menu.querySelector('summary');
+      menu.open = false;
+    }
+    box.checked = !box.checked;
+    update(row);
+    if (!toolbar.hidden) box.focus({preventScroll: true});
+  });
+  table.addEventListener('auxclick', event => {
+    if (toolbar.hidden || event.button !== 1) return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  table.addEventListener('change', event => {
+    if (event.target.matches('[data-asset-select]')) update(event.target.closest('tr'));
+  });
+  window.addEventListener('pageshow', () => selectAll(false));
   update();
 
   review.addEventListener('click', () => {

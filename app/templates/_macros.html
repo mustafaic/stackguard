@@ -444,11 +444,7 @@
 {% endif %}
 <form class="inline" method="post" action="{{ path }}/delete" data-confirm="{{ title }}" data-confirm-body="{{ body }}" data-confirm-label="{{ label }}" data-confirm-variant="danger">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  {% if kind == "repo" %}<button class="menu-option is-danger" type="submit">{{ label }}</button>
-  {% elif text_button %}<button class="btn btn-danger-outline" type="submit">{{ label }}</button>
-  {% else %}<button type="submit" class="btn-icon asset-delete" title="{{ label }}" aria-label="{{ label }} · {{ name }}">
-    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/></svg>
-  </button>{% endif %}
+  <button class="{{ 'btn btn-danger-outline' if text_button else 'menu-option is-danger' }}" type="submit">{{ label }}</button>
 </form>
 {%- endmacro %}
 

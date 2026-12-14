@@ -1,12 +1,23 @@
 {% macro asset_check(key, label, image_name="") -%}
-<input type="checkbox" class="asset-check" data-asset-select form="asset-bulk" name="keys" value="{{ key }}"
+<input type="checkbox" class="asset-check" hidden autocomplete="off" data-asset-select form="asset-bulk" name="keys" value="{{ key }}"
        aria-label="{{ _('%(name)s seç', name=label) }}" data-label="{{ label }}" data-image-name="{{ image_name }}">
 {%- endmacro %}
 
+{% macro asset_menu() -%}
+<details class="popover row-menu">
+  <summary class="btn-icon" title="{{ _('Diğer işlemler') }}" aria-label="{{ _('Diğer işlemler') }}">&ctdot;</summary>
+  <div class="popover-panel" role="menu">
+    {% if user.role == "admin" %}<button type="button" class="menu-option" data-asset-start>{{ _("Seç") }}</button>{% endif %}
+    {{ caller() }}
+  </div>
+</details>
+{%- endmacro %}
+
 {% macro bulk_tools(kind) %}
-<div class="asset-toolbar">
+<div class="asset-toolbar" hidden>
   <label class="checkbox-row"><input type="checkbox" id="asset-all">{{ _("Bu sayfadakileri seç") }}</label>
   <output id="asset-count" aria-live="polite" data-format="{{ _('{n} seçildi') }}"></output>
+  <button class="btn" type="button" id="asset-exit">{{ _("Seçimden çık") }}</button>
   <select id="asset-operation" aria-label="{{ _('Toplu işlem') }}">
     <option value="assign">{{ _("Sorumlu ekle") }}</option>
     <option value="include">{{ _("Taramaya dahil et") }}</option>

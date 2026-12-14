@@ -1,13 +1,12 @@
 {% extends "base.html" %}
 {% from "_macros.html" import asset_delete, assets_nav, image_filters %}
-{% from "_asset_bulk.html" import asset_check, bulk_tools with context %}
+{% from "_asset_bulk.html" import asset_check, asset_menu, bulk_tools with context %}
 {% block content %}
 <div class="page-header"><h1>{{ _("Tüm varlıklar") if user.role == "admin" else _("Erişebildiğiniz varlıklar") }}</h1></div>
 {{ assets_nav("/infra/images") }}
 <div id="image-list">
 {{ image_filters(image_page, image_q, image_state, running_filter, "/infra/images") }}
 </div>
-{% if user.role == "admin" and images %}{{ bulk_tools("image") }}{% endif %}
 <div class="table-wrap">
 <table data-responsive>
   <thead><tr>
@@ -41,7 +40,7 @@
         {% if i.eosl %}<span class="badge badge-warning" title="{{ _('İşletim sistemi sürümü destek ömrünü doldurmuş: sonuçlar eksik olabilir') }}">{{ _("EOL") }}</span>{% endif %}
         {% if i.last_matched_at %}<span class="muted ts">{{ i.last_matched_at | ts }}</span>{% endif %}
       </div></td>
-      {% if user.role == "admin" %}<td class="cell-actions">{{ asset_delete("image", i.digest, (names[0] ~ " · " if names else "") ~ i.digest[:19], csrf_token) }}</td>{% endif %}
+      {% if user.role == "admin" %}<td class="cell-actions">{% call asset_menu() %}{{ asset_delete("image", i.digest, (names[0] ~ " · " if names else "") ~ i.digest[:19], csrf_token) }}{% endcall %}</td>{% endif %}
     </tr>
     {% else %}{% if not images_total %}
     <tr><td colspan="{{ 6 if user.role == 'admin' else 5 }}">{{ _("Henüz imaj yok.") }} {{ _("İmajlar repo referanslarından ve sunucu envanterinden gelir.") }}
@@ -50,5 +49,6 @@
   </tbody>
 </table>
 </div>
+{% if user.role == "admin" and images %}{{ bulk_tools("image") }}{% endif %}
 <p class="hint">{{ _("Java arşivleri (JAR/WAR/EAR/PAR) taranmaz.") }} <a href="/coverage#image-coverage">{{ _("Kapsam") }}</a></p>
 {% endblock %}

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import section_pages, asset_delete, assets_nav, confirm_action %}
-{% from "_asset_bulk.html" import asset_check, bulk_tools with context %}
+{% from "_asset_bulk.html" import asset_check, asset_menu, bulk_tools with context %}
 {% block content %}
 <div class="page-header">
   <h1>{{ _("Tüm varlıklar") if user.role == "admin" else _("Erişebildiğiniz varlıklar") }}</h1>
@@ -40,7 +40,6 @@
 {% endif %}
 
 <div id="host-list">{{ section_pages(host_page, "host-list", _("Sunucular")) }}</div>
-{% if user.role == "admin" and hosts %}{{ bulk_tools("host") }}{% endif %}
 <div class="table-wrap">
 <table data-responsive>
   <thead><tr><th class="col-num">#</th><th>{{ _("Sunucu") }}</th><th>{{ _("Sorumlular") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("İşletim sistemi") }}</th><th>{{ _("Son toplama") }}</th><th>{{ _("Açık bulgu") }}</th><th title="{{ _('CVSS 7 ve üzeri, yayınlanmış yaması olan açık bulgular') }}">{{ _("Aksiyon alınabilir") }}</th><th>{{ _("Durum") }}</th>{% if user.role == "admin" %}<th><span class="visually-hidden">{{ _("İşlemler") }}</span></th>{% endif %}</tr></thead>
@@ -58,7 +57,7 @@
         {% if c and c.kev %}<a href="/infra/host-findings?host={{ h.id }}&amp;view=all&amp;kev=1">{{ kev_badge(c.kev) }}</a>{% endif %}</td>
       <td>{% if c and c.actionable %}<a class="count-strong" href="/infra/host-findings?host={{ h.id }}&amp;view=actionable">{{ c.actionable | num }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
       <td>{% if h.enabled %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% else %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}</td>
-      {% if user.role == "admin" %}<td class="cell-actions">{{ asset_delete("host", h.id, h.hostname, csrf_token) }}</td>{% endif %}
+      {% if user.role == "admin" %}<td class="cell-actions">{% call asset_menu() %}{{ asset_delete("host", h.id, h.hostname, csrf_token) }}{% endcall %}</td>{% endif %}
     </tr>
     {% else %}
     <tr><td colspan="{{ 10 if user.role == 'admin' else 9 }}">{% if request.query_params.get('collection') %}{{ _("Eşleşme yok.") }}{% else %}{{ _("Henüz sunucu yok.") }}{% endif %}{% if user.role == "admin" and not request.query_params.get('collection') %} <a href="/infra/servers/new">{{ _("İlk sunucuyu ekleyin") }}</a> {{ _("(önce RUNBOOK §13: hedefe toplayıcıyı kurun ve SOC'u bilgilendirin).") }}{% endif %}</td></tr>
@@ -66,4 +65,5 @@
   </tbody>
 </table>
 </div>
+{% if user.role == "admin" and hosts %}{{ bulk_tools("host") }}{% endif %}
 {% endblock %}

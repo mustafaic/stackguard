@@ -812,7 +812,13 @@ def test_inventory_summary_pagination_and_filtered_access(db):
     assert other.get("/repositories?q=extra").context["repo_page"].total == 0
     assert other.get("/").context["images"]["images"] == 2
     for path in ("/repositories", "/infra/servers", "/infra/images"):
-        assert "data-asset-select" not in other.get(path).text
+        page = admin.get(path).text
+        assert '<div class="asset-toolbar" hidden>' in page
+        assert page.count("data-asset-start") == page.count("data-asset-select") > 0
+        assert 'class="asset-check" hidden' in page
+        viewer_page = other.get(path).text
+        for marker in ("data-asset-select", "data-asset-start", 'id="asset-bulk"'):
+            assert marker not in viewer_page
 
 
 def test_atomic_bulk_assets_and_authorization(db):
