@@ -1979,8 +1979,11 @@ table.is-selecting tbody td a { color: inherit; text-decoration: none; cursor: p
 .calendar-table select.input-sm { margin: 0; min-width: 0; max-width: none; width: 100%; }
 .calendar-table .calendar-weekday:not([hidden]) { display: block; margin-top: .45rem; }
 .calendar-table .calendar-weekday[hidden], #host-limit-note[hidden] { display: none; }
-.calendar-table .calendar-state { color: var(--success-text); font-weight: 600; }
-.calendar-table .calendar-state:has(option[value="paused"]:checked) { color: var(--muted); }
+.calendar-table .calendar-state { font-weight: 600; }
+.calendar-state:has(option[value="active"]:checked),
+.calendar-state option[value="active"] { color: var(--success-text); }
+.calendar-state:has(option[value="paused"]:checked),
+.calendar-state option[value="paused"] { color: var(--danger-text); }
 .calendar-source a { color: var(--text); text-decoration: none; }
 .calendar-source a:hover { color: var(--brand); text-decoration: underline; }
 .calendar-source { display: flex; align-items: center; gap: .65rem; }

@@ -54,7 +54,7 @@
           <option value="active"{% if row.enabled %} selected{% endif %}>{{ _("Aktif") }}</option>
           <option value="paused"{% if not row.enabled %} selected{% endif %}>{{ _("Duraklatıldı") }}</option>
         </select>
-      {% else %}<span class="badge {{ 'badge-success' if row.enabled else 'badge-neutral' }}">{{ _("Aktif") if row.enabled else _("Duraklatıldı") }}</span>{% endif %}
+      {% else %}<span class="badge {{ 'badge-success' if row.enabled else 'badge-danger' }}">{{ _("Aktif") if row.enabled else _("Duraklatıldı") }}</span>{% endif %}
       </td>
       <td>
         {% if admin %}
