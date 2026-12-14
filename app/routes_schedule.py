@@ -1,14 +1,8 @@
-"""Tarama plani (2026-12-06): hangi taramanin ne zaman calistigini HERKES gorur, plani yalniz admin degistirir.
-
-Etkin degerler core/schedule.py ile cozulur (panel degeri varsa o, yoksa sunucu varsayilani) -- orchestrator
-donguleri, "Sistem sagligi" esikleri ve watchdog ile AYNI kaynak. "Sonraki calisma" son basarili calisma +
-periyottan hesaplanan TAHMINDIR (dongu ~10 dk'da bir kontrol eder). Saatler gosterim diliminde girilir/gosterilir,
-DB'de UTC saklanir (app/time_display.py). Form adresleri eski Ayarlar sayfasindakiyle ayni (`/settings/...`)."""
-
+"""One atomic edit for calendar slots, mirror intervals, collection limits and viewer permissions."""
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Form
 from sqlalchemy import select
@@ -17,22 +11,19 @@ from starlette.requests import Request
 
 from app.auth_service import record_audit
 from app.csrf import require_csrf
-from app.deps import get_db, render_page, require_admin, require_user
+from app.deps import _display_tz, get_db, render_page, require_admin, require_user
 from app.i18n import N_, gettext as _
 from app.routes_settings import _settings
-from app.time_display import local_hour_to_utc, local_window_to_utc, utc_hour_to_local, utc_window_to_local
-from core.access import AccessScope, FULL_ACCESS, scope_for_user
-from core.health import components
-from core.host_schedule import PERMANENT_ERRORS, PERMANENT_RETRY_HOURS, TRANSIENT_RETRY_MINUTES
-from app.image_inventory import image_inventory
-from core.models import Host, Repository, SystemHeartbeat, User
+from app.time_display import local_hour_to_utc, local_window_to_utc, utc_window_to_local
+from core.models import SystemHeartbeat, User
+from core.scan_plan import HOST_BEAT, IMAGE_BEAT, PERIODS, anchor, host_plan, image_plan, make_plan, next_check
 from core.repo_scan_policy import (
     SCHEDULED_CHECK_BEAT,
-    effective_repo_scan_policy, next_scheduled_check, normalize_policy,
+    effective_repo_scan_policy, normalize_policy,
 )
 from core.schedule import (
-    HOST_MIN_INTERVAL_CHOICES, SCAN_SCHEDULE_FIELDS, SCHEDULE_CHOICES, SOURCE_PANEL, effective_scan_schedule,
-    field_bounds, parse_schedule_field, stored_scan_schedule, with_current,
+    HOST_MIN_INTERVAL_CHOICES, SCHEDULE_CHOICES, effective_scan_schedule,
+    parse_schedule_field, stored_scan_schedule, with_current,
 )
 from core.settings_store import (
     DEFAULT_HOST_SCHEDULE, DEFAULT_VIEWER_TRIGGER, HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, REPO_SCAN_POLICY_KEY,
@@ -49,185 +40,109 @@ _FIELD_ERRORS = {
 }
 
 
-def _beats(db: DbSession) -> Dict[str, dt.datetime]:
-    return {h.component: h.last_success_at for h in db.execute(select(SystemHeartbeat)).scalars()}
+_DAYS = (N_("Pazartesi"), N_("Salı"), N_("Çarşamba"), N_("Perşembe"), N_("Cuma"), N_("Cumartesi"), N_("Pazar"))
+_MIRRORS = ("mirror_sync_interval_hours", "advisory_db_sync_interval_hours")
+_NAMES = {"repo": N_("Repolar"), "image": N_("Docker imajları"), "host": N_("Sunucular")}
 
 
-def _next(last: Optional[dt.datetime], hours: float) -> Optional[dt.datetime]:
-    return None if last is None else last + dt.timedelta(hours=hours)
+def _plans(db):
+    return {"repo": effective_repo_scan_policy(db), "image": image_plan(db, _settings), "host": host_plan(db)}
 
 
-def _job(key: str, title: str, desc: str, hours: float, *, beat: str, beats: Dict[str, dt.datetime],
-         source: Optional[str] = None, enabled: bool = True, off_reason: str = "") -> Dict[str, Any]:
-    last = beats.get(beat)
-    return {"key": key, "title": title, "desc": desc, "hours": hours, "source": source, "last": last,
-            "next": _next(last, hours) if enabled else None, "enabled": enabled, "off_reason": off_reason,
-            "editable": True}
-
-
-def _repo_check_job(db: DbSession, beats: Dict[str, dt.datetime], policy: Dict[str, Any],
-                    now: dt.datetime) -> Dict[str, Any]:
-    job = _job("repo_scan_policy", N_("Değişiklik kontrolü ve yeniden eşleştirme"),
-               N_("Yeni commit’ler kontrol edilir ve mevcut bağımlılıklar güncel zafiyet verisiyle eşleştirilir."),
-               24, beat=SCHEDULED_CHECK_BEAT, beats=beats,
-               source=SOURCE_PANEL if get_setting(db, REPO_SCAN_POLICY_KEY) else "default")
-    job["editable"] = False
-    job["next"] = next_scheduled_check(policy, beats.get(SCHEDULED_CHECK_BEAT), now)
-    return job
-
-
-def _host_rows(db: DbSession, min_interval: float, default_window: str, kill_on: bool, now: dt.datetime,
-               scope: AccessScope = FULL_ACCESS) -> List[dict]:
-    rows = []
-    for h in db.execute(select(Host).where(scope.clause(Host)).order_by(Host.environment.desc(), Host.hostname)).scalars():
-        window_utc = h.maintenance_window or default_window
-        window_source = "own" if h.maintenance_window else ("default" if default_window else "none")
-        every = max(h.scan_frequency_hours, min_interval)
-        state, next_at = "scheduled", None
-        if kill_on:
-            state = "stopped"
-        elif not h.enabled:
-            state = "disabled"
-        elif h.collect_requested_at and (h.last_collect_at is None or h.collect_requested_at > h.last_collect_at):
-            state = "requested"
-        elif h.last_collect_at is None:
-            state = "first"
-        else:
-            # orchestrator/hosts.py::due_reason ile ayni bekleme kurali (tahmin; pencere ve jitter ayrica eklenir).
-            if h.last_collect_status == "ok":
-                wait = dt.timedelta(hours=every)
-            elif h.last_collect_error in PERMANENT_ERRORS:
-                wait = dt.timedelta(hours=PERMANENT_RETRY_HOURS)
-            else:
-                wait = dt.timedelta(minutes=TRANSIENT_RETRY_MINUTES)
-            next_at = h.last_collect_at + wait
-            if h.last_executed_at is not None:
-                next_at = max(next_at, h.last_executed_at + dt.timedelta(hours=min_interval))
-            if next_at <= now:
-                state, next_at = "due", None
-        rows.append({"host": h, "every": every, "own_every": h.scan_frequency_hours, "window": utc_window_to_local(window_utc),
-                     "window_source": window_source, "state": state, "next": next_at})
-    return rows
-
-
-def _scope_context(db: DbSession, scope: AccessScope = FULL_ACCESS, params=None) -> Dict[str, Any]:
-    """"Taranacak kaynaklar" (2026-12-06): repo / imaj / sunucu icin taramadan muaf tutma tek yerde.
-    Mekanizmalar mevcut alanlar: repositories.scan_excluded, images.scan_excluded, hosts.enabled.
-    Goruntuleyici yalniz kendi kaynaklarini gorur."""
-    repos = db.execute(select(Repository).where(scope.clause(Repository))
-                       .order_by(Repository.is_active.desc(), Repository.full_name)).scalars().all()
-    inventory = image_inventory(db, scope, params or {})
-    hosts = db.execute(select(Host).where(scope.clause(Host)).order_by(Host.environment.desc(), Host.hostname)).scalars().all()
-    return {
-        "repos": repos,
-        "repos_excluded": sum(1 for r in repos if r.scan_excluded),
-        "repos_inactive": sum(1 for r in repos if not r.is_active),
-        **inventory,
-        "hosts": hosts,
-        "hosts_excluded": sum(1 for h in hosts if not h.enabled),
-    }
-
-
-def _window_hours(local_window: str) -> tuple:
-    """'01:00-07:00' -> ('01:00', '07:00'); bos -> ('', '')."""
-    if not local_window or "-" not in local_window:
-        return "", ""
-    start, _sep, end = local_window.partition("-")
-    return start, end
-
-
-def _schedule_context(db: DbSession, scope: AccessScope = FULL_ACCESS, params=None) -> dict:
+def _schedule_context(db: DbSession) -> dict:
     now = dt.datetime.now(dt.timezone.utc)
-    sched = effective_scan_schedule(db, _settings)
-    beats = _beats(db)
-    enabled = {c.name: c.enabled for c in components(_settings, sched)}
-    host_schedule = {**DEFAULT_HOST_SCHEDULE, **(get_setting(db, HOST_SCHEDULE_KEY) or {})}
-    min_interval = float(host_schedule.get("min_interval_hours") or _settings.host_min_collect_interval_hours)
-    default_window = host_schedule.get("default_window") or ""
-    kill = get_setting(db, HOST_KILL_SWITCH_KEY, default={}) or {}
-    kill_on = bool(kill.get("stopped"))
-    policy = effective_repo_scan_policy(db)
-    vuln_db_off = N_("İmaj ve sunucu taraması kapalı olduğu için gerekmiyor.")
-
-    def item(key: str) -> Any:
-        return sched[key]
-
-    groups = [
-        {"title": N_("Repolar"), "jobs": [
-            _repo_check_job(db, beats, policy, now),
-        ]},
-        {"title": N_("Zafiyet verisi"), "jobs": [
-            _job("mirror_sync_interval_hours", N_("OSV / KEV / EPSS güncellemesi"),
-                 N_("Repo bulgularının dayandığı zafiyet ve istismar verisi indirilir."),
-                 item("mirror_sync_interval_hours").hours, beat="mirror_sync", beats=beats,
-                 source=item("mirror_sync_interval_hours").source),
-            _job("advisory_db_sync_interval_hours", N_("Trivy / Grype veritabanı güncellemesi"),
-                 N_("İmaj ve sunucu taramalarının kullandığı CVE veritabanı yenilenir (yeni sürüm yoksa indirme atlanır)."),
-                 item("advisory_db_sync_interval_hours").hours, beat="mirror_trivy", beats=beats,
-                 source=item("advisory_db_sync_interval_hours").source,
-                 enabled=enabled.get("mirror_trivy", False), off_reason=vuln_db_off),
-        ]},
-        {"title": N_("Docker imajları"), "jobs": [
-            _job("image_cycle_interval_hours", N_("İmaj taraması"),
-                 N_("Kayıtlı imajlar yeniden taranır ve son zafiyet verisiyle eşleştirilir."),
-                 item("image_cycle_interval_hours").hours, beat="image_scan", beats=beats,
-                 source=item("image_cycle_interval_hours").source, enabled=enabled.get("image_scan", False),
-                 off_reason=N_("İmaj taraması sunucuda kapalı (IMAGE_SCAN_ENABLED).")),
-        ]},
-    ]
-    technical = [
-        _job("canary", N_("Uçtan uca kontrol (canary)"),
-             N_("Sahte bir zafiyetle hattın bulgu üretebildiği doğrulanır."),
-             float(_settings.canary_interval_hours), beat="canary", beats=beats),
-        _job("host_scan", N_("Sunucu zamanlayıcısı"),
-             N_("Sırası gelen sunucular için toplama işi oluşturur ve toplanan veriyi işler."),
-             _settings.host_cycle_interval_minutes / 60, beat="host_scan", beats=beats,
-             enabled=enabled.get("host_scan", False), off_reason=N_("Sunucu taraması sunucuda kapalı (HOST_SCAN_ENABLED).")),
-    ]
+    tz = _display_tz()
+    beats = dict(db.execute(select(SystemHeartbeat.component, SystemHeartbeat.last_success_at)).all())
+    kill = (get_setting(db, HOST_KILL_SWITCH_KEY) or {}).get("stopped", False)
+    available = {"repo": True, "image": _settings.image_scan_enabled, "host": _settings.host_scan_enabled and not kill}
+    clocks = {"repo": SCHEDULED_CHECK_BEAT, "image": IMAGE_BEAT, "host": HOST_BEAT}
+    rows = []
+    for key, plan in _plans(db).items():
+        last = beats.get(clocks[key])
+        when = anchor(plan).astimezone(tz)
+        rows.append(dict(key=key, name=_NAMES[key], available=available[key],
+                         stopped=key == "host" and kill, enabled=plan.get("enabled", True),
+                         hour=when.hour, weekday=when.weekday(), interval=plan["interval_hours"],
+                         choices=with_current(PERIODS, plan["interval_hours"]),
+                         last=last, next=next_check(plan, last, now) if available[key] else None))
     stored = stored_scan_schedule(db)
-    default_window_local = utc_window_to_local(default_window)
-    window_start, window_end = _window_hours(default_window_local)
-    hour_options = [f"{h:02d}:00" for h in range(24)]
-    for value in (window_start, window_end):
-        if value and value not in hour_options:
-            hour_options.append(value)
+    host = {**DEFAULT_HOST_SCHEDULE, **(get_setting(db, HOST_SCHEDULE_KEY) or {})}
+    window = utc_window_to_local(host["default_window"]) or ""
+    start, _, end = window.partition("-")
+    hours = {f"{h:02d}:00" for h in range(24)}
+    defaults = effective_scan_schedule(None, _settings)
     return {
-        "choices": {k: with_current(SCHEDULE_CHOICES[k], stored.get(k)) for k in SCAN_SCHEDULE_FIELDS},
-        "host_min_choices": with_current(HOST_MIN_INTERVAL_CHOICES, host_schedule.get("min_interval_hours")),
-        "window_start": window_start,
-        "window_end": window_end,
-        "hour_options": sorted(hour_options),
-        "scope": _scope_context(db, scope, params),
-        "groups": groups,
-        "technical": technical,
-        "sched": sched,
-        "stored": {k: ("" if stored.get(k) in (None, "") else stored.get(k)) for k in SCAN_SCHEDULE_FIELDS},
-        "bounds": {k: field_bounds(k) for k in SCAN_SCHEDULE_FIELDS},
-        "defaults": {k: v.value for k, v in effective_scan_schedule(None, _settings).items()},
-        "SOURCE_PANEL": SOURCE_PANEL,
-        "host_rows": _host_rows(db, min_interval, default_window, kill_on, now, scope),
-        "host_scan_enabled": _settings.host_scan_enabled,
-        "host_dry": _settings.host_dry_inventory,
-        "kill": kill,
-        "host_schedule": host_schedule,
-        "host_min_interval": min_interval,
-        "host_min_interval_default": _settings.host_min_collect_interval_hours,
-        "host_min_interval_is_panel": bool(host_schedule.get("min_interval_hours")),
-        "default_window_local": default_window_local,
+        "rows": rows, "now": now, "days": _DAYS, "local_now": now.astimezone(tz).strftime("%Y-%m-%dT%H:%M:%S"),
+        "choices": {k: with_current(SCHEDULE_CHOICES[k], stored.get(k)) for k in _MIRRORS},
+        "stored": stored, "defaults": {k: defaults[k].value for k in _MIRRORS},
+        "host_min_choices": with_current(HOST_MIN_INTERVAL_CHOICES, host.get("min_interval_hours")),
+        "host_schedule": host, "host_min_interval_default": _settings.host_min_collect_interval_hours,
+        "host_dry": _settings.host_dry_inventory, "window_start": start, "window_end": end,
+        "hour_options": sorted(hours | ({start, end} - {""})), "beats": beats,
+        "canary_hours": _settings.canary_interval_hours,
         "viewer_trigger": {**DEFAULT_VIEWER_TRIGGER, **(get_setting(db, VIEWER_TRIGGER_KEY) or {})},
-        "repo_policy_hour_local": utc_hour_to_local(policy["hour_utc"]),
-        "now": now,
     }
 
 
 def _page(request: Request, db: DbSession, user: User, *, status_code: int = 200, **extra: Any):
-    return render_page(request, "schedule.html", {**_schedule_context(db, scope_for_user(db, user), request.query_params), **extra}, user=user,
+    return render_page(request, "schedule.html", {**_schedule_context(db), **extra}, user=user,
                        status_code=status_code)
 
 
 @router.get("/schedule")
 def schedule_page(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     return _page(request, db, user)
+
+
+async def _plan_form(request: Request):
+    return await request.form()
+
+
+@router.post("/settings/asset-plan")
+def save_asset_plan(request: Request, form=Depends(_plan_form), db: DbSession = Depends(get_db),
+                    user: User = Depends(require_admin), _csrf: None = Depends(require_csrf)):
+    # Validate the entire form before making any changes. All settings and audit data
+    # are committed by the same request transaction.
+    now = dt.datetime.now(dt.timezone.utc)
+    try:
+        plans = {}
+        for key, current in _plans(db).items():
+            state = form[f"{key}_state"]
+            if state not in ("active", "paused"):
+                raise ValueError("state")
+            hours = float(form[f"{key}_interval"])
+            if hours.is_integer():
+                hours = int(hours)
+            plans[key] = make_plan(current, hours, int(form[f"{key}_hour"]), int(form[f"{key}_weekday"]),
+                                   now, _display_tz(), state == "active")
+        schedule = stored_scan_schedule(db)
+        for key in _MIRRORS:
+            schedule[key], ok = parse_schedule_field(key, form[key])
+            if not ok:
+                raise ValueError(key)
+        minimum = float(form["min_interval_hours"]) if form["min_interval_hours"] else None
+        start, end = form["window_start"], form["window_end"]
+        window = local_window_to_utc(f"{start}-{end}" if start or end else "")
+        limit = int(form["max_per_hour"])
+        if (minimum is not None and not 1 <= minimum <= 336) or window is None or limit <= 0:
+            raise ValueError("limits")
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return _page(request, db, user, status_code=400, error=_("Plan kaydedilemedi. Saatleri, aralıkları ve bakım penceresini kontrol edin."))
+
+    # Keep legacy readers and health thresholds in sync without duplicating a clock.
+    schedule["image_cycle_interval_hours"] = plans["image"]["interval_hours"]
+    schedule["image_plan"] = {k: v for k, v in plans["image"].items() if k != "interval_hours"}
+    changes = {
+        REPO_SCAN_POLICY_KEY: {"mode": "scheduled", **plans["repo"]},
+        SCAN_SCHEDULE_KEY: schedule,
+        HOST_SCHEDULE_KEY: {"plan": plans["host"], "min_interval_hours": minimum, "default_window": window},
+        VIEWER_TRIGGER_KEY: {"enabled": form.get("enabled") == "true", "max_per_hour": limit},
+    }
+    for key, value in changes.items():
+        set_setting(db, key, value, updated_by_user_id=user.id)
+    record_audit(db, user, "settings_scan_schedule_updated", "settings", SCAN_SCHEDULE_KEY, changes)
+    db.expire_all()
+    return _page(request, db, user, flash_ok=_("Tarama planı kaydedildi."))
 
 
 async def _schedule_form_keys(request: Request) -> set[str]:
@@ -254,7 +169,7 @@ def update_scan_schedule(
         "image_cycle_interval_hours": image_cycle_interval_hours,
     }
     stored = stored_scan_schedule(db)
-    value = {k: stored.get(k) for k in SCAN_SCHEDULE_FIELDS}
+    value = dict(stored)
     for key, raw in submitted.items():
         if key not in submitted_keys:
             continue
@@ -296,7 +211,7 @@ def update_host_schedule(
     if window_utc is None:
         return _page(request, db, user, status_code=400,
                      error=_("Varsayılan bakım penceresi 'SS:DD-SS:DD' biçiminde olmalı, örn. 01:00-07:00."))
-    value = {"min_interval_hours": value_hours, "default_window": window_utc}
+    value = {**(get_setting(db, HOST_SCHEDULE_KEY) or {}), "min_interval_hours": value_hours, "default_window": window_utc}
     set_setting(db, HOST_SCHEDULE_KEY, value, updated_by_user_id=user.id)
     record_audit(db, user, "settings_host_schedule_updated", "settings", HOST_SCHEDULE_KEY, value)
     return _page(request, db, user, flash_ok=_("Sunucu tarama zamanlaması kaydedildi."))

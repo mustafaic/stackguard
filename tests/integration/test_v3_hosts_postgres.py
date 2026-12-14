@@ -807,3 +807,31 @@ def test_deploying_instances_rows_exist_after_processing(session, tmp_path):
     _scan(session, h, tmp_path, raw=_v2(containers=block), dry_inventory=True)
     row = session.execute(select(ImageInstance)).scalar_one()
     assert (row.host_id, row.container_name, row.running, row.origin) == (h.id, "web", True, "pending")
+
+
+def test_host_calendar_waits_for_slot_and_exact_limit_without_drift(session, tmp_path):
+    from core.settings_store import HOST_SCHEDULE_KEY
+
+    cfg = _cfg(tmp_path)
+    now = dt.datetime(2026, 12, 14, 2, tzinfo=dt.timezone.utc)
+    yesterday = now - dt.timedelta(hours=23, minutes=54)
+    h = _host(session, last_collect_at=yesterday, last_executed_at=yesterday, last_collect_status="ok")
+    set_setting(session, HOST_SCHEDULE_KEY, {"default_window": "01:00-04:00",
+                                           "plan": {"hour_utc": 2, "interval_hours": 24}})
+    session.commit()
+    assert schedule_jobs(session, cfg, now - dt.timedelta(minutes=1)) == 0
+    assert schedule_jobs(session, cfg, now) == 1
+    session.commit()
+    [job] = _jobs(session)
+    assert job.not_before == now + dt.timedelta(minutes=6) and job.maintenance_window == "01:00-04:00"
+    job.status = "done"
+    session.commit()
+    assert schedule_jobs(session, cfg, now + dt.timedelta(minutes=20)) == 0
+    assert schedule_jobs(session, cfg, now + dt.timedelta(hours=12)) == 0
+    set_setting(session, HOST_SCHEDULE_KEY, {"plan": {"enabled": False}, "min_interval_hours": 6})
+    session.commit()
+    assert schedule_jobs(session, cfg, now + dt.timedelta(days=1)) == 0
+    h.collect_requested_at = now
+    session.commit()
+    assert schedule_jobs(session, cfg, now + dt.timedelta(days=1)) == 1
+    assert _jobs(session)[-1].reason == "manual"

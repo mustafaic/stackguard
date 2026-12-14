@@ -14,6 +14,7 @@ from core.access import AccessScope, FULL_ACCESS
 from core.eol import eol_status
 from core.host_collector import CURRENT_COLLECTOR_VERSION
 from core.image_usage import digests_in_use_query, repo_digest_expr
+from core.scan_plan import host_interval, host_plan
 from core.rhel_gate import rhel_blocked, rhel_unverified
 from core.models import Host, HostFinding, HostScan, Image, ImageFinding, ImageInstance, RepoImageRef, SystemHeartbeat
 from core.view_policy import actionable_clause
@@ -216,8 +217,9 @@ def host_coverage(db: DbSession, rhel_validated: bool = False, scope: AccessScop
     collect_failed = [h for h in hosts if h.enabled and h.last_collect_status == "failed"]
     key_mismatch = [h for h in collect_failed if h.last_collect_error == "host_key_mismatch"]
     never = [h for h in hosts if h.enabled and h.last_success_scan_at is None]
+    plan = host_plan(db)
     stale = [h for h in hosts if h.enabled and h.last_success_scan_at is not None
-             and (now - h.last_success_scan_at).total_seconds() > 3 * h.scan_frequency_hours * 3600]
+             and (now - h.last_success_scan_at).total_seconds() > 3 * host_interval(plan, h.scan_frequency_hours) * 3600]
     partial = [h for h in hosts if h.id in latest and latest[h.id].status == "partial"]
     third_party = [(h, latest[h.id]) for h in hosts if h.id in latest and (latest[h.id].third_party_count or 0) > 0]
     eol_unknown = [h for h in hosts if h.os_id and eol_status(h.os_id, h.os_version_id)[0] == "unknown"]

@@ -598,11 +598,13 @@ def test_host_schedule_settings_validate_and_apply(session):
     assert stored == {"min_interval_hours": 6.0, "default_window": "22:00-04:00"}
 
 
-def test_host_exclusion_toggle_is_reachable_from_schedule_page(session):
+def test_schedule_links_to_asset_management_for_host_exclusion(session):
     host = _host(session)
     client = _client(session)
     page = client.get("/schedule").text
-    assert host.hostname in page and f"/infra/servers/{host.id}/toggle" in page
+    assert 'href="/repositories"' in page and f"/infra/servers/{host.id}/toggle" not in page
+    assert 'href="/infra/servers"' in page and host.hostname in client.get("/infra/servers").text
+    assert f"/infra/servers/{host.id}/toggle" in client.get(f"/infra/servers/{host.id}").text
     token = _csrf(client, "/schedule")
     r = client.post(f"/infra/servers/{host.id}/toggle", data={"csrf_token": token, "next": "/schedule#host-plan"},
                     follow_redirects=False)

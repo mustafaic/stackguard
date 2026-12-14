@@ -700,11 +700,10 @@ def test_image_inventory_and_container_last_page(db):
     db.commit()
     client = _login("manager")
     inventory = client.get("/infra/images?image_page=6").context
-    plan = client.get("/schedule?image_page=6").context["scope"]
-    assert inventory["images_total"] == plan["images_total"] == 503
-    assert inventory["images_excluded"] == plan["images_excluded"] == 250
-    assert len(plan["images"]) == 3
-    assert [i.digest for i in plan["images"]] == [i.digest for i in inventory["images"]]
+    assert "scope" not in client.get("/schedule?image_page=6").context
+    assert inventory["images_total"] == 503
+    assert inventory["images_excluded"] == 250
+    assert len(inventory["images"]) == 3
     filtered = client.get("/infra/images?image_q=test-498&running=yes&image_state=excluded").context
     assert filtered["image_page"].total == 1
     server = client.get(f"/infra/servers/{mine}?container_page=6")

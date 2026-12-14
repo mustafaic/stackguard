@@ -100,3 +100,25 @@ def test_email_event_selection():
         _NoDb(), event_type="daily_digest", dedup_key="x", channel="email", recipients=["a@example"],
         subject="s", body="b", smtp_settings=smtp)
     assert sent == 0
+
+
+def test_calendar_slots_for_all_periods_restart_and_weekday():
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    from core.scan_plan import make_plan, due_slot, next_check, normalized_clock
+
+    zone = ZoneInfo("Europe/Istanbul")
+    monday = dt.datetime(2026, 12, 14, 0, 0, tzinfo=zone)
+    original = normalized_clock({}, hour=0)
+    for hours in (6, 12, 24, 48, 168):
+        plan = make_plan(original, hours, 1, 0, monday, zone, True)
+        start = monday + dt.timedelta(hours=1)
+        assert next_check(plan, None, monday) == start
+        assert due_slot(plan, None, start + dt.timedelta(minutes=57)) == start
+        assert due_slot(plan, start, start + dt.timedelta(minutes=57)) is None
+        assert next_check(plan, start + dt.timedelta(minutes=50), start + dt.timedelta(hours=1)) == start + dt.timedelta(hours=hours)
+        assert next_check({**plan, "enabled": False}, None, start) is None
+    plan = make_plan(original, 48, 3, 0, monday + dt.timedelta(hours=10), zone, True)
+    tomorrow = monday + dt.timedelta(days=1, hours=3)
+    assert next_check(plan, None, monday + dt.timedelta(hours=10)) == tomorrow
+    assert make_plan(plan, 48, 3, 5, tomorrow + dt.timedelta(hours=4), zone, True) == plan

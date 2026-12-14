@@ -34,6 +34,7 @@ from core.eol import eol_status
 from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
 from core.host_collector import CURRENT_COLLECTOR_VERSION
 from core.host_schedule import limit_remaining
+from core.scan_plan import host_plan
 from core.host_validation import ENVIRONMENTS, validate_host_input
 from core.netbox_client import NetboxError, load_credentials as netbox_credentials, search_servers
 from core.rhel_gate import rhel_blocked, rhel_unverified
@@ -265,7 +266,7 @@ def server_detail(
     ).scalars().all()
     return render_page(
         request, "infra_server_detail.html",
-        {"host": host, "scans": scans, "latest": latest, "findings": findings, "filters": filters,
+        {"host": host, "host_plan": host_plan(db), "scans": scans, "latest": latest, "findings": findings, "filters": filters,
          "page": page, "page_size": FINDINGS_PAGE_SIZE, "total": total, "sort": sort, "dir": dir,
          "kill": kill_switch_state(db), "containers": containers, "container_page": container_page, "eol_state": eol_state, "eol_date": eol_date,
          "image_counts": open_counts_by_digest(db, digests),

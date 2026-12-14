@@ -112,7 +112,7 @@ def _hex(digest: str) -> str:
 # --- 1. etiket -> digest -------------------------------------------------------------
 
 
-def resolve_refs(session: Session, cfg: ImageCfg, reg: Any = registry_mod) -> Dict[str, int]:
+def resolve_refs(session: Session, cfg: ImageCfg, reg: Any = registry_mod, *, initial_only: bool = False) -> Dict[str, int]:
     cutoff = _now() - dt.timedelta(hours=cfg.resolve_interval_hours)
     rows = session.execute(
         select(RepoImageRef).where(
@@ -121,6 +121,8 @@ def resolve_refs(session: Session, cfg: ImageCfg, reg: Any = registry_mod) -> Di
     ).scalars().all()
     by_name: Dict[str, List[RepoImageRef]] = {}
     for r in rows:
+        if initial_only and (r.platform_digest or r.resolve_error):
+            continue
         stale = r.digest is None or r.digest_resolved_at is None or r.digest_resolved_at < cutoff
         if stale or (r.platform_digest is None and r.resolve_error is None):
             by_name.setdefault(r.image_name, []).append(r)
@@ -345,12 +347,13 @@ def deployed_after_onboarding(session: Session, digest: str) -> bool:
     return False
 
 
-def match_image(session: Session, cfg: ImageCfg, img: Image, db: DbInfo, run_job: Any = run_worker_job) -> MatchOutcome:
+def match_image(session: Session, cfg: ImageCfg, img: Image, db: DbInfo, run_job: Any = run_worker_job,
+                *, scheduled: bool = False) -> MatchOutcome:
     run = ScanRun(
         run_type="image_scan", repo_id=None, status="failed", scanner_name="trivy", advisory_db_as_of=db.updated_at,
         details={"digest": img.digest, "db_version": db.version,
                  "trigger_reason": "initial" if img.last_matched_at is None else
-                 ("database_update" if img.last_match_db_as_of != db.updated_at else "scheduled")}, started_at=_now(),
+                 ("database_update" if not scheduled and img.last_match_db_as_of != db.updated_at else "scheduled")}, started_at=_now(),
     )
     session.add(run)
     session.flush()
@@ -385,7 +388,8 @@ def match_image(session: Session, cfg: ImageCfg, img: Image, db: DbInfo, run_job
     return MatchOutcome(run.status, len(matched.vulns), reason)
 
 
-def images_needing_match(session: Session, db: DbInfo, interval_hours: float = 6) -> List[Image]:
+def images_needing_match(session: Session, db: DbInfo, interval_hours: float = 6, *,
+                         slot: Optional[dt.datetime] = None, initial_only: bool = False) -> List[Image]:
     cutoff = _now() - dt.timedelta(hours=interval_hours)
     digests = sorted(digests_in_use(session))
     if not digests:
@@ -393,6 +397,10 @@ def images_needing_match(session: Session, db: DbInfo, interval_hours: float = 6
     imgs = session.execute(
         select(Image).where(Image.digest.in_(digests), Image.status == "ready", Image.scan_excluded.is_(False))
     ).scalars().all()
+    if initial_only:
+        return [i for i in imgs if i.last_matched_at is None]
+    if slot is not None:
+        return [i for i in imgs if i.last_matched_at is None or i.last_matched_at < slot]
     return [
         i for i in imgs
         if i.last_matched_at is None or i.last_match_db_as_of != db.updated_at or i.last_match_status != "success" or i.last_matched_at < cutoff
@@ -462,19 +470,23 @@ def enqueue_image_ref_syncs(session: Session, max_per_cycle: int = 200) -> int:
 
 
 def run_image_cycle(
-    cfg: ImageCfg, reg: Any = registry_mod, run_job: Any = run_worker_job, match_interval_hours: float = 6
+    cfg: ImageCfg, reg: Any = registry_mod, run_job: Any = run_worker_job, match_interval_hours: float = 6,
+    *, slot: Optional[dt.datetime] = None, initial_only: bool = False,
 ) -> Dict[str, Any]:
     """Tam dongu. Her adim ayri transaction (uzun cekimler DB transaction'i tutmaz)."""
     summary: Dict[str, Any] = {"cleaned": cleanup_store(cfg)}
     with session_scope() as session:
-        summary["backfill_enqueued"] = enqueue_image_ref_syncs(session)
-        summary["resolve"] = resolve_refs(session, cfg, reg)
+        summary["backfill_enqueued"] = 0 if initial_only else enqueue_image_ref_syncs(session)
+        summary["resolve"] = resolve_refs(session, cfg, reg, initial_only=initial_only)
     if cfg.import_enabled:
         from orchestrator.image_import import process_imports
 
         summary["imports"] = process_imports(cfg, run_job)
     with session_scope() as session:
         digests = acquisition_targets(session, cfg)
+        if initial_only:
+            existing = set(session.scalars(select(Image.digest).where(Image.status != "pending")))
+            digests = [d for d in digests if d not in existing]
     acquired = {"ready": 0, "not_assessed": 0, "failed": 0, "deferred": 0, "skipped": 0}
     attempts = 0
     for digest in digests:
@@ -496,17 +508,18 @@ def run_image_cycle(
         summary["match_skipped"] = "trivy_db_missing"
     else:
         with session_scope() as session:
-            todo = [i.digest for i in images_needing_match(session, db, match_interval_hours)]
+            todo = [i.digest for i in images_needing_match(session, db, match_interval_hours, slot=slot, initial_only=initial_only)]
         for digest in todo:
             with session_scope() as session:
                 img = session.get(Image, digest)
                 if img is None or img.sbom_gz is None:
                     continue
-                outcome = match_image(session, cfg, img, db, run_job)
+                outcome = match_image(session, cfg, img, db, run_job, scheduled=slot is not None)
             matched[outcome.status] = matched.get(outcome.status, 0) + 1
     summary["match"] = matched
     with session_scope() as session:
-        summary["reconcile"] = reconcile(session, cfg)
+        if not initial_only:
+            summary["reconcile"] = reconcile(session, cfg)
         summary["enrich"] = enrich_image_findings(session)
         summary["images"] = image_status_counts(session)
     return summary

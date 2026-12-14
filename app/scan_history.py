@@ -113,7 +113,7 @@ def _target_label(run: ScanRun, repo_names: dict, host_names: dict) -> str:
     if category == "repo":
         if run.repo_id is None:
             if run.run_type == "daily_match" and details.get("trigger_reason") == "scheduled":
-                return _("Günlük repo kontrolü")
+                return _("Planlı repo kontrolü") if details.get("interval_hours", 24) != 24 else _("Günlük repo kontrolü")
             # Hat B: tek bir repo degil, tum repolarin envanteri yeni yayimlanan aciklarla yeniden eslestirilir.
             return _("Tüm repolar (yeni açık eşleştirmesi)") if run.run_type == "daily_match" else "-"
         return repo_names.get(run.repo_id, f"repo #{run.repo_id}")

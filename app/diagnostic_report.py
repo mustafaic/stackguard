@@ -6,11 +6,12 @@ import json
 
 from sqlalchemy import func, select
 
-from app.deps import _display_tz
+from app.deps import _display_tz, _settings
 from app.scan_history import grouped_runs, trigger_code
-from app.time_display import utc_hour_to_local
 from core.models import ScanRun, SystemHeartbeat
-from core.repo_scan_policy import SCHEDULED_CHECK_BEAT, effective_repo_scan_policy, next_scheduled_check
+from core.repo_scan_policy import SCHEDULED_CHECK_BEAT, effective_repo_scan_policy
+from core.scan_plan import HOST_BEAT, IMAGE_BEAT, anchor, host_plan, image_plan, next_check
+from core.settings_store import HOST_KILL_SWITCH_KEY, get_setting
 
 TYPES = {"json": "application/json", "txt": "text/plain", "csv": "text/csv"}
 
@@ -34,15 +35,25 @@ def scan_summary(db, report):
     """Only timestamps, bounded codes and counts. Never include targets or raw details."""
     tz = _display_tz()
     now = dt.datetime.fromisoformat(report["generated_at"])
-    policy = effective_repo_scan_policy(db)
-    beat = db.get(SystemHeartbeat, SCHEDULED_CHECK_BEAT)
-    last = beat.last_success_at if beat else None
-    report["scan_schedule"] = {
-        "timezone": str(tz), "daily_local": f"{utc_hour_to_local(policy['hour_utc']):02d}:00",
-        "daily_utc": f"{policy['hour_utc']:02d}:00",
-        "last_attempt": last.astimezone(tz).isoformat() if last else None,
-        "next_check": next_scheduled_check(policy, last, now).astimezone(tz).isoformat(),
-    }
+    scan_schedule = {"timezone": str(tz)}
+    kill = (get_setting(db, HOST_KILL_SWITCH_KEY) or {}).get("stopped")
+    for kind, plan, key, available in (
+        ("repo", effective_repo_scan_policy(db), SCHEDULED_CHECK_BEAT, True),
+        ("image", image_plan(db, _settings), IMAGE_BEAT, _settings.image_scan_enabled),
+        ("host", host_plan(db), HOST_BEAT, _settings.host_scan_enabled and not kill),
+    ):
+        beat = db.get(SystemHeartbeat, key)
+        last = beat.last_success_at if beat else None
+        upcoming = next_check(plan, last, now) if available else None
+        local = anchor(plan).astimezone(tz)
+        scan_schedule[kind] = {
+            "enabled": bool(available and plan.get("enabled", True)), "interval_hours": plan["interval_hours"],
+            "local_time": local.strftime("%H:%M"), "utc_time": anchor(plan).strftime("%H:%M"),
+            "iso_weekday": local.isoweekday() if plan["interval_hours"] == 168 else None,
+            "last_attempt": last.astimezone(tz).isoformat() if last else None,
+            "next_check": upcoming.astimezone(tz).isoformat() if upcoming else None,
+        }
+    report["scan_schedule"] = scan_schedule
     query = grouped_runs(select(
         ScanRun.id, ScanRun.started_at, ScanRun.finished_at, ScanRun.run_type,
         ScanRun.details["trigger_reason"].astext, ScanRun.details["queued"], func.count().over()

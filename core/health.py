@@ -41,15 +41,19 @@ def components(settings: Any, schedule: Optional[Dict[str, Any]] = None,
         item = (schedule or {}).get(key)
         return item.hours if item is not None else default
 
+    def planned(key: str) -> bool:
+        return getattr((schedule or {}).get(key), "enabled", True)
+
     db_sync = hours("advisory_db_sync_interval_hours", settings.trivy_db_sync_interval_hours)
     return [
         Component("mirror_sync", "Advisory aynası (OSV / KEV / EPSS)", hours("mirror_sync_interval_hours", settings.mirror_sync_interval_hours), True),
-        Component("hat_b", "Repo tam eşleştirme", 24, True),
+        Component("hat_b", "Repo tam eşleştirme", hours("repo_cycle_interval_hours", 24), planned("repo_cycle_interval_hours")),
         Component("canary", "Uçtan uca canary testi", settings.canary_interval_hours, True),
         Component("daily_digest", "Günlük özet bildirimi", digest_interval_hours or settings.daily_jobs_interval_hours, True, watched=False),
         Component("mirror_trivy", "Trivy veritabanı senkronu", db_sync, vuln_db),
         Component("mirror_grype", "Grype veritabanı senkronu", db_sync, vuln_db and settings.grype_enabled),
-        Component("image_scan", "İmaj tarama döngüsü", hours("image_cycle_interval_hours", settings.image_cycle_interval_hours), settings.image_scan_enabled),
+        Component("image_scan", "İmaj tarama döngüsü", hours("image_cycle_interval_hours", settings.image_cycle_interval_hours),
+                  settings.image_scan_enabled and planned("image_cycle_interval_hours")),
         Component("host_scan", "Sunucu tarama döngüsü", settings.host_cycle_interval_minutes / 60, settings.host_scan_enabled),
         Component("executor", "Sunucu toplama servisi (executor)", EXECUTOR_INTERVAL_HOURS, settings.host_scan_enabled),
     ]

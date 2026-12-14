@@ -53,7 +53,7 @@ def limit_remaining(last_executed_at: Optional[dt.datetime], min_interval_hours:
 def due_reason(
     *, now: dt.datetime, last_collect_at: Optional[dt.datetime], last_status: Optional[str], last_error: Optional[str],
     last_executed_at: Optional[dt.datetime], requested_at: Optional[dt.datetime], frequency_hours: int,
-    min_interval_hours: float,
+    min_interval_hours: float, calendar_due: bool = False,
 ) -> Optional[str]:
     """'manual' | 'scheduled' | None. Gunluk limit HER ZAMAN once gelir (elle istek de asamaz)."""
     if limit_remaining(last_executed_at, min_interval_hours, now) > dt.timedelta(0):
@@ -64,6 +64,8 @@ def due_reason(
         return "scheduled"
     age = now - last_collect_at
     if last_status == "ok":
+        if calendar_due:
+            return "scheduled"  # The absolute slot replaces the rolling frequency, never the safety limit.
         wait = dt.timedelta(hours=max(frequency_hours, min_interval_hours))
     elif last_error in PERMANENT_ERRORS:
         wait = dt.timedelta(hours=PERMANENT_RETRY_HOURS)

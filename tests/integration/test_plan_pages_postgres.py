@@ -76,6 +76,10 @@ def test_section_links_resolve_for_each_role(session, role):
         response = client.get(path)
         assert response.status_code == 200
         html = response.text
+        if path == "/schedule":
+            assert "data-sections" not in html
+            assert 'id="plan-advanced"' in html and ('id="viewer-trigger"' in html) == (role == "admin")
+            continue
         navigation = html.split("data-sections", 1)[1].split("</nav>", 1)[0]
         targets = re.findall(r'href="#([^"]+)"', navigation)
         assert targets and len(set(targets)) == len(targets)
@@ -85,17 +89,14 @@ def test_section_links_resolve_for_each_role(session, role):
         if path == "/notifications":
             assert targets[0] == ("channels" if role == "admin" else "my-notifications")
             assert ("email-settings" in targets) == (role == "admin")
-        if path == "/schedule":
-            assert ("viewer-trigger" in targets) == (role == "admin")
 
 
 def test_viewer_sees_current_plan_but_no_forms(session):
     viewer = _client(session, "viewer")
     schedule = viewer.get("/schedule")
     assert schedule.status_code == 200
-    # Varsayilan repo tarama politikasi (2026-12-11): her commit'te degil, gunde bir degisiklik kontrolu.
-    assert 'id="plan-now"' in schedule.text and "Değişiklik kontrolü" in schedule.text and "günde bir" in schedule.text
-    assert 'id="repo-policy"' in schedule.text and "/settings/repo-scan-policy" not in schedule.text
+    assert 'id="plan-now"' in schedule.text and "Her gün" in schedule.text
+    assert "03:00" in schedule.text and "/settings/asset-plan" not in schedule.text and "<select" not in schedule.text
     assert 'href="/schedule" class="active"' in schedule.text
     assert "/settings/scan-schedule" not in schedule.text and "Planı yalnız yöneticiler değiştirebilir." in schedule.text
     notifications = viewer.get("/notifications")
@@ -103,7 +104,7 @@ def test_viewer_sees_current_plan_but_no_forms(session):
     assert 'id="event-matrix"' in notifications.text and "Kritik repo bulgusu" in notifications.text
     assert "/settings/notifications" not in notifications.text and "/settings/teams" not in notifications.text
     token = _csrf(viewer, "/schedule")
-    for path in ("/settings/scan-schedule", "/settings/host-schedule", "/settings/digest-schedule", "/settings/teams",
+    for path in ("/settings/asset-plan", "/settings/scan-schedule", "/settings/host-schedule", "/settings/digest-schedule", "/settings/teams",
                  "/settings/repo-scan-policy"):
         assert viewer.post(path, data={"csrf_token": token}).status_code == 403, path
 
@@ -111,10 +112,10 @@ def test_viewer_sees_current_plan_but_no_forms(session):
 def test_admin_scan_schedule_cards_merge_and_validate(session):
     admin = _client(session)
     page = admin.get("/schedule").text
-    assert "/settings/scan-schedule" in page and 'id="plan-edit"' in page
+    assert "/settings/asset-plan" in page and 'id="plan-edit"' in page
     token = _csrf(admin, "/schedule")
     assert 'name="hat_b_interval_hours"' not in page and 'name="repo_poll_interval_minutes"' not in page
-    assert 'id="policy-hour"' in page and 'value="3" selected>03:00' in page
+    assert 'name="repo_hour"' in page and 'value="3" selected>03:00' in page
     assert admin.post("/settings/scan-schedule", data={"csrf_token": token, "hat_b_interval_hours": "6"}).status_code == 400
     ok = admin.post("/settings/scan-schedule", data={"csrf_token": token, "mirror_sync_interval_hours": "12"})
     assert ok.status_code == 200 and "Tarama periyotları kaydedildi." in ok.text
@@ -187,3 +188,42 @@ def test_repo_scan_policy_saved_in_utc_and_read_by_orchestrator(session):
     assert _setting(session, "repo_scan_policy")["hour_utc"] == 22
     audit = session.execute(text("SELECT count(*) FROM audit_log WHERE action = 'settings_repo_scan_policy_updated'")).scalar()
     assert audit == 2
+
+
+def _calendar_data(admin):
+    return dict(csrf_token=_csrf(admin, "/schedule"), repo_interval="6", repo_hour="3", repo_weekday="0",
+                image_interval="168", image_hour="1", image_weekday="0", host_interval="48", host_hour="5",
+                host_weekday="0", repo_state="active", image_state="active", host_state="active",
+                mirror_sync_interval_hours="12", advisory_db_sync_interval_hours="6", min_interval_hours="24",
+                window_start="23:00", window_end="06:00", max_per_hour="5", enabled="true")
+
+
+def test_one_calendar_form_is_atomic_and_round_trips_across_midnight(session):
+    from core.repo_scan_policy import effective_repo_scan_policy
+    from core.scan_plan import anchor, host_plan, image_plan
+    from core.schedule import effective_scan_schedule
+    from app.routes_schedule import _settings
+
+    admin = _client(session)
+    data = _calendar_data(admin)
+    for field, value in (("image_weekday", "7"), ("repo_hour", "25"), ("window_end", ""),
+                         ("repo_interval", "18"), ("min_interval_hours", "nan"), ("host_state", "x")):
+        assert admin.post("/settings/asset-plan", data={**data, field: value}).status_code == 400
+        assert not session.scalar(text("SELECT count(*) FROM settings WHERE key = ANY(:k)"), {"k": list(KEYS)})
+    saved = admin.post("/settings/asset-plan", data=data)
+    assert saved.status_code == 200
+    assert len(saved.context["rows"]) == 3 and saved.context["rows"][1]["weekday"] == 0
+    assert saved.context["rows"][1]["hour"] == 1
+    assert anchor(image_plan(session, _settings)).weekday() == 6
+    assert image_plan(session, _settings)["hour_utc"] == 22
+    assert effective_repo_scan_policy(session)["interval_hours"] == 6
+    assert _setting(session, "host_schedule")["default_window"] == "20:00-03:00"
+    assert _setting(session, "viewer_manual_trigger") == {"enabled": True, "max_per_hour": 5}
+    date = host_plan(session)["anchor_date"]
+    data.update(repo_state="paused", image_state="paused", host_state="paused")
+    saved = admin.post("/settings/asset-plan", data=data)
+    session.expire_all()
+    assert all(r["next"] is None for r in saved.context["rows"])
+    assert host_plan(session)["anchor_date"] == date
+    schedule = effective_scan_schedule(session, _settings)
+    assert not schedule["image_cycle_interval_hours"].enabled and not schedule["repo_cycle_interval_hours"].enabled

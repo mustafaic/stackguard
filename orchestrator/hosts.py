@@ -39,10 +39,11 @@ from core.host_collector import (
     CollectorError, HostSnapshot, build_host_sbom, filter_kernel_packages, mark_third_party, parse_collector_output, trivy_os_for,
 )
 from core.engine_union import group_by_source
-from core.host_schedule import due_reason
+from core.host_schedule import due_reason, limit_remaining
+from core.scan_plan import HOST_BEAT, due_slot, host_plan
 from core.image_model import enrich_asset_findings, host_fix_fn, ingest_host_findings
 from core.models import (
-    AdvisoryMirrorSync, AuditLog, CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, RawCollection, ScanRun,
+    AdvisoryMirrorSync, AuditLog, CollectionJob, Host, HostFinding, HostFindingEvent, HostScan, RawCollection, ScanRun, SystemHeartbeat,
 )
 from core.rhel_gate import REASON_RHEL_NOT_VALIDATED, rhel_blocked
 from core.runtime_modules import ENGINE as RUNTIME_ENGINE, build_runtime_sbom, parse_runtime_matches, runtime_components
@@ -148,8 +149,13 @@ def cancel_orphan_jobs(session: Session, now: dt.datetime) -> int:
 def schedule_jobs(session: Session, cfg: HostCfg, now: dt.datetime, rng: Callable[[], float] = random.random) -> int:
     if kill_switch_on(session):
         return 0
-    # Admin panelden (Ayarlar) DB'ye yazilmis zamanlama varsa ENV varsayilanini (cfg) ezer --
-    # bkz. app/routes_settings.py::update_host_schedule, core/settings_store.py.
+    # The beat and pending jobs commit together. Manual and initial requests use the
+    # same lock but never depend on a scheduled slot.
+    if not session.scalar(select(func.pg_try_advisory_xact_lock(734191828))):
+        return 0
+    plan = host_plan(session)
+    beat = session.get(SystemHeartbeat, HOST_BEAT)
+    slot = due_slot(plan, beat.last_success_at if beat else None, now)
     schedule_override = get_setting(session, HOST_SCHEDULE_KEY, default={}) or {}
     min_interval_hours = schedule_override.get("min_interval_hours") or cfg.min_interval_hours
     default_window = schedule_override.get("default_window") or ""
@@ -164,20 +170,34 @@ def schedule_jobs(session: Session, cfg: HostCfg, now: dt.datetime, rng: Callabl
     for h in hosts:
         if h.id in busy or h.id in unprocessed:
             continue
+        manual = h.collect_requested_at and (not h.last_collect_at or h.collect_requested_at > h.last_collect_at)
+        earliest = now
+        if h.last_collect_at is not None and not manual:
+            if slot is None or h.last_collect_at >= slot:
+                continue
+            # Don't skip tomorrow's entire slot because yesterday's collection
+            # finished a few minutes late. Enforce the exact limit via not_before.
+            earliest += limit_remaining(h.last_executed_at, min_interval_hours, now)
+            if h.scan_frequency_hours != 24 and h.last_collect_status == "ok":
+                earliest = max(earliest, h.last_collect_at + dt.timedelta(hours=h.scan_frequency_hours))
+            if earliest >= slot + dt.timedelta(hours=plan["interval_hours"]):
+                continue
         reason = due_reason(
-            now=now, last_collect_at=h.last_collect_at, last_status=h.last_collect_status, last_error=h.last_collect_error,
+            now=earliest, last_collect_at=h.last_collect_at, last_status=h.last_collect_status, last_error=h.last_collect_error,
             last_executed_at=h.last_executed_at, requested_at=h.collect_requested_at,
-            frequency_hours=h.scan_frequency_hours, min_interval_hours=min_interval_hours,
+            frequency_hours=h.scan_frequency_hours, min_interval_hours=min_interval_hours, calendar_due=slot is not None,
         )
         if reason is None:
             continue
         delay = rng() * cfg.jitter_seconds if reason == "scheduled" else 0
         session.add(CollectionJob(
-            host_id=h.id, status="pending", reason=reason, not_before=now + dt.timedelta(seconds=delay),
+            host_id=h.id, status="pending", reason=reason, not_before=max(earliest, now + dt.timedelta(seconds=delay)),
             maintenance_window=h.maintenance_window or default_window, hostname=h.hostname, ip=h.ip, ssh_port=h.ssh_port, ssh_user=h.ssh_user,
             credential_ref=h.credential_ref, host_key=h.host_key, environment=h.environment,
         ))
         created += 1
+    if slot is not None:
+        session.merge(SystemHeartbeat(component=HOST_BEAT, last_success_at=now, detail={"queued": created}))
     session.flush()
     return created
 
@@ -410,7 +430,7 @@ def match_host_scan(session: Session, cfg: HostCfg, scan: HostScan, host: Host, 
     return status
 
 
-def hosts_needing_rematch(session: Session, db: DbInfo, interval_hours: float, rhel_validated: bool = False) -> List[int]:
+def hosts_needing_rematch(session: Session, db: DbInfo, interval_hours: float, rhel_validated: bool = False, *, only_new: bool = False) -> List[int]:
     """Her host'un EN SON SBOM'lu taramasi: yeni DB / eski eslestirme / eslestirilmemis -> eslestir (SSH'siz)."""
     cutoff = _now() - dt.timedelta(hours=interval_hours)
     out: List[int] = []
@@ -421,7 +441,8 @@ def hosts_needing_rematch(session: Session, db: DbInfo, interval_hours: float, r
         ).scalar_one_or_none()
         if scan is None or rhel_blocked((scan.details or {}).get("os_id"), environment, rhel_validated):
             continue
-        if scan.last_matched_at is None or scan.last_match_db_as_of != db.updated_at or scan.last_matched_at < cutoff:
+        if scan.last_matched_at is None or (not only_new and (
+                scan.last_match_db_as_of != db.updated_at or scan.last_matched_at < cutoff)):
             out.append(scan.id)
     return out
 
@@ -470,7 +491,7 @@ def run_host_cycle(cfg: HostCfg, run_job: Any = run_worker_job, reg: Any = regis
             summary["match_skipped"] = "trivy_db_missing"
         else:
             with session_scope() as session:
-                todo = hosts_needing_rematch(session, db, cfg.match_interval_hours, cfg.rhel_validated)
+                todo = hosts_needing_rematch(session, db, cfg.match_interval_hours, cfg.rhel_validated, only_new=True)
             for scan_id in todo:
                 with session_scope() as session:
                     scan = session.get(HostScan, scan_id)

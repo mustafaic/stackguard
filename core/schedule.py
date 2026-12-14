@@ -10,9 +10,10 @@ Kalemler ve sinirlar (bos deger = varsayilan):
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Dict, Optional, Tuple
 
+from core.repo_scan_policy import effective_repo_scan_policy
 from core.settings_store import (
     DEFAULT_DIGEST_SCHEDULE, DEFAULT_SCAN_SCHEDULE, DIGEST_SCHEDULE_KEY, SCAN_SCHEDULE_KEY, get_setting,
 )
@@ -29,6 +30,7 @@ class ScheduleItem:
     source: str  # SOURCE_PANEL | SOURCE_DEFAULT
     minimum: float
     maximum: float
+    enabled: bool = True
 
     @property
     def hours(self) -> float:
@@ -68,6 +70,12 @@ def effective_scan_schedule(session: Any, settings: Any) -> Dict[str, ScheduleIt
             out[key] = ScheduleItem(key, panel, unit, SOURCE_PANEL, lo, hi)
         else:
             out[key] = ScheduleItem(key, round(float(getattr(settings, attr)) * factor, 4), unit, SOURCE_DEFAULT, lo, hi)
+    policy = effective_repo_scan_policy(session)
+    out["repo_cycle_interval_hours"] = ScheduleItem(
+        "repo_cycle_interval_hours", policy["interval_hours"], "hours", SOURCE_PANEL, 6, 168,
+        policy.get("enabled", True))
+    if (stored.get("image_plan") or {}).get("enabled") is False:
+        out["image_cycle_interval_hours"] = replace(out["image_cycle_interval_hours"], enabled=False)
     return out
 
 

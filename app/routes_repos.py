@@ -169,6 +169,7 @@ def _scan_policy_summary(db: DbSession, now: dt.datetime) -> dict:
     beat = db.get(SystemHeartbeat, SCHEDULED_CHECK_BEAT)
     last = beat.last_success_at if beat is not None else None
     return {
+        "interval": policy["interval_hours"],
         "hour_local": f"{utc_hour_to_local(policy['hour_utc']):02d}:00",
         "next": next_scheduled_check(policy, last, now),
     }

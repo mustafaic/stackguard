@@ -125,3 +125,32 @@ def test_image_loops_are_only_started_when_feature_enabled():
 
     src = inspect.getsource(om.lifespan)
     assert "if settings.image_scan_enabled" in src and "_image_loop" in src and "_trivy_db_loop" in src
+
+
+def test_image_calendar_honors_prerequisite_and_runs_once_per_slot(monkeypatch):
+    from core.settings_store import SCAN_SCHEDULE_KEY, set_setting
+
+    now = dt.datetime(2026, 12, 14, 1, tzinfo=dt.timezone.utc)
+    calls = []
+    monkeypatch.setattr(om, "_run_image_cycle", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(om, "_new_images", lambda *args: False)
+    om._image_tick(now)
+    assert not calls
+    with core_db.session_scope() as s:
+        om._write_heartbeat(s, "mirror_trivy")
+        set_setting(s, SCAN_SCHEDULE_KEY, {"image_cycle_interval_hours": 6, "image_plan": {"hour_utc": 1}})
+    om._image_tick(now - dt.timedelta(minutes=1))
+    assert not calls
+    om._image_tick(now + dt.timedelta(minutes=9))
+    om._image_tick(now + dt.timedelta(minutes=49))
+    om._image_tick(now + dt.timedelta(hours=6))
+    assert calls == [{"slot": now}, {"slot": now + dt.timedelta(hours=6)}]
+    with core_db.session_scope() as s:
+        set_setting(s, SCAN_SCHEDULE_KEY, {"image_plan": {"enabled": False}})
+    om._image_tick(now + dt.timedelta(hours=12))
+    assert len(calls) == 2
+    monkeypatch.setattr(om, "_new_images", lambda *args: True)
+    om._image_tick(now + dt.timedelta(hours=13))
+    assert calls[-1] == {"initial_only": True}
+    with core_db.session_scope() as s:
+        s.execute(text("DELETE FROM settings WHERE key='scan_schedule'"))

@@ -393,8 +393,9 @@ def test_schedule_selects_window_pair_and_scan_scope(session):
     session.commit()
     admin = _client(session)
     page = admin.get("/schedule").text
-    assert '<select class="input-sm" name="hat_b_interval_hours"' not in page and 'action="/settings/repo-scan-policy"' in page
-    assert 'id="scan-scope"' in page and "acme/api" in page and "app-01" in page
+    assert '<select class="input-sm" name="hat_b_interval_hours"' not in page and 'action="/settings/asset-plan"' in page
+    assert 'id="scan-scope"' not in page and "acme/api" not in page and "app-01" not in page
+    assert 'href="/repositories"' in page and 'name="window_start"' in page
     token = _csrf(admin, "/schedule")
     ok = admin.post("/settings/host-schedule", data={"csrf_token": token, "min_interval_hours": "12",
                                                      "window_start": "01:00", "window_end": "07:00"})
@@ -413,7 +414,7 @@ def test_schedule_selects_window_pair_and_scan_scope(session):
 
     viewer = _client(session, "viewer")
     vpage = viewer.get("/schedule").text
-    assert 'id="scan-scope"' in vpage and "/repositories/91/exclude" not in vpage and "<select" not in vpage
+    assert 'id="scan-scope"' not in vpage and "/repositories/91/exclude" not in vpage and "<select" not in vpage
 
 
 # --- 3.1 (2026-12-08): GitHub App olmadan PAT repolari da duzenli kontrol edilir ------------------------------

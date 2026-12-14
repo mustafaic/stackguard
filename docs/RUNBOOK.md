@@ -141,19 +141,34 @@ Panel → *Bildirim ayarları*:
 - Deneme: `docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_daily_digest.py --send`
   → e-posta + Excel eki ve Teams mesajı gelmeli.
 
-**Tarama planı → Repo tarama politikası** bölümünden günlük kontrol saatini belirleyin. Mevcut saat korunur.
-Saat seçilmemişse kontrol 00.00 UTC’de (Türkiye saatiyle 03.00) başlar. Sunucunun saat dilimini değiştirmeniz gerekmez.
-Zamanlayıcı seçili saat içinde yeniden başlarsa o günün kontrolünü bir kez çalıştırır. Saat tamamen geçtikten sonra
-açılırsa sonraki günlük saati bekler. Eski commit ve eşleştirme sıklıkları artık kullanılmaz.
+**Tarama planı** ekranında repo, Docker imajı ve sunucu için ayrı saat, sıklık ve durum seçin.
+6 veya 12 saatte bir, her gün, iki günde bir ve haftada bir seçenekleri vardır. Haftalık planda günü de
+seçin. Örneğin 03.00 ile başlayan altı saatlik plan 03.00, 09.00, 15.00 ve 21.00’de çalışır.
+**Değişiklikleri kaydet** tüm satırları ve gelişmiş ayarları birlikte kaydeder. Yalnız yönetici düzenleyebilir.
 
-Her günlük kontrolde yeni commit’ler ve tanımlı ek dallar veya etiketler kontrol edilir. Mevcut bağımlılıklar
-son indirilen zafiyet verileriyle yeniden eşleştirilir. İki motorun toplamı tek satırda görünür. Değişen repoların
-bağımlılık ve secret taramaları kuyruktan tamamlandıkça ayrıca listelenir. İlk tarama ve **Şimdi tara** beklemez.
-Elle veritabanı güncellemesi yeni OSV verisi indirirse ek eşleştirme yapılır. Günlük saat değişmez.
+Saatler panel saat diliminde gösterilir ve UTC olarak saklanır. Varsayılan saatler Türkiye saatiyle repo
+için 03.00, imaj için 04.00 ve sunucu için 05.00’tir. Kayıtlı repo saati ve imaj periyodu korunur.
+Zamanlayıcı seçili saat içinde yeniden başlarsa kaçırılan işi bir kez başlatabilir. O saat tamamen geçmişse
+sonraki planlı zamanı bekler. İki günlük plan, diğer ayarlar kaydedildiğinde başlangıç tarihini korur.
 
-Tanılama günlüğündeki `scan_schedule` bölümü saat dilimini ve günlük kontrol zamanlarını gösterir.
-`scans` bölümünde seçili aralığın en son 2.000 kaydının zamanı, türü, durumu ve başlatılma nedeni bulunur.
-Eski kayıtlarda neden bilinmiyorsa `legacy` yazılır.
+Duraklatma yalnızca yeni periyodik işleri durdurur. İlk tarama, manuel istekler, başlamış işler ve
+sonuçların işlenmesi bağımsızdır. Sunucuda kapalı servisler panelden açılamaz. Tekil varlıkların
+tarama kapsamını değiştirmek için kaynak adına tıklayarak **Tüm varlıklar** ekranına gidin.
+
+**Gelişmiş ayarlar** bölümünden zafiyet verisi güncelleme aralıklarını, sunucu bakım penceresini,
+iki toplama arasındaki asgari süreyi ve görüntüleyicilerin manuel tarama yetkilerini yönetin.
+Sunucu satırı planlanan işi gösterir. Toplama, güvenlik sınırı dolana ve bakım penceresi açılana kadar
+bekleyebilir. İşler yükü dağıtmak için kısa bir gecikmeyle başlatılabilir. Sunucuya özel bakım penceresi
+önceliklidir. Eski 24 saatlik varsayılan genel planı izler. Diğer özel aralıklar ek alt sınır olarak korunur.
+
+Her planlı repo kontrolünde yeni commit’ler ve tanımlı ek dallar veya etiketler kontrol edilir. Mevcut
+bağımlılıklar son indirilen zafiyet verileriyle eşleştirilir. İki motorun toplamı tek satırda görünür.
+Değişen repoların bağımlılık ve secret taramaları kuyruktan tamamlandıkça ayrıca listelenir.
+Elle veritabanı güncellemesi yeni OSV verisi indirirse ek eşleştirme yapılır. Planlı saat değişmez.
+
+Tanılama günlüğündeki `scan_schedule` bölümü saat dilimini ve üç kaynak türünün kontrol zamanlarını
+gösterir. `scans` bölümünde seçili aralığın en son 2.000 kaydının zamanı, türü, durumu ve başlatılma
+nedeni bulunur. Eski kayıtlarda neden bilinmiyorsa `legacy` yazılır.
 
 **GitHub bağlantısı (tek token, çok repo):** *Repolar → GitHub bağlantısı ekle* → ad + token → "token'ın gördüğü
 repoları listele" (isteğe bağlı org filtresi) ya da "yalnız yazdığım repolar". Orchestrator ~15 sn içinde token'ı
@@ -192,7 +207,7 @@ Her kademeden önce yedek alın (`run --rm backup`); `.env` değişikliğinden s
 | 2 | 5-10 sunucu | `IMAGE_MAX_PULLS_PER_CYCLE=15` | `targets.txt`'e IP ekleyip `restart ssh-gate`; panelden sunucu ekle |
 | 3 | 15-20 sunucu | `IMAGE_MAX_PULLS_PER_CYCLE=20`-`30` (ilk hafta), sonra 10 | Disk %70'i geçerse büyütün |
 
-İmaj çekim limiti: döngü 6 saatte bir, döngü başına `IMAGE_MAX_PULLS_PER_CYCLE` **yeni** imaj (varsayılan 5 =
+İmaj çekim limiti: döngü varsayılan olarak 6 saatte bir, döngü başına `IMAGE_MAX_PULLS_PER_CYCLE` **yeni** imaj (varsayılan 5 =
 günde 20). Daha önce taranmış digest tekrar çekilmez; limit yalnız ilk turu ve yeni sürümleri etkiler.
 Benzersiz imaj sayısı için: `tools/inventory_report.py` (§13.1 adım 8).
 

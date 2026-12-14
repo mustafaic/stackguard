@@ -44,6 +44,7 @@ from core.models import (
     SecretFinding,
 )
 from core.settings_store import SLA_DAYS_KEY, get_setting
+from core.scan_plan import host_interval, host_plan
 from core.sla import compute_due_date, merged_sla_days
 
 SOURCES = ("repo", "image", "host")
@@ -455,6 +456,7 @@ def collect(db: Session, source: str, scope: AccessScope = FULL_ACCESS, *, repo_
         if host_ids:
             brief.hosts = {h.id: h for h in db.execute(
                 select(Host).where(Host.id.in_(host_ids)).order_by(Host.hostname)).scalars()}
+            plan = host_plan(db)
             for hid, host in brief.hosts.items():
                 age = _age_hours(now, host.last_success_scan_at)
                 if host.last_collect_status == "failed":
@@ -462,7 +464,7 @@ def collect(db: Session, source: str, scope: AccessScope = FULL_ACCESS, *, repo_
                                                f"({clean(host.last_collect_error, 40)}); bulgular son başarılı taramaya ait"))
                 elif age is None:
                     brief.stale_assets.append(("host", hid, "başarılı bir taraması yok"))
-                elif age > 2 * (host.scan_frequency_hours or 24):
+                elif age > 2 * host_interval(plan, host.scan_frequency_hours):
                     brief.stale_assets.append(("host", hid, f"son başarılı tarama {age / 24:.1f} gün önce"))
             for hid, name in db.execute(
                 select(ImageInstance.host_id, ImageInstance.container_name)

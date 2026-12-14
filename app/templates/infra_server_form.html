@@ -84,7 +84,7 @@
           <input type="text" id="owner" name="owner" value="{{ form.get('owner', '') }}" maxlength="255">
         </div>
         <div>
-          <label for="scan_frequency_hours">{{ _("Tarama sıklığı (saat, varsayılan 24)") }}</label>
+          <label for="scan_frequency_hours">{{ _("Sunucuya özel en kısa aralık (saat, 24 veya boş ise genel plan)") }}</label>
           {{ field_error("scan_frequency_hours") }}
           <input type="number" id="scan_frequency_hours"{{ invalid_attrs("scan_frequency_hours") }} name="scan_frequency_hours" value="{{ form.get('scan_frequency_hours', '') }}" min="1" max="336">
         </div>

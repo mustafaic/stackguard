@@ -1,322 +1,143 @@
 {% extends "base.html" %}
-{% from "_macros.html" import confirm_action %}
-{% block content %}
-{#- Tarama plani (2026-12-06 sadelestirme): plan TEK tabloda; yonetici sikligi ayni tablodaki acilir
-    listeden secer ve tek "Kaydet" ile gonderir (serbest metin girisi yok). "Taranacak kaynaklar" repo /
-    imaj / sunucu muafiyetini tek yerde toplar. -#}
-{% set is_admin = user.role == "admin" %}
-{% macro next_cell(j) -%}
-  {%- if not j.enabled -%}<span class="hint">{{ tr(j.off_reason) }}</span>
-  {%- elif j.next is none -%}{{ _("İlk fırsatta") }}
-  {%- elif j.next <= now -%}<span class="badge badge-info">{{ _("Sırada") }}</span>
-  {%- else -%}{{ j.next | when }}<div class="hint">{{ j.next | relative }}</div>{%- endif -%}
+{% set admin = user.role == "admin" %}
+{% macro frequency(v) -%}
+  {%- if v == 24 -%}{{ _("Her gün") }}
+  {%- elif v == 168 -%}{{ _("Haftada bir") }}
+  {%- else -%}{{ v | every }}{% endif -%}
 {%- endmacro %}
-{% macro freq_select(j) -%}
-  {% set opts = choices[j.key] %}
-  {% set minutes = j.key.endswith("_minutes") %}
-  <select class="input-sm" name="{{ j.key }}" id="{{ j.key }}" aria-label="{{ tr(j.title) }}">
-    <option value="" {% if stored[j.key] == "" %}selected{% endif %}>{{ _("Varsayılan") }} ({{ (defaults[j.key] / 60 if minutes else defaults[j.key]) | every }})</option>
-    {% for v in opts %}
-    <option value="{{ '%g' | format(v) }}" {% if stored[j.key] != "" and stored[j.key] | float == v | float %}selected{% endif %}>{{ (v / 60 if minutes else v) | every }}</option>
-    {% endfor %}
-  </select>
+{% macro asset_icon(kind) -%}
+<svg class="schedule-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+  {% if kind == "repo" %}<path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v2M3 7v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V10H3"/>
+  {% elif kind == "image" %}<path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/>
+  {% else %}<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.1M7 17.5h.1"/>{% endif %}
+</svg>
 {%- endmacro %}
-{% macro plan_row(j, editable=false) %}
-<tr{% if not j.enabled %} class="plan-off"{% endif %}>
-  <td><div class="plan-job" title="{{ tr(j.desc) }}">{{ tr(j.title) }}</div></td>
-  <td>
-    {% if not j.enabled %}<span class="badge badge-neutral">{{ _("Kapalı") }}</span>
-    {% elif editable and j.editable %}{{ freq_select(j) }}
-    {% elif j.key == "repo_scan_policy" %}<a href="#repo-policy">{{ j.hours | every }} · {{ '%02d:00' | format(repo_policy_hour_local) }}{% if editable %} · {{ _("Düzenle") }}{% endif %}</a>
-    {% else %}{{ j.hours | every }}{% endif %}
-  </td>
-  <td>{% if j.last %}<span title="{{ j.last | relative }}">{{ j.last | when }}</span>{% else %}<span class="muted" title="{{ _('henüz çalışmadı') }}">—</span>{% endif %}</td>
-  <td>{{ next_cell(j) }}</td>
-</tr>
+{% macro mirror(key, label, beat) %}
+<div class="field">
+  <label for="{{ key }}">{{ label }}</label>
+  {% if admin %}<select id="{{ key }}" name="{{ key }}" class="input-sm">
+    <option value="" {% if not stored.get(key) %}selected{% endif %}>{{ _("Varsayılan") }} ({{ defaults[key] | every }})</option>
+    {% for n in choices[key] %}<option value="{{ n }}"{% if stored.get(key) | float == n %} selected{% endif %}>{{ n | every }}</option>{% endfor %}
+  </select>{% else %}{{ (stored.get(key) or defaults[key]) | every }}{% endif %}
+  {% if beats.get(beat) %}<div class="hint">{{ _("Son çalışma") }} · {{ beats[beat] | when }}</div>{% endif %}
+</div>
 {% endmacro %}
-
+{% block content %}
 <div class="page-header">
   <h1>{{ _("Tarama planı") }}</h1>
-  <span class="hint">{% if not is_admin %}{{ _("Planı yalnız yöneticiler değiştirebilir.") }} · {% endif %}{{ tz_label() }}</span>
+  <span class="hint">{{ tz_label() }} · {{ display_zone() }}</span>
 </div>
-<nav class="toc" data-sections aria-label="{{ _('Tarama planı bölümleri') }}">
-  <a href="#plan-now">{{ _("Sıklıklar") }}</a>
-  <a href="#repo-policy">{{ _("Repo tarama politikası") }}</a>
-  <a href="#scan-scope">{{ _("Taranacak kaynaklar") }}</a>
-  <a href="#host-plan">{{ _("Sunucular") }}</a>
-  {% if is_admin %}<a href="#viewer-trigger">{{ _("Tarama izni") }}</a>{% endif %}
-</nav>
-{% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
-
-<div class="card" id="plan-now">
-  <div class="card-head">
-    <h2>{{ _("Tarama sıklıkları") }}</h2>
-    {% if is_admin %}<button class="btn btn-primary" type="submit" form="plan-edit">{{ _("Planı kaydet") }}</button>{% endif %}
-  </div>
-  {% if is_admin %}
-  <form data-guard method="post" action="/settings/scan-schedule" id="plan-edit">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  {% endif %}
-  <div class="table-wrap">
-  <table data-responsive data-plan class="plan-table">
-    <thead><tr><th>{{ _("İş") }}</th><th>{{ _("Sıklık") }}</th><th>{{ _("Son çalışma") }}</th><th>{{ _("Sonraki (yaklaşık)") }}</th></tr></thead>
-    {% for g in groups %}
-    <tbody>
-      <tr class="plan-group"><th colspan="4" scope="rowgroup">{{ tr(g.title) }}</th></tr>
-      {% for j in g.jobs %}{{ plan_row(j, editable=is_admin) }}{% endfor %}
-    </tbody>
-    {% endfor %}
-    <tbody>
-      <tr class="plan-group"><th colspan="4" scope="rowgroup">{{ _("Sunucular") }}</th></tr>
-      <tr{% if not host_scan_enabled %} class="plan-off"{% endif %}>
-        <td><a href="#host-plan">{{ _("Sunucu paket toplama") }}</a></td>
-        <td class="nowrap">
-          {% if host_scan_enabled %}<strong>{{ _("sunucu başına") }}</strong>
-            <div class="hint">{{ _("en sık %(every)s", every=host_min_interval | every) }}</div>
-          {% else %}<span class="badge badge-neutral">{{ _("Kapalı") }}</span>{% endif %}
-        </td>
-        <td colspan="2">
-          {% if not host_scan_enabled %}<span class="hint">{{ _("Sunucu taraması sunucuda kapalı (HOST_SCAN_ENABLED).") }}</span>
-          {% elif kill.stopped %}<span class="badge badge-danger">{{ _("Durduruldu (kill-switch)") }}</span>
-          {% elif default_window_local %}{{ _("Varsayılan bakım penceresi: %(w)s", w=default_window_local) }}
-          {% else %}{{ _("Varsayılan bakım penceresi yok: günün her saatinde taranabilir.") }}{% endif %}
-        </td>
-      </tr>
-    </tbody>
-  </table>
-  </div>
-  {% if is_admin %}
-  </form>
-  {% endif %}
-</div>
-
-<div class="card" id="repo-policy">
-  <h2>{{ _("Repo tarama politikası") }}</h2>
-  <p>{{ _("Yeni commit’ler kontrol edilir ve mevcut bağımlılıklar güncel zafiyet verisiyle eşleştirilir.") }}</p>
-  {% if is_admin %}
-  <form data-guard method="post" action="/settings/repo-scan-policy" class="policy-form"
-        data-confirm="{{ _('Repo tarama politikası değiştirilsin mi?') }}"
-        data-confirm-label="{{ _('Kaydet') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="inline-fields policy-scheduled">
-      <div class="field" id="policy-time">
-        <label for="policy-hour">{{ _("Saat (%(tz)s)", tz=tz_label()) }}</label>
-        <select class="input-sm" id="policy-hour" name="hour">
-          {% for h in range(24) %}<option value="{{ h }}"{% if repo_policy_hour_local == h %} selected{% endif %}>{{ '%02d:00' | format(h) }}</option>{% endfor %}
-        </select>
-      </div>
-      <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
-    </div>
-  </form>
-  {% else %}
-  <p>{{ _("Kontrol saati: %(h)s (%(tz)s).", h='%02d:00' | format(repo_policy_hour_local), tz=tz_label()) }}</p>
-  {% endif %}
-  <p class="hint">{{ _("İlk tarama ve elle başlatılan taramalar beklemez.") }}</p>
-</div>
-
-{#- ---- Taranacak kaynaklar: repo / imaj / sunucu muafiyeti ---- -#}
-{% macro scope_state(included) -%}
-{% if included %}<span class="badge badge-RESOLVED">{{ _("taranıyor") }}</span>{% else %}<span class="badge badge-ACCEPTED_RISK">{{ _("hariç") }}</span>{% endif %}
-{%- endmacro %}
-<div class="card" id="scan-scope">
-  <h2>{{ _("Taranacak kaynaklar") }}</h2>
-  <p class="hint">{{ _("Hariç tutulan kaynakların bulguları görünür kalır, güncellenmez.") }}</p>
-  {% set sc = scope %}
-  <details class="scope-group"{% if sc.repos_excluded %} open{% endif %}>
-    <summary><strong>{{ _("Repolar") }}</strong>
-      <span class="hint">{{ _("%(a)s taranıyor · %(b)s hariç", a=(sc.repos | length) - sc.repos_excluded - sc.repos_inactive, b=sc.repos_excluded) }}{% if sc.repos_inactive %} · {{ _("%(n)s pasif", n=sc.repos_inactive) }}{% endif %}</span></summary>
-    {% if sc.repos %}
-    <div class="table-wrap"><table data-responsive class="scope-table">
-      <thead><tr><th>{{ _("Repo") }}</th><th>{{ _("Durum") }}</th>{% if is_admin %}<th><span class="visually-hidden">{{ _("İşlemler") }}</span></th>{% endif %}</tr></thead>
-      <tbody>
-      {% for r in sc.repos %}
-      <tr>
-        <td>{{ r.full_name }}</td>
-        <td>{% if not r.is_active %}<span class="badge badge-neutral" title="{{ _('Bu repo GitHub App kurulumunda artık görünmüyor') }}">{{ _("pasif") }}</span>{% else %}{{ scope_state(not r.scan_excluded) }}{% endif %}
-          {% if r.scan_excluded and r.scan_exclude_reason %}<div class="hint">{{ r.scan_exclude_reason }}</div>{% endif %}</td>
-        {% if is_admin %}<td class="cell-actions">
-          {% if r.scan_excluded %}
-          <form data-guard method="post" action="/repositories/{{ r.github_repo_id }}/unexclude" class="inline" data-confirm="{{ _('%(n)s taramaya yeniden dahil edilsin mi?', n=r.full_name) }}" data-confirm-body="{{ _('Bir sonraki tarama turunda yeniden taranır ve bulguları güncellenir.') }}" data-confirm-label="{{ _('Dahil et') }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/schedule#scan-scope">
-            <button class="btn btn-success-outline" type="submit">{{ _("Dahil et") }}</button>
-          </form>
-          {% elif r.is_active %}
-          {% call confirm_action(id="scope-repo-" ~ r.github_repo_id, action="/repositories/" ~ r.github_repo_id ~ "/exclude", csrf_token=csrf_token,
-               trigger_label=_("Hariç tut"), title=_("Bu repo taramadan çıkarılsın mı?"),
-               body=_("%(repo)s bundan sonra taranmaz; mevcut bulguları listede kalır ama güncellenmez. Gerekçe denetim kaydına yazılır.", repo=r.full_name),
-               confirm_label=_("Hariç tut"), variant="warning") %}
-            <input type="hidden" name="next" value="/schedule#scan-scope">
-            <label for="scope-repo-reason-{{ r.github_repo_id }}">{{ _("Gerekçe (zorunlu)") }}</label>
-            <input type="text" id="scope-repo-reason-{{ r.github_repo_id }}" name="reason" placeholder="{{ _('örn. arşivlendi, artık geliştirilmiyor') }}" required>
-          {% endcall %}
-          {% endif %}
-        </td>{% endif %}
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-    {% else %}<p class="muted">{{ _("Henüz keşfedilmiş repo yok.") }}</p>{% endif %}
-  </details>
-
-  <details class="scope-group" id="image-list"{% if sc.image_page.number > 1 or sc.image_q or sc.image_state or sc.running_filter or sc.images_excluded %} open{% endif %}>
-    <summary><strong>{{ _("Docker imajları") }}</strong>
-      <span class="hint">{{ _("%(a)s taranıyor · %(b)s hariç", a=sc.images_total - sc.images_excluded, b=sc.images_excluded) }}</span></summary>
-    {% from "_macros.html" import image_filters %}
-    {% if sc.images_total %}{{ image_filters(sc.image_page, sc.image_q, sc.image_state, sc.running_filter, "/schedule") }}{% endif %}
-    {% if sc.images %}
-    <div class="table-wrap"><table data-responsive class="scope-table">
-      <thead><tr><th>{{ _("İmaj") }}</th><th>{{ _("Durum") }}</th>{% if is_admin %}<th><span class="visually-hidden">{{ _("İşlemler") }}</span></th>{% endif %}</tr></thead>
-      <tbody>
-      {% for i in sc.images %}
-      {% set label = sc.names_by_digest.get(i.digest, []) | first %}
-      <tr>
-        <td><a href="/infra/images/{{ i.digest }}">{% if label %}{{ label }}{% else %}<code>{{ i.digest[:19] }}</code>{% endif %}</a>{% if label %}<div class="hint"><code>{{ i.digest[:19] }}</code></div>{% endif %}</td>
-        <td>{{ scope_state(not i.scan_excluded) }}{% if i.scan_excluded and i.scan_exclude_reason %}<div class="hint">{{ i.scan_exclude_reason }}</div>{% endif %}</td>
-        {% if is_admin %}<td class="cell-actions">
-          {% if i.scan_excluded %}
-          <form data-guard method="post" action="/infra/images/{{ i.digest }}/unexclude" class="inline" data-confirm="{{ _('İmaj taramaya yeniden dahil edilsin mi?') }}" data-confirm-body="{{ _('Bir sonraki tarama turunda yeniden taranır ve bulguları güncellenir.') }}" data-confirm-label="{{ _('Dahil et') }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ url_with() }}#image-list">
-            <button class="btn btn-success-outline" type="submit">{{ _("Dahil et") }}</button>
-          </form>
-          {% else %}
-          {% call confirm_action(id="scope-image-" ~ i.digest[7:23], action="/infra/images/" ~ i.digest ~ "/exclude", csrf_token=csrf_token,
-               trigger_label=_("Hariç tut"), title=_("Bu imaj taramadan hariç tutulsun mu?"),
-               body=_("İmaj bundan sonra çekilmez/eşleştirilmez; mevcut bulguları listede kalır ama güncellenmez. Gerekçe denetim kaydına yazılır."),
-               confirm_label=_("Hariç tut"), variant="warning") %}
-            <input type="hidden" name="next" value="{{ url_with() }}#image-list">
-            <label for="scope-image-reason-{{ i.digest[7:23] }}">{{ _("Gerekçe (zorunlu)") }}</label>
-            <input type="text" id="scope-image-reason-{{ i.digest[7:23] }}" name="reason" placeholder="{{ _('örn. kaldırılacak eski sürüm') }}" required>
-          {% endcall %}
-          {% endif %}
-        </td>{% endif %}
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-    {% elif not sc.images_total %}<p class="muted">{{ _("Henüz imaj yok.") }}</p>{% endif %}
-  </details>
-
-  <details class="scope-group"{% if sc.hosts_excluded %} open{% endif %}>
-    <summary><strong>{{ _("Sunucular") }}</strong>
-      <span class="hint">{{ _("%(a)s taranıyor · %(b)s hariç", a=(sc.hosts | length) - sc.hosts_excluded, b=sc.hosts_excluded) }}</span></summary>
-    {% if sc.hosts %}
-    <div class="table-wrap"><table data-responsive class="scope-table">
-      <thead><tr><th>{{ _("Sunucu") }}</th><th>{{ _("Ortam") }}</th><th>{{ _("Durum") }}</th>{% if is_admin %}<th><span class="visually-hidden">{{ _("İşlemler") }}</span></th>{% endif %}</tr></thead>
-      <tbody>
-      {% for h in sc.hosts %}
-      <tr>
-        <td><a href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a></td>
-        <td>{{ h.environment }}</td>
-        <td>{{ scope_state(h.enabled) }}</td>
-        {% if is_admin %}<td class="cell-actions">
-          <form data-guard method="post" action="/infra/servers/{{ h.id }}/toggle" class="inline"
-            {% if h.enabled %}data-confirm="{{ _('%(n)s taramadan hariç tutulsun mu?', n=h.hostname) }}" data-confirm-body="{{ _('Bu sunucuya artık bağlanılmaz; bekleyen toplama işleri iptal edilir. Mevcut bulgular listede kalır.') }}" data-confirm-label="{{ _('Hariç tut') }}" data-confirm-variant="warning"
-            {% else %}data-confirm="{{ _('%(n)s taramaya yeniden dahil edilsin mi?', n=h.hostname) }}" data-confirm-body="{{ _('Bir sonraki uygun bakım penceresinde yeniden taranır.') }}" data-confirm-label="{{ _('Dahil et') }}"{% endif %}>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/schedule#scan-scope">
-            <button class="btn {% if h.enabled %}btn-warning-outline{% else %}btn-success-outline{% endif %}" type="submit">{% if h.enabled %}{{ _("Hariç tut") }}{% else %}{{ _("Dahil et") }}{% endif %}</button>
-          </form>
-        </td>{% endif %}
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-    {% else %}<p class="muted">{{ _("Henüz sunucu yok.") }}</p>{% endif %}
-  </details>
-</div>
-
-<div class="card" id="host-plan">
-  <h2>{{ _("Sunucular") }}</h2>
-  {% if is_admin %}
-  <form data-guard method="post" action="/settings/host-schedule" class="inline-fields" id="host-schedule"
-        data-confirm="{{ _('Sunucu tarama zamanlaması değiştirilsin mi?') }}"
-        data-confirm-body="{{ _('Bakım penceresi dışında sunuculara bağlanılmaz; pencereyi daraltmak taramaları geciktirebilir.') }}"
-        data-confirm-label="{{ _('Kaydet') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="field">
-      <label for="min_interval_hours">{{ _("En sık tarama") }}</label>
-      <select class="input-sm" id="min_interval_hours" name="min_interval_hours">
-        <option value="" {% if not host_schedule.min_interval_hours %}selected{% endif %}>{{ _("Varsayılan") }} ({{ host_min_interval_default | every }})</option>
-        {% for v in host_min_choices %}<option value="{{ '%g' | format(v) }}" {% if host_schedule.min_interval_hours and host_schedule.min_interval_hours | float == v | float %}selected{% endif %}>{{ v | every }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="field">
-      <label for="window_start">{{ _("Bakım penceresi (%(tz)s)", tz=tz_label()) }}</label>
-      <div class="select-pair">
-        <select class="input-sm" id="window_start" name="window_start" aria-label="{{ _('Başlangıç saati') }}">
-          <option value="" {% if not window_start %}selected{% endif %}>{{ _("Sınır yok") }}</option>
-          {% for o in hour_options %}<option value="{{ o }}" {% if window_start == o %}selected{% endif %}>{{ o }}</option>{% endfor %}
-        </select>
-        <span aria-hidden="true">–</span>
-        <select class="input-sm" id="window_end" name="window_end" aria-label="{{ _('Bitiş saati') }}">
-          <option value="" {% if not window_end %}selected{% endif %}>{{ _("Sınır yok") }}</option>
-          {% for o in hour_options %}<option value="{{ o }}" {% if window_end == o %}selected{% endif %}>{{ o }}</option>{% endfor %}
-        </select>
-      </div>
-    </div>
-    <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
-  </form>
-  <p class="hint">{{ _("Bu saatler özel bakım aralığı olmayan sunucular için geçerli.") }}</p>
-  {% else %}
-  <p class="hint">{{ _("En sık %(every)s, bakım saatleri içinde.", every=host_min_interval | every) }}</p>
-  {% endif %}
-  {% if host_rows %}
-  <div class="table-wrap">
-  <table data-responsive>
-    <thead><tr><th>{{ _("Sunucu") }}</th><th>{{ _("Sıklık") }}</th><th>{{ _("Bakım penceresi") }}</th><th>{{ _("Son toplama") }}</th><th>{{ _("Sonraki (yaklaşık)") }}</th></tr></thead>
-    <tbody>
-      {% for r in host_rows %}{% set h = r.host %}
-      <tr class="row-link" data-href="/infra/servers/{{ h.id }}">
-        <td><a class="row-link-target" href="/infra/servers/{{ h.id }}">{{ h.hostname }}</a> <span class="hint">{{ h.environment }}</span></td>
-        <td class="nowrap">{{ r.every | every }}{% if r.every != r.own_every %}<div class="hint">{{ _("alt sınır uygulanıyor") }}</div>{% endif %}</td>
-        <td class="nowrap">{% if r.window %}{{ r.window }}{% if r.window_source == "default" %}<div class="hint">{{ _("varsayılan") }}</div>{% endif %}{% else %}<span class="muted">{{ _("her saat") }}</span>{% endif %}</td>
-        <td>{% if h.last_collect_at %}{{ h.last_collect_at | when }}{% if h.last_collect_status and h.last_collect_status != "ok" %}<div class="hint text-danger">{{ _("son deneme başarısız") }}</div>{% endif %}{% else %}<span class="muted">{{ _("henüz yok") }}</span>{% endif %}</td>
-        <td>
-          {% if r.state == "stopped" %}<span class="badge badge-danger">{{ _("Durduruldu") }}</span>
-          {% elif r.state == "disabled" %}<span class="badge badge-neutral">{{ _("hariç") }}</span>
-          {% elif r.state == "requested" %}<span class="badge badge-info">{{ _("Elle istendi, sırada") }}</span>
-          {% elif r.state == "first" %}{{ _("İlk fırsatta") }}
-          {% elif r.state == "due" %}<span class="badge badge-info">{{ _("Sırada") }}</span>
-          {% else %}{{ r.next | when }}<div class="hint">{{ r.next | relative }}</div>{% endif %}
-          {% if r.window and r.state in ("due", "first", "requested", "scheduled") %}<div class="hint">{{ _("pencere içinde") }}</div>{% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
-  {% else %}
-  <p class="muted">{{ _("Henüz sunucu yok.") }}</p>
-  {% endif %}
-</div>
-
-{% if is_admin %}
-<div class="card" id="viewer-trigger">
-  <h2>{{ _("Elle tetikleme izni") }}</h2>
-  <form data-guard method="post" action="/settings/viewer-trigger" class="inline-fields"
-        data-confirm="{{ _('Elle tetikleme izni değiştirilsin mi?') }}" data-confirm-label="{{ _('Kaydet') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="field"><label class="checkbox-row"><input type="checkbox" name="enabled" value="true" {% if viewer_trigger.enabled %}checked{% endif %}> {{ _("Görüntüleyiciler de \"Şimdi tara\" kullanabilsin") }}</label></div>
-    <div class="field" id="trigger-limit">
-      <label for="max_per_hour">{{ _("Saatlik limit (kullanıcı başına)") }}</label>
-      <select class="input-sm" id="max_per_hour" name="max_per_hour">
-        {% for n in (1, 2, 3, 5, 10, 20) | list + ([viewer_trigger.max_per_hour] if viewer_trigger.max_per_hour not in (1, 2, 3, 5, 10, 20) else []) %}
-        <option value="{{ n }}" {% if viewer_trigger.max_per_hour == n %}selected{% endif %}>{{ n }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
-  </form>
-</div>
+{% if error %}<div class="flash flash-error" role="alert">{{ tr(error) }}</div>{% endif %}
+{% if not admin %}<p class="hint">{{ _("Planı yalnız yöneticiler değiştirebilir.") }}</p>{% endif %}
+{% if admin %}
+<form method="post" action="/settings/asset-plan" data-guard id="plan-edit" data-now="{{ local_now }}"
+      data-wait="{{ _('Sırada') }}" data-paused="{{ _('Duraklatıldı') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 {% endif %}
-
-<details class="card disclosure" id="plan-technical" data-with="plan-now">
-  <summary>{{ _("Arka plan kontrolleri") }}</summary>
-  <p class="hint">{{ _("Sıklıklar sunucuda ayarlanır.") }}</p>
+<section class="card calendar-card" id="plan-now">
   <div class="table-wrap">
-  <table data-responsive data-plan class="plan-table">
-    <thead><tr><th>{{ _("İş") }}</th><th>{{ _("Sıklık") }}</th><th>{{ _("Son çalışma") }}</th><th>{{ _("Sonraki (yaklaşık)") }}</th></tr></thead>
-    <tbody>{% for j in technical %}{{ plan_row(j) }}{% endfor %}</tbody>
+  <table class="calendar-table" data-responsive aria-label="{{ _('Tarama planı') }}">
+    <thead><tr><th>{{ _("Kaynak") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Tarama sıklığı") }}</th><th>{{ _("Saat") }}</th><th>{{ _("Sonraki tarama") }}</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+    {% set name = tr(row.name) %}
+    <tr data-clock="{{ row.key }}" data-available="{{ 1 if row.available else 0 }}">
+      <td><div class="calendar-source">{{ asset_icon(row.key) }}<a href="{{ {'repo':'/repositories', 'image':'/infra/images', 'host':'/infra/servers'}[row.key] }}"><strong>{{ name }}</strong></a></div>
+        {% if row.key == "host" and host_dry and row.available %}<div class="hint">{{ _("Yalnızca envanter") }}</div>{% endif %}
+      </td>
+      <td>
+      {% if not row.available %}
+        <span class="badge badge-neutral">{{ _("Durduruldu (kill-switch)") if row.stopped else _("Servis kapalı") }}</span>
+        {% if admin %}<input type="hidden" name="{{ row.key }}_state" value="{{ 'active' if row.enabled else 'paused' }}">{% endif %}
+      {% elif admin %}
+        <select class="input-sm calendar-state" name="{{ row.key }}_state" aria-label="{{ name }} · {{ _('Durum') }}">
+          <option value="active"{% if row.enabled %} selected{% endif %}>{{ _("Aktif") }}</option>
+          <option value="paused"{% if not row.enabled %} selected{% endif %}>{{ _("Duraklatıldı") }}</option>
+        </select>
+      {% else %}<span class="badge {{ 'badge-success' if row.enabled else 'badge-neutral' }}">{{ _("Aktif") if row.enabled else _("Duraklatıldı") }}</span>{% endif %}
+      </td>
+      <td>
+        {% if admin %}
+        <select class="input-sm" name="{{ row.key }}_interval" aria-label="{{ name }} · {{ _('Tarama sıklığı') }}">
+          {% for v in row.choices %}<option value="{{ v }}"{% if v == row.interval %} selected{% endif %}>{{ frequency(v) }}</option>{% endfor %}
+        </select>
+        <select class="input-sm calendar-weekday" name="{{ row.key }}_weekday" aria-label="{{ name }} · {{ _('Gün') }}">
+          {% for day in days %}<option value="{{ loop.index0 }}"{% if row.weekday == loop.index0 %} selected{% endif %}>{{ tr(day) }}</option>{% endfor %}
+        </select>
+        {% else %}{{ frequency(row.interval) }}{% if row.interval == 168 %} · {{ tr(days[row.weekday]) }}{% endif %}{% endif %}
+      </td>
+      <td>
+        {% if admin %}<select class="input-sm" name="{{ row.key }}_hour" aria-label="{{ name }} · {{ _('Saat') }}">
+          {% for h in range(24) %}<option value="{{ h }}"{% if row.hour == h %} selected{% endif %}>{{ '%02d:00' | format(h) }}</option>{% endfor %}
+        </select>{% else %}{{ '%02d:00' | format(row.hour) }}{% endif %}
+      </td>
+      <td>
+        <div class="calendar-next" aria-live="polite">{% if not row.available %}—{% elif not row.enabled %}{{ _("Duraklatıldı") }}{% elif row.next <= now %}{{ _("Sırada") }}{% else %}{{ row.next | when }}{% endif %}</div>
+        {% if row.last %}<div class="hint">{{ _("Son çalışma") }} · {{ row.last | when }}</div>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
   </table>
+  </div>
+  <div class="calendar-notes">
+    <p>{{ _("İlk tarama ve elle başlatılan taramalar beklemez.") }} {{ _("Sunucularda bakım penceresi ve güvenlik sınırları geçerlidir.") }}</p>
+    {% if not rows[1].available or not rows[2].available %}<p>{{ _("Kapalı servislerin planı kaydedilir. Tarama için ilgili servisin sunucuda etkinleştirilmesi gerekir.") }}</p>{% endif %}
+    <p id="host-limit-note"{% if rows[2].interval >= (host_schedule.min_interval_hours or host_min_interval_default) %} hidden{% endif %}>{{ _("Sunucu planı güvenlik sınırından daha sık. Sınır dolana kadar toplama bekler. Gelişmiş ayarlardan kontrol edebilirsiniz.") }}</p>
+    <a href="/repositories">{{ _("Taranacak varlıkları yönet") if admin else _("Erişebildiğiniz varlıklar") }} →</a>
+  </div>
+</section>
+
+<details class="card disclosure calendar-advanced" id="plan-advanced"{% if error %} open{% endif %}>
+  <summary>{{ _("Gelişmiş ayarlar") }}</summary>
+  <div class="calendar-settings">
+    <section>
+      <h2>{{ _("Zafiyet veritabanı güncellemeleri") }}</h2>
+      {{ mirror("mirror_sync_interval_hours", _("OSV / KEV / EPSS güncellemesi"), "mirror_sync") }}
+      {{ mirror("advisory_db_sync_interval_hours", _("Trivy / Grype veritabanı güncellemesi"), "mirror_trivy") }}
+      <p class="hint">{{ _("Uçtan uca kontrol (canary)") }} · {{ canary_hours | every }}</p>
+    </section>
+    <section>
+      <h2>{{ _("Sunucu güvenliği") }}</h2>
+      <div class="field">
+        <label for="min_interval_hours">{{ _("İki toplama arasındaki en kısa süre") }}</label>
+        {% if admin %}<select class="input-sm" id="min_interval_hours" name="min_interval_hours" data-default="{{ host_min_interval_default }}">
+          <option value="">{{ _("Varsayılan") }} ({{ '%g' | format(host_min_interval_default) }} {{ _("saat") }})</option>
+          {% for v in host_min_choices %}<option value="{{ v }}"{% if host_schedule.min_interval_hours | float == v %} selected{% endif %}>{{ '%g' | format(v) }} {{ _("saat") }}</option>{% endfor %}
+        </select>{% else %}{{ '%g' | format(host_schedule.min_interval_hours or host_min_interval_default) }} {{ _("saat") }}{% endif %}
+      </div>
+      <div class="field">
+        <label for="window_start">{{ _("Bakım penceresi (%(tz)s)", tz=tz_label()) }}</label>
+        {% if admin %}<div class="select-pair">
+          {% for key, title, value in (("window_start", _("Başlangıç saati"), window_start), ("window_end", _("Bitiş saati"), window_end)) %}
+          {% if not loop.first %}–{% endif %}
+          <select class="input-sm" id="{{ key }}" name="{{ key }}" aria-label="{{ title }}">
+            <option value="">{{ _("Sınır yok") }}</option>
+            {% for o in hour_options %}<option value="{{ o }}"{% if value == o %} selected{% endif %}>{{ o }}</option>{% endfor %}
+          </select>
+          {% endfor %}
+        </div>{% else %}{{ window_start ~ " – " ~ window_end if window_start else _("Sınır yok") }}{% endif %}
+      </div>
+      <p class="hint">{{ _("Bu saatler özel bakım aralığı olmayan sunucular için geçerli.") }}</p>
+    </section>
+    {% if admin %}
+    <section id="viewer-trigger">
+      <h2>{{ _("Tarama izni") }}</h2>
+      <label class="checkbox-row"><input type="checkbox" name="enabled" value="true"{% if viewer_trigger.enabled %} checked{% endif %}> {{ _('Görüntüleyiciler de "Şimdi tara" kullanabilsin') }}</label>
+      <div class="field" id="trigger-limit">
+        <label for="max_per_hour">{{ _("Kullanıcı başına saatlik sınır") }}</label>
+        <select id="max_per_hour" name="max_per_hour" class="input-sm">
+          {% for n in (1, 2, 3, 5, 10, 20) | list + ([viewer_trigger.max_per_hour] if viewer_trigger.max_per_hour not in (1, 2, 3, 5, 10, 20) else []) %}
+          <option value="{{ n }}"{% if viewer_trigger.max_per_hour == n %} selected{% endif %}>{{ n }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </section>
+    {% endif %}
   </div>
 </details>
+{% if admin %}
+  <div class="calendar-actions"><button class="btn btn-primary" type="submit">{{ _("Değişiklikleri kaydet") }}</button></div>
+</form>
+{% endif %}
 {% endblock %}

@@ -41,7 +41,7 @@ from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_
 from core.models import (
     AuditLog,
     DEFAULT_REF, ComponentSnapshot, Finding, GithubConnection, Job, ManifestDependency, Repository, RepoCredential,
-    RepoOnboardingRequest, ScanRun, SystemHeartbeat,
+    RepoOnboardingRequest, ScanRun, SystemHeartbeat, Image, ImageInstance, RepoImageRef,
 )
 from core.notifications import (
     CHANNEL_EMAIL,
@@ -55,6 +55,7 @@ from core.notifications import (
     smtp_configured,
     split_recipients,
 )
+from core.scan_plan import IMAGE_BEAT, due_slot, image_plan
 from core.repo_cycle import cycle_status, cycle_summary, engine_result, in_daily_scope
 from core.repo_scan_policy import (
     SCHEDULED_CHECK_BEAT, effective_repo_scan_policy, scheduled_check_due,
@@ -669,15 +670,14 @@ def _scheduled_cycle(session: Any, now: dt.datetime) -> None:
         LOG.exception("Ek dal kontrolu basarisiz")
         errors.append("ref_check")
     info = {"trigger_reason": "scheduled", "repos_eligible": sum(counts.values()), "queued": queued,
-            "check_errors": errors}
+            "check_errors": errors, "interval_hours": effective_repo_scan_policy(session)["interval_hours"]}
     run = _full_match(session, info)
     # This beat records the attempt, even on failure. Health uses the separate success beat.
     _write_heartbeat(session, SCHEDULED_CHECK_BEAT, {"run_id": run.id, "status": run.status}, at=now)
     _write_heartbeat(session, "poll_loop")
 
 
-# GitHub baglantilari: yeni / elle istenen / suresi dolan senkronlar kisa aralikla kontrol edilir (poll araligi
-# 60 dakikaya kadar cikabilir; panelde "Dogrulaniyor" bir saat beklemesin).
+# Connection discovery and manual requests are independent of the scan calendar.
 CONNECTION_LOOP_SECONDS = 15
 
 
@@ -1121,13 +1121,14 @@ def _notify_infra() -> None:
         LOG.exception("Altyapi bildirimleri islenemedi")
 
 
-def _run_image_cycle() -> None:
+def _run_image_cycle(*, slot: Optional[dt.datetime] = None, initial_only: bool = False) -> None:
     """V3-2 D3-D5: referans cozumu -> cekim/envanter -> eslestirme -> lifecycle."""
     with session_scope() as session:
         interval_hours = _image_cycle_interval_hours(session)
-    summary = run_image_cycle(ImageCfg.from_settings(settings), match_interval_hours=interval_hours)
+    summary = run_image_cycle(ImageCfg.from_settings(settings), match_interval_hours=interval_hours,
+                              slot=slot, initial_only=initial_only)
     with session_scope() as session:
-        _write_heartbeat(session, "image_scan", summary)
+        _write_heartbeat(session, "image_initial" if initial_only else "image_scan", summary)
     _notify_infra()
 
 
@@ -1210,8 +1211,49 @@ def _trivy_db_loop() -> None:
     _interval_loop("Trivy DB mirror", "mirror_trivy", _advisory_db_sync_interval_hours, _run_trivy_db_sync)
 
 
+def _new_images(session: Any, since: Optional[dt.datetime]) -> bool:
+    # First scans do not rematch existing inventory or advance the calendar.
+    since = since or dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    sources = [
+        select(RepoImageRef.id).where(RepoImageRef.is_current.is_(True), RepoImageRef.status == "resolved",
+                                      RepoImageRef.first_seen_at > since),
+        select(Image.digest).where(Image.status.in_(("ready", "pending")), Image.last_matched_at.is_(None),
+                                   Image.scan_excluded.is_(False), Image.created_at > since),
+    ]
+    if settings.host_image_scan_enabled:
+        sources.append(select(ImageInstance.id).where(
+            ImageInstance.running.is_(True), ImageInstance.platform_digest.is_not(None),
+            ImageInstance.origin_checked_at > since, ~ImageInstance.platform_digest.in_(select(Image.digest))))
+    return any(session.scalar(query.limit(1)) is not None for query in sources)
+
+
+def _image_tick(now: Optional[dt.datetime] = None) -> None:
+    now = now or dt.datetime.now(dt.timezone.utc)
+    with session_scope() as session:
+        if not session.scalar(select(func.pg_try_advisory_xact_lock(734191827))):
+            return
+        if session.get(SystemHeartbeat, "mirror_trivy") is None:
+            return
+        beat = session.get(SystemHeartbeat, IMAGE_BEAT)
+        slot = due_slot(image_plan(session, settings), beat.last_success_at if beat else None, now)
+        if slot is not None:
+            _run_image_cycle(slot=slot)
+            _write_heartbeat(session, IMAGE_BEAT, at=now)
+        else:
+            cursor = session.get(SystemHeartbeat, "image_discovery")
+            if not _new_images(session, cursor.last_success_at if cursor else None):
+                return
+            _run_image_cycle(initial_only=True)
+        _write_heartbeat(session, "image_discovery", at=now)
+
+
 def _image_loop() -> None:
-    _interval_loop("Imaj taramasi", "image_scan", _image_cycle_interval_hours, _run_image_cycle, requires_heartbeat="mirror_trivy")
+    while not _stop_event.is_set():
+        try:
+            _image_tick()
+        except Exception:  # noqa: BLE001
+            LOG.exception("Imaj zamanlayicisi basarisiz")
+        _stop_event.wait(60)
 
 
 def _host_loop() -> None:

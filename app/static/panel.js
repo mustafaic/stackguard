@@ -209,6 +209,48 @@ function revealSection() {
 window.addEventListener('hashchange', revealSection);
 revealSection();
 
+const plan = document.getElementById('plan-edit');
+if (plan) {
+  // Treat panel wall time as a calendar, regardless of the browser's timezone.
+  const now = Date.parse(plan.dataset.now + 'Z');
+  const hourMs = 3600000;
+  for (const row of plan.querySelectorAll('[data-clock]')) {
+    const field = suffix => plan.elements[row.dataset.clock + '_' + suffix];
+    const interval = field('interval'), hour = field('hour'), day = field('weekday');
+    const next = row.querySelector('.calendar-next');
+    const saved = next.cloneNode(true);
+    function preview() {
+      const hours = Number(interval.value);
+      day.hidden = hours !== 168;
+      if (row.dataset.available === '0') return;
+      if (field('state').value === 'paused') {
+        next.textContent = plan.dataset.paused;
+        return;
+      }
+      if (![interval, hour, day, field('state')].some(changed)) {
+        next.replaceChildren(...saved.cloneNode(true).childNodes);
+        return;
+      }
+      const base = new Date(now);
+      base.setUTCHours(Number(hour.value), 0, 0, 0);
+      if (hours === 168) base.setUTCDate(base.getUTCDate() + (Number(day.value) + 8 - base.getUTCDay()) % 7);
+      let slot = base.getTime();
+      if (hours < 24) slot += Math.floor((now - slot) / (hours * hourMs)) * hours * hourMs;
+      if (slot + hourMs <= now) slot += (hours === 48 ? 24 : hours) * hourMs;
+      next.textContent = slot <= now ? plan.dataset.wait : new Date(slot).toISOString().slice(0, 16).replace('T', ' ');
+    }
+    row.addEventListener('change', preview);
+    preview();
+  }
+  const minimum = plan.elements.min_interval_hours;
+  const updateMinimum = () => {
+    document.getElementById('host-limit-note').hidden =
+      Number(plan.elements.host_interval.value) >= Number(minimum.value || minimum.dataset.default);
+  };
+  plan.addEventListener('change', updateMinimum);
+  updateMinimum();
+}
+
 const triggerLimit = document.getElementById('trigger-limit');
 if (triggerLimit) {
   const enabled = triggerLimit.closest('form').elements.enabled;
