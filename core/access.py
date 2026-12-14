@@ -274,6 +274,62 @@ def set_resource_owners(session: Session, kind: str, key: str, user_ids: Iterabl
     return {"added": added, "removed": removed, "promoted": promoted}
 
 
+@dataclass(frozen=True)
+class SourceOwner:
+    """Bir kaynagin sorumlusu (yonetici ozetinde "kimi uyarmali" bilgisi)."""
+    user_id: int
+    username: str
+    full_name: Optional[str]
+    email: Optional[str]
+    active: bool
+
+    @property
+    def label(self) -> str:
+        return (self.full_name or "").strip() or self.username
+
+
+def source_owners(session: Session, kind: str, sources: Iterable[Any]) -> Dict[Any, List[SourceOwner]]:
+    """{kaynak: [sorumlular]} -- `sources` ogelerinin kendi turundeki anahtari: repo = github_repo_id, host = hosts.id,
+    imaj = DIGEST. Sorumlusu olmayan kaynak sozlukte YOKTUR. Imaj sorumlusu `scope_for_user` ile ayni kuraldir
+    (imaj adi sahibi + imajin gectigi reponun sahibi + imajin calistigi sunucunun sahibi)."""
+    wanted = {s for s in sources if s is not None}
+    if not wanted:
+        return {}
+    out: Dict[Any, List[SourceOwner]] = {}
+
+    def add(source: Any, user: User) -> None:
+        owner = SourceOwner(user.id, user.username, user.full_name, user.email, bool(user.is_active))
+        bucket = out.setdefault(source, [])
+        if owner not in bucket:
+            bucket.append(owner)
+
+    if kind in (KIND_REPO, KIND_HOST):
+        by_key = {str(s): s for s in wanted}
+        rows = session.execute(
+            select(ResourceOwner.resource_key, User).join(User, User.id == ResourceOwner.user_id)
+            .where(ResourceOwner.resource_type == kind, ResourceOwner.resource_key.in_(sorted(by_key)))
+            .order_by(User.username)
+        ).all()
+        for key, user in rows:
+            add(by_key[key], user)
+        return out
+    if kind != KIND_IMAGE:
+        raise ValueError(kind)
+    users: Dict[int, User] = {}
+    keys: Dict[int, Dict[str, Set[str]]] = {}
+    for owned, user in session.execute(
+        select(ResourceOwner, User).join(User, User.id == ResourceOwner.user_id).order_by(User.username)
+    ).all():
+        users[user.id] = user
+        keys.setdefault(user.id, {k: set() for k in KINDS})[owned.resource_type].add(owned.resource_key)
+    for user_id, owned_keys_ in keys.items():
+        digests = image_digests_for(session, owned_keys_[KIND_IMAGE], _int_keys(owned_keys_[KIND_REPO]),
+                                    _int_keys(owned_keys_[KIND_HOST]))
+        for digest in sorted(digests & wanted):
+            add(digest, users[user_id])
+    return out
+
+
 def owner_names_by_key(session: Session, kind: str, keys: Iterable[Any]) -> Dict[str, List[str]]:
     wanted = {str(key) for key in keys}
     if not wanted:
@@ -403,5 +459,5 @@ __all__ = [
     "AccessScope", "Audience", "FULL_ACCESS", "KINDS", "KIND_HOST", "KIND_IMAGE", "KIND_REPO", "OwnerRecipient",
     "delete_resource_owners", "image_digests_for", "image_name_index", "image_owner_name", "known_image_names", "owned_keys",
     "owner_counts", "owner_labels", "owner_recipients", "owners_of", "recipients_for", "resource_choices", "resource_options",
-    "scope_for_user", "set_owned", "set_resource_owners",
+    "SourceOwner", "scope_for_user", "set_owned", "set_resource_owners", "source_owners",
 ]
