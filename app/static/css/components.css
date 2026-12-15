@@ -1012,6 +1012,9 @@ table.kv td:first-child { width: 28%; overflow-wrap: normal; color: var(--muted)
     z-index: 55;
   }
   .sidebar-backdrop.open { display: block; }
+  /* Cekmece acikken sayfa kilitlenir; scrollbar-gutter: stable ayrilan seridi bos birakir (sayfa kaymaz) ve perde
+     (viewport'a bagli) o seridi kapatamaz -- seridi html'in zemini boyar, perdeyle ayni tonda (tokens.css --bg-dimmed). */
+  html:has(.sidebar-backdrop.open) { overflow: hidden; background: var(--bg-dimmed); }
   main { padding: 1.1rem 1rem 2rem; max-width: 100%; }
   .donut-row { grid-template-columns: 1fr; }
   .hbar-row { grid-template-columns: 90px 1fr 2.4rem; }
@@ -1190,8 +1193,11 @@ main > h2.section-title {
   left: 0;
   right: 0;
   min-width: 0;
+  gap: var(--space-1);
   transform-origin: bottom center;
 }
+/* Satir araligi tek yerden (gap): aksi halde bitisik iki baglanti 5px, form icindeki dugme 1px uzakta kalirdi. */
+.account-menu .account-panel .menu-option + .menu-option { margin-top: 0; }
 .account-panel form { margin: 0; }
 .account-panel .menu-option { display: flex; align-items: center; gap: 0.55rem; }
 .account-panel .menu-option .icon { color: var(--muted); }
