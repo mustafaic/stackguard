@@ -6,6 +6,7 @@ import datetime as dt
 import re
 
 from core import email_html as eh
+from core.digest import CriticalRow, DigestItem, _critical_rows_html, _name_html
 from core.infra_notifications import _batch_email_html, sca_email_html
 from core.models import Finding
 
@@ -67,3 +68,17 @@ def test_alert_emails_are_outlook_safe():
                               "https://panel.example/infra")
     assert_outlook_safe(batch)
     assert "… ve 3 kayıt daha" in batch and "db-01" in batch
+
+
+def test_long_repo_name_stays_inside_its_column():
+    """"DSC-RDI-Projects/ohs_image_processing" tek parca yazilinca Sorumlu sutununa tasiyordu (2026-12-15)."""
+    name = "DSC-RDI-Projects/ohs_image_processing"
+    item = DigestItem(source=1, ids=["CVE-2026-112398"], package="pillow", version="9.0", where="requirements.txt (PyPI)",
+                      fix_status="PATCH_AVAILABLE", fix_version="10.0", cvss=9.8, kev=True, first_seen=None, days_left=2)
+    html = "".join(_critical_rows_html([CriticalRow("repos", "CVE-2026-112398", name, item, packages=2, owners="atanmamış")]))
+    assert name not in html and "DSC-RDI-Projects/</span><br>ohs_image_processing<br>" in html
+    assert "2 paket" in html and "overflow-wrap:break-word" in html
+    assert sum(int(w) for w in re.findall(r'<th width="(\d+)"', html)) == eh.INNER
+    # Imaj adinda kayit yolu bolunmez; guvenilmeyen ad kacislanir.
+    assert _name_html("ghcr.io/acme/app:1 (2e26275ed7a4)").startswith("ghcr.io/acme/app:1 ")
+    assert "<b>" not in _name_html("a<b>/c<b>")

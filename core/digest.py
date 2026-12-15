@@ -45,7 +45,7 @@ from sqlalchemy.orm import Session
 from core.access import AccessScope, FULL_ACCESS, KIND_HOST, KIND_IMAGE, KIND_REPO, SourceOwner, source_owners
 from core.models import (
     Finding, FindingEvent, Host, HostFinding, HostFindingEvent, HostScan, Image, ImageFinding, ImageFindingEvent,
-    ImageInstance, Job, RepoImageRef, Repository, ScanRun, SystemHeartbeat,
+    ImageInstance, Job, RepoImageRef, Repository, ScanRun,
 )
 from core import email_html as eh
 from core.settings_store import SLA_DAYS_KEY, get_setting, notification_rules
@@ -294,25 +294,38 @@ def plain(value: Any, limit: int = 120) -> str:
 
 def repos_checked(session: Session, since: dt.datetime) -> set:
     """Donem icinde durumu GitHub'dan dogrulanan repolar. Degismeyen repo yeniden taranmaz (ScanRun yok) ama
-    kontrol edilmistir: PAT repolarinda tamamlanan repo_check isi, App repolarinda donem icinde calisan toplu
-    HEAD yoklamasi (poll_loop heartbeat). Yalniz ScanRun'a bakmak "0 / N tarandi" gibi yanlis bir his verirdi."""
+    kontrol edilmistir: tamamlanan repo_check isi ya da commit'i degismedigi dogrulanan toplu HEAD sorgusu.
+    Yalniz ScanRun'a bakmak "0 / N tarandi" gibi yanlis bir his verirdi."""
     ids = set(session.execute(select(ScanRun.repo_id).where(
         ScanRun.repo_id.is_not(None), ScanRun.started_at >= since, ScanRun.status != "failed")).scalars())
     ids |= set(session.execute(select(Job.repo_id).where(
         Job.job_type == "repo_check", Job.status == "done", Job.repo_id.is_not(None), Job.updated_at >= since)).scalars())
-    beat = session.get(SystemHeartbeat, "poll_loop")
-    if beat is not None and _aware(beat.last_success_at) >= since:
-        # GitHub baglantisi repolari da App repolari gibi toplu HEAD sorgusuyla kontrol edilir (2026-12-11).
-        ids |= set(session.execute(select(Repository.github_repo_id).where(
-            Repository.discovered_via.in_(("github_app", "connection")))).scalars())
-    return ids
+    return ids | set(_unchanged_polls(session, since))
 
 
-def _repo_last_check(session: Session) -> Optional[dt.datetime]:
+def _unchanged_polls(session: Session, since: dt.datetime) -> Dict[int, dt.datetime]:
+    """{repo_id: an}: donemdeki planli kontrollerde commit'i OKUNAN ve degismemis olan repolar. Sorgusu basarisiz
+    olan repo burada yoktur (2026-12-15: kontrol basarisizken de "45/45" yaziliyordu)."""
+    out: Dict[int, dt.datetime] = {}
+    for started, details in session.execute(
+        select(ScanRun.started_at, ScanRun.details).where(
+            ScanRun.run_type == "daily_match", ScanRun.repo_id.is_(None), ScanRun.started_at >= since,
+            ScanRun.details.has_key("queued")).order_by(ScanRun.started_at)
+    ).all():
+        ids = details.get("unchanged_repo_ids")
+        if ids is None:  # eski kayit repo listesi tasimaz: yalniz hatasiz kontrol edilen kaynak turleri sayilir
+            kinds = {"github_app", "connection"} - set(details.get("check_errors") or ())
+            ids = session.execute(select(Repository.github_repo_id).where(Repository.discovered_via.in_(kinds))).scalars()
+        out.update(dict.fromkeys(ids, _aware(started)))
+    return out
+
+
+def _repo_last_check(session: Session, since: dt.datetime) -> Optional[dt.datetime]:
     candidates = [
         session.execute(select(func.max(ScanRun.started_at)).where(ScanRun.repo_id.is_not(None))).scalar_one(),
         session.execute(select(func.max(Job.updated_at)).where(
             Job.job_type == "repo_check", Job.status == "done")).scalar_one(),
+        *_unchanged_polls(session, since).values(),
     ]
     values = [_aware(v) for v in candidates if v is not None]
     return max(values) if values else None
@@ -326,7 +339,7 @@ def _scanned(session: Session, since: dt.datetime, *, images: bool, servers: boo
     out["repos"] = {
         "total": len(active_repos),
         "scanned": len(active_repos & repos_checked(session, since)),
-        "last": _repo_last_check(session),
+        "last": _repo_last_check(session, since),
     }
     if images:
         out["images"] = {
@@ -377,9 +390,10 @@ def scanned_sources(session: Session, since: dt.datetime, *, images: bool, serve
     last_check = dict(session.execute(select(Job.repo_id, func.max(Job.updated_at)).where(
         Job.job_type == "repo_check", Job.status == "done", Job.repo_id.is_not(None)).group_by(Job.repo_id)).all())
     checked = repos_checked(session, since)
+    polled = _unchanged_polls(session, since)
     for repo_id, name in session.execute(select(Repository.github_repo_id, Repository.full_name).where(
             Repository.is_active.is_(True), Repository.scan_excluded.is_(False)).order_by(Repository.full_name)).all():
-        times = [_aware(t) for t in (last_scan.get(repo_id), last_check.get(repo_id)) if t is not None]
+        times = [_aware(t) for t in (last_scan.get(repo_id), last_check.get(repo_id), polled.get(repo_id)) if t is not None]
         out["repos"].append({"id": repo_id, "name": name, "last": max(times) if times else None,
                              "checked": repo_id in checked})
     if images:
@@ -889,9 +903,13 @@ def _email_text(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
 # -- HTML --
 
 def _name_html(name: str) -> str:
-    """Imaj adi "nginx:1.24 (2e26275ed7a4)" -> ad + gri kisa digest (iki ayni etiketli imaj karismasin)."""
+    """Imaj adi "nginx:1.24 (2e26275ed7a4)" -> ad + gri kisa digest (iki ayni etiketli imaj karismasin).
+    Repo "org/ad" -> ustte gri org, altta ad: tek parca yazilinca bolunemeyip yandaki sutuna tasiyordu."""
     m = _IMAGE_NAME_RE.match(name)
     if not m:
+        owner, slash, repo = name.partition("/")
+        if slash and owner and repo and "/" not in repo:
+            return f"{eh.muted(eh.esc(owner) + '/')}<br>{eh.esc(repo)}"
         return eh.esc(name)
     return f'{eh.esc(m.group(1))} {eh.muted(eh.esc(m.group(2)))}'
 
@@ -912,7 +930,7 @@ def _critical_rows_html(rows: List[CriticalRow]) -> List[str]:
     table = []
     for r in rows[:CRITICAL_LIST_MAX]:
         item = r.item
-        source = _name_html(r.source) + (f" {eh.muted(f'· {r.packages} paket')}" if r.packages > 1 else "")
+        source = _name_html(r.source) + (f"<br>{eh.muted(f'{r.packages} paket')}" if r.packages > 1 else "")
         cvss = f"{item.cvss:.1f}" if item.cvss is not None else "-"
         if item.kev:
             cvss += "<br>" + eh.pill("aktif istismar", eh.C["red"], eh.C["red_bg"])
@@ -926,7 +944,7 @@ def _critical_rows_html(rows: List[CriticalRow]) -> List[str]:
         if track:
             cells.insert(2, _owner_cell(r.owners))
         table.append(cells)
-    cols = (("CVE", 19, "left"), ("Kaynak", 27, "left"), ("Sorumlu", 22, "left"), ("CVSS", 13, "left"),
+    cols = (("CVE", 20, "left"), ("Kaynak", 29, "left"), ("Sorumlu", 18, "left"), ("CVSS", 14, "left"),
             ("Durum", 19, "left")) if track else (("CVE", 24, "left"), ("Kaynak", 36, "left"), ("CVSS", 16, "left"),
                                                   ("Durum", 24, "left"))
     out = [eh.data_table(cols, table)]

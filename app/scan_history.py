@@ -4,18 +4,19 @@ Bulgu bazındaki değişiklikler için bkz. app/scan_changes.py.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from typing import Optional
 
 from sqlalchemy import String, case, func, literal, or_, select, true, union_all
-from sqlalchemy.orm import Session as DbSession
+from sqlalchemy.orm import Session as DbSession, aliased
 
 from app.deps import clamp_page, filter_local_date
 from core.access import image_name_index
 from core.digest import image_labels
 from app.i18n import N_, gettext as _
 from core.access import AccessScope, FULL_ACCESS
-from core.repo_cycle import cycle_summary, engine_result
-from core.models import CollectionJob, FindingEvent, Host, Image, Job, Repository, ScanRun, ScanTrigger
+from core.repo_cycle import CHANGE_KEYS, cycle_status, cycle_summary, engine_result
+from core.models import DEFAULT_REF, CollectionJob, FindingEvent, Host, Image, Job, Repository, ScanRun, ScanTrigger
 
 CATEGORY_RUN_TYPES: dict[str, tuple[str, ...]] = {
     "repo": ("extraction", "immediate_match", "daily_match", "secret_scan"),
@@ -55,11 +56,11 @@ def legacy_pairs():
             .having(func.count() == 2, func.count(func.distinct(engine)) == 2).subquery())
 
 
-def grouped_runs(query, status="", *, include_status=False):
+def grouped_runs(query, status="", *, include_status=False, base_status=ScanRun.status):
     pairs = legacy_pairs()
     if status or include_status:
         query = query.outerjoin(pairs, ScanRun.id == pairs.c.primary_id)
-        combined_status = func.coalesce(pairs.c.status, ScanRun.status)
+        combined_status = func.coalesce(pairs.c.status, base_status)
         if status:
             query = query.where(combined_status == status)
         if include_status:
@@ -103,6 +104,122 @@ def _combine_legacy(db, runs):
     return combined
 
 
+def repo_steps():
+    """One repository check writes an extraction, one match per lockfile and a secret scan. Map each follow-up
+    to its extraction: matches share its transaction timestamp, the secret scan is queued right after it."""
+    first = aliased(ScanRun)
+    parent = (select(func.max(first.id))
+              .where(first.run_type == "extraction", first.repo_id == ScanRun.repo_id, first.id < ScanRun.id,
+                     or_((ScanRun.run_type == "immediate_match") & (first.ref == ScanRun.ref)
+                         & (first.started_at == ScanRun.started_at),
+                         (ScanRun.run_type == "secret_scan") & (first.ref == DEFAULT_REF)))
+              .correlate(ScanRun).scalar_subquery())
+    return (select(ScanRun.id.label("id"), ScanRun.repo_id.label("repo_id"), ScanRun.status.label("status"),
+                   parent.label("parent_id"))
+            .where(ScanRun.run_type.in_(("immediate_match", "secret_scan"))).subquery())
+
+
+def _check_status():
+    """SQL form of cycle_status() for an extraction and its follow-ups: (join target, status column)."""
+    steps = repo_steps()
+    count = func.count()
+    follow = (select(steps.c.parent_id, count.label("total"),
+                     count.filter(steps.c.status == "failed").label("failed"),
+                     count.filter(steps.c.status == "partial").label("partial"),
+                     count.filter(steps.c.status == "needs_review").label("review"))
+              .where(steps.c.parent_id.is_not(None)).group_by(steps.c.parent_id).subquery())
+    status = case(
+        (follow.c.parent_id.is_(None), ScanRun.status),
+        ((ScanRun.status == "failed") & (follow.c.failed == follow.c.total), "failed"),
+        (ScanRun.status.in_(("failed", "partial")) | (follow.c.failed + follow.c.partial > 0), "partial"),
+        ((ScanRun.status == "needs_review") | (follow.c.review > 0), "needs_review"),
+        else_="success",
+    )
+    return follow, status
+
+
+def _merge(runs):
+    """Detached summary of several runs. The stored audit records stay untouched."""
+    view = ScanRun(**{c.name: getattr(runs[0], c.name) for c in ScanRun.__table__.columns})
+    view.status = cycle_status(r.status for r in runs)
+    view.finished_at = max((r.finished_at for r in runs if r.finished_at), default=None)
+    view.error = next((r.error for r in runs if r.error), None)
+    view.scanner_name = next((r.scanner_name for r in runs if r.scanner_name), None)
+    values = {k: [(r.details or {}).get(k) for r in runs] for k in CHANGE_KEYS}
+    view.details = {**(runs[0].details or {}),
+                    **{k: sum(v for v in found if v is not None) for k, found in values.items()
+                       if any(v is not None for v in found)}}
+    view.source_ids = tuple(r.id for r in runs)
+    return view
+
+
+def _combine_checks(db, runs):
+    """{run id: view}: every run of a repository check, old direct links included, opens the same summary."""
+    chosen = [r for r in runs if r.run_type in ("extraction", "immediate_match", "secret_scan")]
+    if not chosen:
+        return {}
+    steps = repo_steps()
+    parents = {r.id for r in chosen if r.run_type == "extraction"}
+    follow_ids = [r.id for r in chosen if r.run_type != "extraction"]
+    if follow_ids:
+        parents |= set(db.scalars(select(steps.c.parent_id).where(steps.c.id.in_(follow_ids),
+                                                                  steps.c.parent_id.is_not(None))))
+    if not parents:
+        return {}
+    links = [tuple(row) for row in db.execute(select(steps.c.id, steps.c.parent_id).where(
+        steps.c.repo_id.in_({r.repo_id for r in chosen}), steps.c.parent_id.in_(parents)))]
+    records = {r.id: r for r in db.scalars(select(ScanRun).where(ScanRun.id.in_(parents | {i for i, _p in links})))}
+    combined = {}
+    for parent in parents:
+        group = [records[parent], *(records[i] for i, p in sorted(links) if p == parent)]
+        secrets = [r for r in group if r.run_type == "secret_scan"]
+        view = _merge(group)
+        view.steps = group
+        view.parts = [("", _merge([r for r in group if r.run_type != "secret_scan"]))]
+        if secrets:
+            view.parts.append(("secret_", _merge(secrets)))
+        combined.update(dict.fromkeys(view.source_ids, view))
+    return combined
+
+
+def _combine(db, runs):
+    return {**_combine_legacy(db, runs), **_combine_checks(db, runs)}
+
+
+def _cycle_checks(db, runs):
+    """{run id: {total, checked, rescanned}} for scheduled checks. `checked` is None if an old record with errors
+    does not say which repositories were reached."""
+    cycles = [r for r in runs if r.run_type == "daily_match" and (r.details or {}).get("queued") is not None
+              and (r.details or {}).get("repos_eligible") is not None]
+    if not cycles:
+        return {}
+    since = min(r.started_at for r in cycles)
+    starts = sorted(db.scalars(select(ScanRun.started_at).where(
+        ScanRun.run_type == "daily_match", ScanRun.started_at >= since, ScanRun.details.has_key("queued"))))
+
+    def by_cycle(rows):
+        found = {}
+        for repo_id, at in rows:
+            found.setdefault(starts[bisect_right(starts, at) - 1], set()).add(repo_id)
+        return found
+
+    scanned = by_cycle(db.execute(select(ScanRun.repo_id, ScanRun.started_at).where(
+        ScanRun.run_type == "extraction", ScanRun.ref == DEFAULT_REF, ScanRun.status != "failed",
+        ScanRun.started_at >= since, ScanRun.details["trigger_reason"].astext == "scheduled")))
+    done = by_cycle(db.execute(select(Job.repo_id, Job.updated_at).where(
+        Job.job_type == "repo_check", Job.status == "done", Job.updated_at >= since)))
+    out = {}
+    for run in cycles:
+        details, total = run.details, run.details["repos_eligible"]
+        if "unchanged_repo_ids" in details:
+            reached = done.get(run.started_at, set()) & set(details["queued_repo_ids"])
+            checked = len(reached | set(details["unchanged_repo_ids"]))
+        else:
+            checked = None if details.get("check_errors") else total
+        out[run.id] = {"total": total, "checked": checked, "rescanned": len(scanned.get(run.started_at, ()))}
+    return out
+
+
 def run_category(run_type: str) -> str:
     return _RUN_TYPE_CATEGORY.get(run_type, run_type)
 
@@ -128,8 +245,9 @@ def _target_label(run: ScanRun, repo_names: dict, host_names: dict) -> str:
 
 def annotate(db: DbSession, runs: list[ScanRun]) -> list[dict]:
     """Her run'a kategori, hedef adi ve ozet bulgu sayilarini (varsa) ekler."""
-    combined = _combine_legacy(db, runs)
+    combined = _combine(db, runs)
     runs = [combined.get(r.id, r) for r in runs]
+    cycles = _cycle_checks(db, runs)
     repo_ids = {r.repo_id for r in runs if r.repo_id is not None}
     host_ids = {(r.details or {}).get("host_id") for r in runs if run_category(r.run_type) == "host"}
     host_ids.discard(None)
@@ -160,7 +278,7 @@ def annotate(db: DbSession, runs: list[ScanRun]) -> list[dict]:
             "image_name": labels.get(details.get("digest")) if run.run_type == "image_scan" else None,
             "created": details.get("created"), "resolved": details.get("resolved"),
             "reopened": details.get("reopened", reopened.get(run.id)),
-            "findings": details.get("findings"),
+            "findings": details.get("findings"), "cycle": cycles.get(run.id),
         })
     return out
 
@@ -200,10 +318,17 @@ def list_runs(db: DbSession, category: str = "", page: int = 1, page_size: int =
     if run_types:
         query = query.where(ScanRun.run_type.in_(run_types))
     query = filter_local_date(query, ScanRun.started_at, date)
+    run_status = ScanRun.status
+    if category in ("", "repo"):
+        steps = repo_steps()
+        query = query.where(ScanRun.id.not_in(select(steps.c.id).where(steps.c.parent_id.is_not(None))))
+        if status:
+            follow, run_status = _check_status()
+            query = query.outerjoin(follow, follow.c.parent_id == ScanRun.id)
     if scope.unrestricted and category in ("", "repo") and not q.strip():
-        query = grouped_runs(query, status)
+        query = grouped_runs(query, status, base_status=run_status)
     elif status:
-        query = query.where(ScanRun.status == status)
+        query = query.where(run_status == status)
     if q.strip():
         term = q.strip()
         repos = select(Repository.github_repo_id).where(Repository.full_name.icontains(term, autoescape=True))
@@ -227,7 +352,7 @@ def last_run(db: DbSession, category: str, scope: AccessScope = FULL_ACCESS) -> 
     run_types = CATEGORY_RUN_TYPES[category]
     run = db.scalar(select(ScanRun).where(ScanRun.run_type.in_(run_types), run_scope_clause(scope))
                     .order_by(ScanRun.started_at.desc(), ScanRun.id.desc()).limit(1))
-    return _combine_legacy(db, [run]).get(run.id, run) if run else None
+    return _combine(db, [run]).get(run.id, run) if run else None
 
 
 def active_scans(db: DbSession, category: str, scope: AccessScope, *, include_images: bool) -> tuple[list, int]:

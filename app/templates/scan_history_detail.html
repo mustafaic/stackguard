@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% from "_macros.html" import section_pages %}
+{% from "_macros.html" import cycle_text, section_pages %}
 {% set r = row.run %}
 {% block content %}
-{% set secret = r.run_type == 'secret_scan' %}
 {% set labels = {'created': _("Yeni"), 'resolved': _("Kapandı"), 'reopened': _("Yeniden açıldı")} %}
 {% set titles = {'created': _("Bu taramada ilk kez bulunanlar"), 'resolved': _("Bu taramada kapananlar"),
                  'reopened': _("Bu taramada yeniden açılanlar"), 'linked': _("Bağlı bulgular")} %}
-{% set has_summary = row.created is not none or row.resolved is not none or row.reopened is not none %}
+{% set secret_title = _("Bu taramada ilk kez bulunan secret bulguları") %}
+{% set has_summary = counts | length > 0 %}
 <div class="page-header">
   <h1>{{ _("Tarama #") }}{{ r.id }}</h1>
   <div class="page-actions"><a class="btn" href="{{ detail_return('/scan-history') }}" data-list-return>{{ _("Tarama geçmişi") }}</a></div>
@@ -19,8 +19,8 @@
   </div>
   <p class="hint">{{ tr(row.trigger) }} · {{ tr(scan_type) }} · {{ r.started_at | ts }}{% if r.finished_at %} – {{ r.finished_at | ts }}{% endif %}</p>
   {% set info = r.details or {} %}
-  {% if info.get("queued") is not none %}
-  <p>{{ _("Plandaki repo sayısı %(n)s", n=info.repos_eligible) }} · {{ _("Kontrol için sıraya alınan repo sayısı %(n)s", n=info.queued) }}</p>
+  {% if row.cycle %}
+  <p>{{ cycle_text(row.cycle) }}</p>
   <p class="hint">{{ _("Bu sonuç mevcut bağımlılıklara aittir. Sıradaki repoların yeni taramaları tamamlandıkça geçmişe eklenir.") }}</p>
   {% endif %}
   {% if info.check_errors %}<p class="scan-warning">{{ _("Bazı kaynaklarda commit kontrolü tamamlanamadı.") }}</p>{% endif %}
@@ -29,10 +29,11 @@
   {% if info.cancelled %}<p class="scan-warning">{{ _("Eski taramada iki motor %(n)s bulgunun durumunu karşılıklı değiştirdi. Bu bulgular net değişime dahil edilmedi.", n=info.cancelled | num) }}</p>{% endif %}
   {% if has_summary and not info.empty_inventory %}
   <nav class="scan-counts" aria-label="{{ _('Bu taramadaki değişiklikler') }}">
-    {% for kind, label in labels.items() if row[kind] or kind == 'created' or (kind == 'resolved' and not secret) %}
-      {% if row[kind] %}
-      <a class="scan-count scan-{{ kind }}" href="{{ '' if change == 'all' else url_with(change=none) }}#{{ kind }}" aria-label="{{ titles[kind] }} ({{ row[kind] | num }})">
-        <span>{{ row[kind] | num }} {{ label | lower }}</span><span aria-hidden="true">↓</span>
+    {% for c in counts %}
+      {% set label = _("Yeni secret") if c.secret_part else labels[c.kind] %}
+      {% if c.count %}
+      <a class="scan-count scan-{{ c.kind }}" href="{{ '' if change == 'all' else url_with(change=none) }}#{{ c.key }}" aria-label="{{ secret_title if c.secret_part else titles[c.kind] }} ({{ c.count | num }})">
+        <span>{{ c.count | num }} {{ label | lower }}</span><span aria-hidden="true">↓</span>
       </a>
       {% else %}
       <span class="scan-count muted">0 {{ label | lower }}</span>
@@ -46,34 +47,62 @@
   {% endif %}
   <details class="disclosure">
     <summary>{{ _("Teknik ayrıntılar") }}</summary>
-    {% if r.error %}<p class="text-danger">{{ r.error }}</p>{% endif %}
+    {% for s in steps or [r] %}
+    {% set info = s.details or {} %}
+    {% if steps %}<h3>{{ tr(scan_types[s.run_type]) }}{% if s.lockfile_path %} · {{ s.lockfile_path }}{% endif %}</h3>{% endif %}
+    {% if s.error %}<p class="text-danger">{{ s.error }}</p>{% endif %}
     <div class="table-wrap"><table class="kv"><tbody>
-      <tr><td>{{ _("Tür") }}</td><td><code>{{ r.run_type }}</code></td></tr>
-      <tr><td>{{ _("Motor") }}</td><td>{{ r.scanner_name or '-' }}{% if r.scanner_version %} {{ r.scanner_version }}{% endif %}</td></tr>
-      {% if r.advisory_db_as_of %}<tr><td>{{ _("Advisory DB zamanı") }}</td><td>{{ r.advisory_db_as_of | ts }}</td></tr>{% endif %}
+      <tr><td>{{ _("Tür") }}</td><td><code>{{ s.run_type }}</code></td></tr>
+      <tr><td>{{ _("Motor") }}</td><td>{{ s.scanner_name or '-' }}{% if s.scanner_version %} {{ s.scanner_version }}{% endif %}</td></tr>
+      {% if s.advisory_db_as_of %}<tr><td>{{ _("Advisory DB zamanı") }}</td><td>{{ s.advisory_db_as_of | ts }}</td></tr>{% endif %}
       {% for engine in info.get("engines", []) %}
       <tr><td>{{ engine.name }}</td><td>{{ engine.status | run_status_badge }} {{ engine.created }} {{ _("yeni ·") }} {{ engine.resolved }} {{ _("kapandı") }} · {{ engine.reopened }} {{ _("yeniden açıldı") }}</td></tr>
       {% endfor %}
-      {% for key, value in info.items() if key != "engines" %}
+      {% for key, value in info.items() if key not in ("engines", "queued_repo_ids", "unchanged_repo_ids") %}
       <tr><td><code>{{ key }}</code></td><td>{{ value }}</td></tr>
       {% endfor %}
     </tbody></table></div>
-    {% if not secret and has_summary and change != 'linked' %}
+    {% endfor %}
+    {% if r.run_type != 'secret_scan' and has_summary and change != 'linked' %}
     <a href="{{ url_with(change='linked') }}#findings">{{ _("Bağlı bulgular") }}</a>
     {% endif %}
   </details>
 </section>
 
+{% if steps %}
+<section class="card" aria-labelledby="steps-title">
+  <h2 id="steps-title">{{ _("Bu taramada yapılan işlemler") }}</h2>
+  <div class="table-wrap">
+    <table data-responsive class="wrap-cells">
+      <thead><tr><th class="col-num">#</th><th>{{ _("İşlem") }}</th><th>{{ _("Zaman") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Değişim") }}</th></tr></thead>
+      <tbody>
+      {% for s in steps %}
+        {% set d = s.details or {} %}
+        <tr>
+          <td class="col-num">{{ loop.index }}</td>
+          <td>{{ tr(scan_types[s.run_type]) }}{% if s.lockfile_path %}<div class="hint">{{ s.lockfile_path }}</div>{% endif %}</td>
+          <td>{{ s.started_at | ts }}</td>
+          <td>{{ s.status | run_status_badge }}</td>
+          <td class="muted">{% if d.get("created") is none %}-{% else %}{{ d.created | num }} {{ _("Yeni") | lower }}{% if d.get("resolved") is not none %} · {{ d.resolved | num }} {{ _("kapandı") }}{% endif %}{% if d.get("reopened") %} · {{ d.reopened | num }} {{ _("yeniden açıldı") }}{% endif %}{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
 <div id="findings">
   {% if change != 'all' %}<a class="btn" href="{{ url_with(change=none) }}#findings">{{ _("Tüm değişiklikler") }}</a>{% endif %}
   {% for group in groups %}
   {% set kind = group.kind %}
-  {% set title = titles[kind] %}
-  <section class="card scan-group scan-{{ kind }}" id="{{ kind }}" aria-labelledby="{{ kind }}-title">
+  {% set secret = group.secret %}
+  {% set title = secret_title if group.secret_part else titles[kind] %}
+  <section class="card scan-group scan-{{ kind }}" id="{{ group.key }}" aria-labelledby="{{ group.key }}-title">
     <div class="card-head">
-      <h2 id="{{ kind }}-title">{{ title }} <span class="badge">{{ group.reported | num }}</span></h2>
+      <h2 id="{{ group.key }}-title">{{ title }} <span class="badge">{{ group.reported | num }}</span></h2>
       {% if change == 'all' and groups | length > 1 %}
-      <a href="{{ url_with(change=kind) }}#findings">{{ _("Yalnızca bu grubu göster") }}</a>
+      <a href="{{ url_with(change=group.key) }}#findings">{{ _("Yalnızca bu grubu göster") }}</a>
       {% endif %}
     </div>
     {% if group.cross_match %}
@@ -83,7 +112,7 @@
     <p class="scan-warning">{{ _("Tarama özetinde %(count)s bulgu var. Geçmiş kayıtlardan %(found)s tanesi doğrulanabildi.", count=group.reported | num, found=group.page.total | num) }}</p>
     {% endif %}
     {% if group.findings %}
-    {% set anchor = kind if change == 'all' else 'findings' %}
+    {% set anchor = group.key if change == 'all' else 'findings' %}
     {% if group.page.total > group.page.size %}{{ section_pages(group.page, anchor, title) }}{% endif %}
     <div class="table-wrap">
       <table data-responsive class="wrap-cells">
@@ -94,7 +123,7 @@
         </tr></thead>
         <tbody>
         {% for f in group.findings %}
-          {% set href = detail_href(finding_href ~ f.id) %}
+          {% set href = detail_href(group.href ~ f.id) %}
           <tr class="row-link" data-href="{{ href }}">
             <td class="col-num">{{ group.page.offset + loop.index }}</td>
             <td><a class="row-link-target" href="{{ href }}">{{ f.rule_id if secret else f.canonical_vulnerability_id | cve_id(f.aliases) }}</a></td>
@@ -121,7 +150,7 @@
     {% if has_summary and not info.empty_inventory and r.status == "success" %}<p class="card">{{ _("Bu taramada bulgularda değişiklik olmadı.") }}</p>{% endif %}
   {% endfor %}
 </div>
-{% if secret and r.repo_id %}<a class="btn" href="/secrets?repo={{ r.repo_id }}">{{ _("Reponun güncel bulgularını aç") }}</a>
+{% if r.run_type == "secret_scan" and r.repo_id %}<a class="btn" href="/secrets?repo={{ r.repo_id }}">{{ _("Reponun güncel bulgularını aç") }}</a>
 {% elif r.repo_id %}<a class="btn" href="/findings?repo={{ r.repo_id }}&amp;view=all">{{ _("Reponun güncel bulgularını aç") }}</a>
 {% elif current_href %}<a class="btn" href="{{ current_href }}">{{ _("Güncel durumu aç") }}</a>{% endif %}
 {% endblock %}

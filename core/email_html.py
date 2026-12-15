@@ -89,7 +89,8 @@ Col = Tuple[str, int, str]  # (baslik, genislik %, hizalama)
 
 
 def data_table(cols: Sequence[Col], rows: Iterable[Sequence[str]]) -> str:
-    """Basliklu tablo. Sutun genislikleri yuzde (toplam 100) -> piksele cevrilir. Hucre icerigi HAZIR HTML'dir."""
+    """Basliklu tablo. Sutun genislikleri yuzde (toplam 100) -> piksele cevrilir. Hucre icerigi HAZIR HTML'dir.
+    Sutuna sigmayan bosluksuz metin (uzun repo / imaj adi) hucre icinde bolunur, yandaki sutuna tasmaz."""
     px = [INNER * pct // 100 for _, pct, _ in cols]
     px[-1] += INNER - sum(px)
     head = "".join(
@@ -100,7 +101,8 @@ def data_table(cols: Sequence[Col], rows: Iterable[Sequence[str]]) -> str:
     for cells in rows:
         tds = "".join(
             f'<td width="{w}" align="{al}" valign="top" style="{FONT}width:{w}px;padding:8px 10px;font-size:14px;'
-            f'line-height:20px;color:{C["text"]};text-align:{al};border-bottom:1px solid {C["line"]};">{cell}</td>'
+            f'line-height:20px;color:{C["text"]};text-align:{al};word-wrap:break-word;overflow-wrap:break-word;'
+            f'border-bottom:1px solid {C["line"]};">{cell}</td>'
             for (_l, _p, al), w, cell in zip(cols, px, cells))
         body.append(f"<tr>{tds}</tr>")
     return (f'<tr><td><table role="presentation" width="{INNER}" cellpadding="0" cellspacing="0" border="0" '

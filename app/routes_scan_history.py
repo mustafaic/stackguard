@@ -61,6 +61,7 @@ def scan_history_detail(request: Request, run_id: int, db: DbSession = Depends(g
     if run is None or not run_allowed(run, scope):
         raise HTTPException(status_code=404, detail="tarama bulunamadi")
     [row] = annotate(db, [run])
+    steps = getattr(row["run"], "steps", [])
     category = run_category(run.run_type)
     current_href = ""
     if category == "host" and scope.can_host((run.details or {}).get("host_id")):
@@ -74,7 +75,8 @@ def scan_history_detail(request: Request, run_id: int, db: DbSession = Depends(g
     return render_page(
         request, "scan_history_detail.html",
         {"row": row, "current_href": current_href, **scan_findings(db, row, scope, request.query_params),
-         "categories": CATEGORY_LABELS, "scan_type": _SCAN_TYPES.get(run.run_type, run.run_type),
+         "categories": CATEGORY_LABELS, "steps": steps, "scan_types": _SCAN_TYPES,
+         "scan_type": N_("Repo taraması") if steps else _SCAN_TYPES.get(run.run_type, run.run_type),
          "asset_href": _ASSET_LINKS.get(category, "/scan-history")},
         user=user,
     )

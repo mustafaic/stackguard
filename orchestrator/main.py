@@ -564,7 +564,7 @@ def _process_onboarding_requests() -> None:
 # Panelden PAT ile eklenen repolar App'in toplu GraphQL yoklamasina giremez (App token'i o repoyu goremez):
 # onlar icin her repo kendi token'iyla `repo_check` isine girer (HEAD degismediyse is ucuzdur, tek REST cagrisi).
 # Bu olmadan PAT reposundaki duzeltme hic gorulmez ve kapanan acik ozette "Hala acik" kalirdi (2026-12-08).
-def _poll_pat_repos(session: Any) -> int:
+def _poll_pat_repos(session: Any) -> List[int]:
     repo_ids = session.execute(
         select(Repository.github_repo_id)
         .join(RepoCredential, RepoCredential.github_repo_id == Repository.github_repo_id)
@@ -573,27 +573,28 @@ def _poll_pat_repos(session: Any) -> int:
     ).scalars().all()
     for repo_id in repo_ids:
         record_trigger(session, repo_id, source="poll", note="pat")
-    return len(repo_ids)
+    return list(repo_ids)
 
 
-def _trigger_changed(session: Any, repos: List[Repository], head_shas: Dict[int, str]) -> int:
+def _trigger_changed(session: Any, repos: List[Repository], head_shas: Dict[int, str]) -> List[int]:
     # Missing GraphQL results need a per-repository check, just like a failed batch.
     changed = [r.github_repo_id for r in repos if not head_shas.get(r.github_repo_id)
                or head_shas[r.github_repo_id] != r.last_seen_sha]
     for repo_id in changed:
         record_trigger(session, repo_id, source="poll")
-    return len(changed)
+    return changed
 
 
-def _poll_connection_repos(session: Any) -> tuple[int, int]:
+def _poll_connection_repos(session: Any) -> tuple[List[int], List[int]]:
     """GitHub baglantilariyla eklenen repolar: baglanti basina toplu GraphQL HEAD sorgusu (300 repo ~6 istek).
-    GraphQL basarisizsa (ör. token GraphQL'e izinli degil) o baglantinin repolari tek tek kontrol edilir."""
+    GraphQL basarisizsa (ör. token GraphQL'e izinli degil) o baglantinin repolari tek tek kontrol edilir.
+    Donen: (siraya alinan repolar, ele alinan tum repolar)."""
     key = _repo_token_fernet_key()
     if key is None:
-        return 0, 0
+        return [], []
     base_url = _resolve_github_base_url(session)
     batches = connection_poll_batches(session, key)
-    triggered = 0
+    triggered: List[int] = []
     for conn_id, auth, repos in batches:
         try:
             triggered += _trigger_changed(session, repos, poll_head_shas(base_url, auth, repos))
@@ -601,14 +602,14 @@ def _poll_connection_repos(session: Any) -> tuple[int, int]:
             LOG.warning("Baglanti #%s toplu HEAD sorgusu basarisiz; repolar tek tek kontrol edilecek", conn_id)
             for repo in repos:
                 record_trigger(session, repo.github_repo_id, source="poll", note="connection-fallback")
-            triggered += len(repos)
-    return triggered, sum(len(repos) for _, _, repos in batches)
+            triggered += [repo.github_repo_id for repo in repos]
+    return triggered, [repo.github_repo_id for _, _, repos in batches for repo in repos]
 
 
-def _poll_app_repos(session: Any) -> int:
-    """GitHub App kurulumunun repolari (App kimligi yoksa hicbir sey yapmaz)."""
+def _poll_app_repos(session: Any) -> tuple[List[int], List[int]]:
+    """GitHub App kurulumunun repolari (App kimligi yoksa hicbir sey yapmaz). Donen: _poll_connection_repos gibi."""
     if _auth is None:
-        return 0
+        return [], []
     # A3/A10 (master_prompt.md 6): tarama politikasiyla haric tutulan
     # repolar yoklama/tetikleme dongusune HIC girmez. Token/baglantiyla eklenen repolari App goremez.
     repos = session.execute(
@@ -617,8 +618,8 @@ def _poll_app_repos(session: Any) -> int:
     ).scalars().all()
     base_url = _github_base_url(session)
     if not repos:
-        return 0
-    return _trigger_changed(session, repos, poll_head_shas(base_url, _auth, repos))
+        return [], []
+    return _trigger_changed(session, repos, poll_head_shas(base_url, _auth, repos)), [r.github_repo_id for r in repos]
 
 
 # Transaction lock shared by scheduled and user-requested database rematches.
@@ -645,20 +646,22 @@ def _scheduled_cycle(session: Any, now: dt.datetime) -> None:
             Repository.is_active.is_(True), Repository.scan_excluded.is_(False)
         ).group_by(Repository.discovered_via)
     ).all())
-    queued, errors = 0, []
+    queued: set = set()
+    unchanged: set = set()  # commit'i okunan ve degismemis olan; siradakilerin sonucu kendi isinden belli olur
+    errors = []
     for name, eligible in counts.items():
         try:
             with session.begin_nested():
-                triggered = covered = 0
-                if name == "github_app" and _auth is not None:
-                    triggered = _poll_app_repos(session)
-                    covered = eligible
+                triggered, covered = [], []
+                if name == "github_app":
+                    triggered, covered = _poll_app_repos(session)
                 elif name == "connection":
                     triggered, covered = _poll_connection_repos(session)
                 elif name == "manual_pat" and _repo_token_fernet_key():
                     triggered = covered = _poll_pat_repos(session)
-            queued += triggered
-            if covered < eligible:
+            queued.update(triggered)
+            unchanged.update(set(covered) - set(triggered))
+            if len(covered) < eligible:
                 errors.append(name)
         except Exception:  # noqa: BLE001
             LOG.exception("Repo yoklamasi basarisiz (%s)", name)
@@ -669,12 +672,11 @@ def _scheduled_cycle(session: Any, now: dt.datetime) -> None:
     except Exception:  # noqa: BLE001
         LOG.exception("Ek dal kontrolu basarisiz")
         errors.append("ref_check")
-    info = {"trigger_reason": "scheduled", "repos_eligible": sum(counts.values()), "queued": queued,
-            "check_errors": errors, "interval_hours": effective_repo_scan_policy(session)["interval_hours"]}
+    info = {"trigger_reason": "scheduled", "repos_eligible": sum(counts.values()), "queued": len(queued),
+            "queued_repo_ids": sorted(queued), "unchanged_repo_ids": sorted(unchanged), "check_errors": errors, "interval_hours": effective_repo_scan_policy(session)["interval_hours"]}
     run = _full_match(session, info)
     # This beat records the attempt, even on failure. Health uses the separate success beat.
     _write_heartbeat(session, SCHEDULED_CHECK_BEAT, {"run_id": run.id, "status": run.status}, at=now)
-    _write_heartbeat(session, "poll_loop")
 
 
 # Connection discovery and manual requests are independent of the scan calendar.

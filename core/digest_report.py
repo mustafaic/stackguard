@@ -274,7 +274,7 @@ def _summary_sheet(ws: Worksheet, counts: Dict[str, Any], tz_name: str, panel_ur
     _put(ws, row, 1, f"KATEGORİLER (CVSS {counts.get('min_cvss', 7.0):g} ve üzeri)", font=_SECTION_FONT)
     row += 1
     _header(ws, row, ["Kategori", "Hâlâ açık", "Hedef süresi geçmiş", "Kritik", "Yeni (dönemde)", "Kapanan (dönemde)",
-                      "Yaması yeni yayımlanan", "Taranan / toplam kaynak"])
+                      "Yaması yeni yayımlanan", "Kontrol edilen / toplam kaynak"])
     scanned = counts.get("scanned") or {}
     for key, label in CATEGORY_LABELS.items():
         part = counts.get(key)
@@ -310,7 +310,8 @@ def _summary_sheet(ws: Worksheet, counts: Dict[str, Any], tz_name: str, panel_ur
         *(("• Sorumlu / Sorumlu e-posta (sağdaki sütunlar): kaynağın sorumlusu; sarı \"atanmamış\" = uyarılacak kişi yok.",)
           if owner_tracking(counts) else ()),
         "• Kapananlar: dönem içinde, son başarılı taramada artık görünmediği için kapanan açıklar.",
-        "• Kapsam: hangi kaynak ne zaman tarandı, taranamayanlar ve taramadan çıkarılanlar.",
+        "• Kapsam: hangi kaynak ne zaman kontrol edildi, taranamayanlar ve taramadan çıkarılanlar.",
+        "   Son kontrolden beri değişmeyen repo yeniden taranmaz; kayıtlı bağımlılıkları yeni açıklarla karşılaştırılır.",
         "• Sütun başlıklarındaki filtre oklarıyla kaynağa, seviyeye ya da aciliyete göre süzebilirsiniz.",
         "• CVSS, KEV ve düzeltilmiş sürüm tarayıcı verisidir; yamadan önce kaynağından (NVD, GitHub Advisory,",
         "   dağıtımın güvenlik sayfası) doğrulayın. Dosya IP adresi ve erişim bilgisi içermez.",
@@ -414,9 +415,9 @@ def _coverage_sheet(ws: Worksheet, scanned: List[List[Any]], gaps: List[List[Any
                     tz_name: str) -> None:
     ws.sheet_properties.tabColor = "6B7280"
     row = 1
-    _put(ws, row, 1, "TARANAN KAYNAKLAR", font=_SECTION_FONT)
+    _put(ws, row, 1, "KONTROL EDİLEN KAYNAKLAR", font=_SECTION_FONT)
     row += 1
-    _header(ws, row, ["Tür", "Kaynak", "Son kontrol / tarama", "Dönem içinde tarandı"])
+    _header(ws, row, ["Tür", "Kaynak", "Son kontrol / tarama", "Dönem içinde kontrol edildi"])
     if not scanned:
         row += 1
         _put(ws, row, 1, "Kayıtlı kaynak yok.")

@@ -498,3 +498,11 @@
   {% if filtered %} · <a href="{{ url_with(view='all') }}">{{ _("Tüm risklerde ara") }}</a>{% endif %}
 {% endif %}
 {%- endmacro %}
+
+{# Planli repo kontrolunun ozeti: "45 repo kontrol edildi, 3 repo yeniden tarandi" (app/scan_history.py _cycle_checks) #}
+{% macro cycle_text(c) -%}
+{% if c.checked is none %}{{ _("%(k)s repo yeniden tarandı", k=c.rescanned | num) }}
+{%- elif c.checked < c.total %}{{ _("%(t)s repodan %(n)s tanesi kontrol edildi, %(k)s repo yeniden tarandı", t=c.total | num, n=c.checked | num, k=c.rescanned | num) }}
+{%- else %}{{ _("%(n)s repo kontrol edildi, %(k)s repo yeniden tarandı", n=c.checked | num, k=c.rescanned | num) }}
+{%- endif %}
+{%- endmacro %}
