@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 
 from app.deps import _display_tz, _settings
 from app.scan_history import grouped_runs, trigger_code
+from core.branding import APP_NAME
 from core.models import ScanRun, SystemHeartbeat
 from core.repo_scan_policy import SCHEDULED_CHECK_BEAT, effective_repo_scan_policy
 from core.scan_plan import HOST_BEAT, IMAGE_BEAT, anchor, host_plan, image_plan, next_check
@@ -89,7 +90,7 @@ def render(report, fmt):
         for event in report["events"]:
             writer.writerow(("event", *(event[k] for k in fields)))
         return "\ufeff" + out.getvalue()
-    out.write("Stackguard | UTC\n")
+    out.write(f"{APP_NAME} | UTC\n")
     for key, value in metadata.items():
         if isinstance(value, dict):
             out.write(f"\n[{key}]\n")

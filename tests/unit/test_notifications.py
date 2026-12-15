@@ -3,6 +3,9 @@ kullanici karari: gercek bir test SMTP sunucusu bu oturumda kurulmadi).
 `record_and_maybe_send` (idempotent DB yazimi) gercek Postgres gerektirir,
 bkz. tests/integration/test_app_panel_postgres.py (Asama 4 part 3)."""
 
+import email
+import email.policy
+import re
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -108,6 +111,27 @@ def test_tls_always_verifies_the_server_certificate():
     assert message["Date"] and message["Message-ID"].endswith("@corp.example>")
 
 
+@pytest.mark.parametrize("configured, header, envelope", [
+    ("scanner@corp.example", "StackGuard <scanner@corp.example>", "scanner@corp.example"),
+    ("Güvenlik Ekibi <sec@corp.example>", "Güvenlik Ekibi <sec@corp.example>", "sec@corp.example"),
+    ('"Ekip, BT" <sec@corp.example>', '"Ekip, BT" <sec@corp.example>', "sec@corp.example"),
+])
+def test_sender_shows_the_app_name_and_keeps_the_envelope_address(configured, header, envelope):
+    """Gercek smtplib.send_message calisir (yalniz ag katmani sahte): zarf gondereni yalin adres kalmali."""
+    import smtplib
+
+    settings = SmtpSettings(host="smtp.corp.example", port=25, use_tls=False, from_address=configured)
+    with patch.object(smtplib.SMTP, "connect", return_value=(220, b"ok")), patch.object(
+            smtplib.SMTP, "ehlo_or_helo_if_needed"), patch.object(smtplib.SMTP, "sendmail") as sendmail, patch.object(
+            smtplib.SMTP, "docmd", return_value=(221, b"")):
+        send_email(settings, "owner@corp.example", "s", "b")
+    from_addr, to_addrs, raw = sendmail.call_args.args[:3]
+    assert from_addr == envelope and to_addrs == ["owner@corp.example"]
+    message = email.message_from_bytes(raw, policy=email.policy.default)
+    assert str(message["From"]) == header and message["From"].addresses[0].addr_spec == envelope
+    assert message["Message-ID"].endswith("@corp.example>")
+
+
 def test_implicit_tls_uses_smtp_ssl_with_verification_and_no_starttls():
     import ssl
 
@@ -184,9 +208,20 @@ def test_send_teams_message_posts_messagecard_payload():
         url, kwargs = client.post.call_args[0][0], client.post.call_args[1]
         assert url == "https://contoso.webhook.office.com/webhookb2/unit-test-token"
         assert kwargs["json"]["@type"] == "MessageCard"
-        assert kwargs["json"]["title"] == "title"
+        assert kwargs["json"]["title"] == kwargs["json"]["summary"] == "StackGuard: title"
         assert kwargs["json"]["text"] == "text"
         response.raise_for_status.assert_called_once()
+
+
+def test_teams_title_names_the_app_once():
+    from core.notifications import build_minimal_teams_text
+
+    with patch("core.notifications.httpx.Client") as mock_client_cls:
+        client = mock_client_cls.return_value.__enter__.return_value
+        for title in ("Kritik SCA bulgusu", build_minimal_teams_text("other")["title"]):
+            send_teams_message("https://contoso.webhook.office.com/webhookb2/unit-test-token-4", title, "x")
+    assert [c.kwargs["json"]["title"] for c in client.post.call_args_list] == [
+        "StackGuard: Kritik SCA bulgusu", "StackGuard bildirimi"]
 
 
 def test_send_teams_message_raises_on_http_error():
@@ -330,18 +365,19 @@ def test_digest_email_lists_critical_findings_then_every_scanned_source_per_cate
     result = build_digest(counts, panel_url="https://secscan.corp.example", tz_name="Europe/Istanbul")
     assert result["subject"].startswith("[ACİL] 1 kritik açık")
     assert result["body"].splitlines() == [
-        "Günlük güvenlik özeti",
+        "StackGuard · Günlük güvenlik özeti",
         "10.01.2026 09:00 (Türkiye saati) · son 24 saat",
         "Kapsam: CVSS 7 ve üzeri, yaması yayımlanmış açıklar",
         "", "DURUM",
         "2 açık (1 kritik) hedef kapanma süresini geçti; en uzun gecikme 12 gün.",
         "2 açığın süresi 2 gün içinde doluyor.",
+        "Açıkların hepsinin yaması var.",
         "Açık: 5 · Yeni: 1 · Kapanan: 1",
         "", "ACİL KAPATILMASI GEREKENLER",
-        "CVE-2026-1 · acme/pay · CVSS 9.8, aktif istismar · 5 gün gecikti",
-        "CVE-2026-4 · db-01 · CVSS 8.8 · 12 gün gecikti",
-        "CVE-2026-3 · db-01 · CVSS 9.1 · 2 gün kaldı",
-        "CVE-2026-2 · acme/web · CVSS 7.2 · 1 gün kaldı",
+        "CVE-2026-1 · acme/pay · CVSS 9.8, aktif istismar · 5 gün gecikti · yama var",
+        "CVE-2026-4 · db-01 · CVSS 8.8 · 12 gün gecikti · yama var",
+        "CVE-2026-3 · db-01 · CVSS 9.1 · 2 gün kaldı · yama var",
+        "CVE-2026-2 · acme/web · CVSS 7.2 · 1 gün kaldı · yama var",
         "", "REPOLAR · 2/3 kontrol edildi · son tarama 10.01.2026 09:00",
         "acme/pay: açık 2 (1 gecikmiş), yeni 1, kapanan 0",
         "acme/web: açık 1, yeni 0, kapanan 1",
@@ -388,7 +424,7 @@ def test_digest_email_shows_one_line_for_one_cve_in_several_packages_of_the_same
               "since": now - dt.timedelta(hours=24), "scope": "all"}
     lines = build_digest(counts)["body"].splitlines()
     assert [line for line in lines if "CVE-2024-37371" in line] == [
-        "CVE-2024-37371 · nginx:1.24 (abc) (4 paket) · CVSS 9.1 · 4 gün gecikti"]
+        "CVE-2024-37371 · nginx:1.24 (abc) (4 paket) · CVSS 9.1 · 4 gün gecikti · yama var"]
     assert counts["images"]["overdue"] == 4
 
 
@@ -512,3 +548,55 @@ def test_patchable_scope_filters_only_findings_without_a_patch():
     smtp = SmtpSettings(host="h", port=25, use_tls=False, from_address="a@b", scope="patchable")
     assert not smtp.wants_fix("FIX_UNKNOWN")
     assert TeamsSettings(webhook_url="u", events={}).wants_fix("NO_FIX_YET")
+
+
+def test_digest_email_says_which_findings_have_a_patch():
+    """2026-12-15 kullanici istegi: maili okuyan paneldeki "yalniz yamali / hepsi" ayarini bilmeyebilir."""
+    import datetime as dt
+
+    from core.digest import DigestItem, _high_counts, build_digest
+
+    now = dt.datetime(2026, 1, 10, 6, 0, tzinfo=dt.timezone.utc)
+
+    def mail(*specs):
+        items = [DigestItem(source=1, ids=[cve], package=f"p{n}", version="1", where="-", fix_status=fix, fix_version=None,
+                            cvss=9.1, kev=False, first_seen=now, days_left=1) for n, (cve, fix) in enumerate(specs)]
+        repos = {"open": items, "closed": [], "stale": []}
+        return build_digest({"repos": _high_counts(repos), "images": None, "servers": None, "items": {"repos": repos},
+                             "names": {"repos": {1: "acme/pay"}}, "not_scanned": {}, "now": now,
+                             "since": now - dt.timedelta(hours=24), "scope": "all"})
+
+    mixed = mail(("CVE-2026-1", "PATCH_AVAILABLE"), ("CVE-2026-2", "NO_FIX_YET"), ("CVE-2026-3", "WONT_FIX"),
+                 ("CVE-2026-4", "FIX_UNKNOWN"), ("CVE-2026-5", "NO_FIX_YET"), ("CVE-2026-5", "PATCH_AVAILABLE"))
+    ends = {line.split(" ")[0]: line.rsplit(" · ", 1)[1] for line in mixed["body"].splitlines() if line.startswith("CVE-")}
+    assert ends == {"CVE-2026-1": "yama var", "CVE-2026-2": "henüz yama yok", "CVE-2026-3": "düzeltilmeyecek",
+                    "CVE-2026-4": "yama bilgisi yok", "CVE-2026-5": "yama var (1/2 paket)"}
+    assert all(f">{text}</span>" in mixed["html"] for text in ends.values())
+    assert "2 açığın yaması var, 4 açık için bilinen yama yok." in mixed["body"] and "2 açığın yaması var" in mixed["html"]
+    assert "Açıkların hiçbiri için bilinen yama yok." in mail(("CVE-2026-2", "NO_FIX_YET"))["body"]
+    blocked = mail(("CVE-2026-6", "CONSTRAINT_BLOCKED"), ("CVE-2026-7", "WORKAROUND"))["body"]
+    assert "sürüm kısıtı engelliyor" in blocked and "geçici önlem var" in blocked
+    assert "1 açığın yaması var, 1 açık için bilinen yama yok." in blocked
+    assert "yaması var" not in mail()["body"], "acik yoksa yama cumlesi de yok"
+
+
+def test_overdue_card_is_red_above_zero_and_neutral_at_zero():
+    """2026-12-15 kullanici sorusu: yesil 0, hep yesil olan "Kapanan"in yaninda basari sayisi gibi okunuyordu."""
+    import datetime as dt
+
+    from core import email_html as eh
+    from core.digest import build_digest
+
+    now = dt.datetime(2026, 1, 1, 6, 0, tzinfo=dt.timezone.utc)
+
+    def card(overdue, label):
+        part = {"open": 4, "new": 0, "closed": 0, "fix_published": 0, "overdue": overdue, "max_overdue_days": overdue}
+        page = build_digest({"repos": part, "images": None, "servers": None, "not_scanned": {}, "now": now,
+                             "since": now - dt.timedelta(hours=24), "scope": "all"})["html"]
+        cell = page[:page.index(f">{label}</span></td>")].rsplit("<td ", 1)[1]
+        return re.search(r'bgcolor="([^"]+)"', cell).group(1), re.search(r"font-weight:700;color:([^;]+);", cell).group(1)
+
+    c = eh.C
+    assert card(2, "Süresi geçmiş") == (c["red_bg"], c["red"])
+    assert card(0, "Süresi geçmiş") == (c["head"], c["text"]) == card(0, "Yeni")
+    assert card(2, "Kapanan") == card(0, "Kapanan") == (c["green_bg"], c["green"])

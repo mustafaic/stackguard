@@ -28,6 +28,7 @@
 </section>
 <form method="get" class="filter-bar" action="/scan-history">
   {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
+  {% if exact_repo_id is not none %}<input type="hidden" name="repo" value="{{ exact_repo_id }}">{% endif %}
   <label for="q">{{ _("Hedef") }}</label>
   <input type="search" name="q" id="q" value="{{ filters.q }}">
   <label for="status">{{ _("Durum") }}</label>

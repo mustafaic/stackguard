@@ -1,4 +1,4 @@
-# Scanner Panel
+# StackGuard
 
 Şirket içinde çalışan güvenlik tarama paneli: repo bağımlılık açıkları (SCA) ve sır taraması, Docker imaj ve
 sunucu işletim sistemi CVE taraması. Veri dışarı gönderilmez; dış bağlantılar yalnız veritabanı / GitHub /

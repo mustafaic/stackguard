@@ -15,6 +15,7 @@ from app.health_queries import build_health
 from app.i18n import gettext as _
 from core import diagnostics
 from core.access import scope_for_user
+from core.branding import FILE_PREFIX
 from core.config import load_settings
 from core.models import User
 from core.update_check import ADVISORY_UPDATE_KEY, in_progress, request_update, summarize, update_state
@@ -88,6 +89,6 @@ def download_logs(hours: int = Form(24), fmt: str = Form("json"), db: DbSession 
                  {"hours": hours, "format": fmt, "count": report["total"]})
     date = report["generated_at"][:19].replace(":", "")
     return Response(render(report, fmt), media_type=TYPES[fmt], headers={
-        "Content-Disposition": f'attachment; filename="stackguard-{date}Z.{fmt}"',
+        "Content-Disposition": f'attachment; filename="{FILE_PREFIX}-{date}Z.{fmt}"',
         "Cache-Control": "private, no-store",
     })

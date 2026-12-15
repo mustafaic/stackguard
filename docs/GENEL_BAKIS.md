@@ -1,4 +1,4 @@
-# Scanner Panel — Genel Bakış ve Teknik İşleyiş
+# StackGuard — Genel Bakış ve Teknik İşleyiş
 
 Bu belge uygulamanın **ne yaptığını, nasıl çalıştığını, neye ihtiyaç duyduğunu
 ve hangi riskleri taşıdığını** teknik olmayan bir yöneticinin de takip
@@ -492,7 +492,7 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
 
 - **Yapay zeka giderme brifi** — Bulgu listelerindeki "Dışa aktar" menüsü,
   sunucu/imaj detayındaki "Yapay zeka brifi" butonu ve repo satırının `⋯`
-  menüsü tek bir Markdown dosyası indirir: başta yapay zekaya görev, kurallar
+  menüsü tek bir Markdown dosyası (`stackguard-giderme-brifi-...md`) indirir: başta yapay zekaya görev, kurallar
   ve beklenen çıktı (sıralı iş listesi, uygulama süreci, geri alma, geçici
   önlemler, doğrulama); altta açık bulgular **düzeltme işlemine göre
   gruplanmış** hâlde ("lodash 4.17.15 → 4.17.21: 2 açık kapanır, KEV, SLA 9

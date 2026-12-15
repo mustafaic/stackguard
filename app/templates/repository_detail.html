@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+{% from "_macros.html" import asset_delete, brief_menu, owner_button, result_pagination, section_pages, sort_th, finding_filter_bar, view_tabs, active_filters, package_cell, vuln_cell, severity_cell, action_cell %}
+{% from "_repo.html" import repo_source, inactive_reason, repo_policy, repo_live, scan_now, include_repo, exclude_repo, remove_credential %}
+{% macro ref_badge(ref) -%}
+{% if ref != '@default' %} <span class="badge" title="{{ _('Varsayılan dal dışı ref') }}">{{ ref }}</span>{% endif %}
+{%- endmacro %}
+{% block content %}
+{% set rid = repo.github_repo_id %}
+{% set here = url_with(page=request.query_params.get("page")) %}
+{% set scannable = repo.is_active and not repo.scan_excluded %}
+<div class="page-header">
+  <h1>{{ repo.full_name }}</h1>
+  <div class="page-actions">{% if user.role == "admin" %}{{ owner_button("repo", rid) }}{% endif %}{{ brief_menu("/remediation-brief.md?source=repo&repo=" ~ rid) }}<a class="btn" href="/repositories" data-list-return>{{ _("Repolar") }}</a></div>
+</div>
+{% if not repo.is_active %}<div class="flash flash-warning" id="repo-warning" role="status">{{ inactive_reason(repo) }}.</div>
+{% elif repo.scan_excluded %}<div class="flash flash-warning" id="repo-warning" role="status">{{ _("Bu repo taramadan hariç tutuldu. Mevcut bulgular güncellenmez.") }}</div>
+{% elif state.failed and not auto_refresh %}<div class="flash flash-error" id="repo-warning" role="status">{{ _("Son tarama denemesi başarısız oldu (ör. token geçersiz ya da GitHub'a erişilemedi).") }}</div>{% endif %}
+
+<div class="card" id="overview"{% if auto_refresh %} data-auto-refresh="3" data-reload-when-done{% endif %}>
+  <table class="kv"><tbody>
+    <tr><td>{{ _("Son tarama") }}</td><td data-live="repo-last-scan">{% if last_run %}<a href="{{ detail_href('/scan-history/' ~ last_run.id) }}">{{ last_run.started_at | ts }}</a> {{ last_status | run_status_badge }}{% else %}{{ _("Henüz taranmadı") }}{% endif %}</td></tr>
+    <tr><td>{{ _("Tarama durumu") }}</td><td data-live="repo-state">{{ repo_policy(repo) }}{% if scannable %} {{ repo_live(state) }}{% endif %}{% if repo.scan_excluded and repo.scan_exclude_reason %} <span class="hint">{{ repo.scan_exclude_reason }}</span>{% endif %}</td></tr>
+    <tr><td>{{ _("Planlı tarama") }}</td><td>{% if not scannable %}{{ _("Bu repo planlı taramalara girmez.") }}
+      {%- elif scan_policy.next %}{{ scan_policy.interval | every }}, {{ scan_policy.hour_local }} ({{ tz_label() }}). {{ _("Sonraki kontrol:") }} {{ scan_policy.next | when }}
+      {%- else %}{{ _("Duraklatıldı") }}{% endif %} <a href="/schedule">{{ _("Tarama planı") }}</a></td></tr>
+    <tr><td>{{ _("Sorumlular") }}</td><td>{{ owners | join(", ") or "—" }}</td></tr>
+    <tr><td>{{ _("Kaynak") }}</td><td>{{ repo_source(repo, connection_names) }}{% if user.role == "admin" and repo.connection_id in connection_names %} <a href="/repositories/connections/{{ repo.connection_id }}">{{ _("Bağlantıya git") }}</a>{% endif %}</td></tr>
+    <tr><td>{{ _("Görünürlük") }}</td><td>{{ repo.visibility }}</td></tr>
+    <tr><td>{{ _("Varsayılan dal") }}</td><td>{{ repo.default_branch }}</td></tr>
+  </tbody></table>
+  <details class="disclosure"><summary>{{ _("Teknik bilgiler") }}</summary>
+  <table class="kv"><tbody>
+    <tr><td>{{ _("GitHub repo kimliği") }}</td><td><code>{{ rid }}</code></td></tr>
+    <tr><td>{{ _("Son görülen commit") }}</td><td>{% if repo.last_seen_sha %}<code>{{ repo.last_seen_sha }}</code>{% else %}-{% endif %}</td></tr>
+    <tr><td>{{ _("Secret taraması yapılan son commit") }}</td><td>{% if repo.last_scanned_sha %}<code>{{ repo.last_scanned_sha }}</code>{% else %}-{% endif %}</td></tr>
+    <tr><td>{{ _("Arşivlenmiş repo") }}</td><td>{{ _("Evet") if repo.archived else _("Hayır") }}</td></tr>
+    <tr><td>{{ _("Fork") }}</td><td>{{ _("Evet") if repo.fork else _("Hayır") }}</td></tr>
+    <tr><td>{{ _("Panele eklenme") }}</td><td>{{ repo.discovered_at | ts }}</td></tr>
+  </tbody></table>
+  </details>
+  {% if user.role == "admin" or (can_trigger and scannable) %}
+  <div class="row-actions">
+    {% if can_trigger and scannable %}{{ scan_now(repo, csrf_token, url_with(page=request.query_params.get("page"), checked=rid)) }}{% endif %}
+    {% if user.role == "admin" %}
+    {% if repo.scan_excluded %}{{ include_repo(repo, csrf_token, here) }}{% else %}{{ exclude_repo(repo, csrf_token, here) }}{% endif %}
+    {% if has_credential %}{{ remove_credential(repo, csrf_token, here) }}{% endif %}
+    {{ asset_delete("repo", rid, repo.full_name, csrf_token, true) }}
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
+<div class="card" id="findings">
+  <h2>{{ _("Bulgular") }}</h2>
+  {{ finding_filter_bar(filters, "/repositories/" ~ rid ~ "#findings", none, "", sort, dir) }}
+  {{ view_tabs(filters) }}
+  {{ active_filters(filters) }}
+  <div class="table-wrap">
+  <table data-responsive class="wrap-cells">
+    <thead><tr>
+      <th class="col-num">#</th>
+      {{ sort_th(_("Paket"), "package", "", sort, dir) }}
+      {{ sort_th(_("Dosya"), "file", "", sort, dir) }}
+      {{ sort_th(_("Zafiyet"), "cve", "", sort, dir) }}
+      {{ sort_th(_("Önem"), "severity", "", sort, dir, default_dir="desc") }}
+      {{ sort_th(_("Yapılacak"), "fix", "", sort, dir) }}
+    </tr></thead>
+    <tbody>
+      {% for f in findings %}
+      {% set href = detail_href("/findings/" ~ f.id) %}
+      <tr class="row-link" data-href="{{ href }}">
+        <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
+        <td><a class="row-link-target" href="{{ href }}">{{ package_cell(f.package_name, f.version) }}</a></td>
+        <td><code>{{ f.lockfile_path }}</code>{{ ref_badge(f.ref) }}</td>
+        <td>{{ vuln_cell(f) }}</td>
+        <td>{{ severity_cell(f) }}</td>
+        <td>{{ action_cell(f) }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6">{{ _("Bu görünümde bulgu yok.") }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {{ result_pagination("", page, page_size, total) }}
+</div>
+
+<div class="card" id="secrets">
+  <h2>{{ _("Sızan anahtarlar ve parolalar") }}</h2>
+  <p class="hint">{{ _("Sır değerleri gizlidir.") }}</p>
+  {% if secret_page.total > secret_page.size %}{{ section_pages(secret_page, "secrets", _("Açık secret bulgusu")) }}{% endif %}
+  <div class="table-wrap">
+  <table data-responsive class="wrap-cells">
+    <thead><tr><th class="col-num">#</th><th>{{ _("Kural") }}</th><th>{{ _("Dosya") }}</th><th>{{ _("Kodda hâlâ var mı") }}</th><th>{{ _("Durum") }}</th></tr></thead>
+    <tbody>
+      {% for s in secrets %}
+      {% set href = detail_href("/secrets/" ~ s.id) %}
+      <tr class="row-link" data-href="{{ href }}">
+        <td class="col-num">{{ secret_page.offset + loop.index }}</td>
+        <td><a class="row-link-target" href="{{ href }}">{{ s.rule_id }}</a></td>
+        <td><code>{{ s.file_path }}{% if s.line_number %}:{{ s.line_number }}{% endif %}</code></td>
+        <td>{% if s.present_in_current_code %}{{ _("Evet") }}{% else %}{{ _("Hayır (silinmiş ama bulgu açık kalır)") }}{% endif %}</td>
+        <td>{{ s.lifecycle_status | status_badge }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">{{ _("Açık secret bulgusu yok.") }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+{% if file_page.total %}
+<div class="card" id="files">
+  <h2>{{ _("Bağımlılık dosyaları") }}</h2>
+  {% if file_page.total > file_page.size %}{{ section_pages(file_page, "files", _("Bağımlılık dosyaları")) }}{% endif %}
+  <div class="table-wrap">
+  <table data-responsive class="wrap-cells">
+    <thead><tr><th class="col-num">#</th><th>{{ _("Dosya") }}</th><th>{{ _("Ekosistem") }}</th><th class="num">{{ _("Bileşen") }}</th></tr></thead>
+    <tbody>
+      {% for f in files %}
+      <tr>
+        <td class="col-num">{{ file_page.offset + loop.index }}</td>
+        <td><code>{{ f.path }}</code>{{ ref_badge(f.ref) }}{% if not f.locked %} <span class="badge badge-warning" title="{{ _('Kesin sürümler bilinmiyor; eşleştirme sürüm aralığına göre yapılır ve bulgular inceleme gerektirir.') }}">{{ _("Lockfile yok") }}</span>{% endif %}</td>
+        <td>{{ f.ecosystems }}</td>
+        <td class="num">{{ f.components | num }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
+
+{% if image_page.total %}
+<div class="card" id="images">
+  <h2>{{ _("Docker imaj referansları") }}</h2>
+  {% if image_page.total > image_page.size %}{{ section_pages(image_page, "images", _("Docker imaj referansları")) }}{% endif %}
+  <div class="table-wrap">
+  <table data-responsive class="wrap-cells">
+    <thead><tr><th class="col-num">#</th><th>{{ _("Referans") }}</th><th>{{ _("Dosya") }}</th><th>{{ _("Not") }}</th></tr></thead>
+    <tbody>
+      {% for r, digest in image_refs %}
+      {% set note = r.note or r.resolve_error %}
+      {% if digest in known_images %}<tr class="row-link" data-href="/infra/images/{{ digest }}">{% else %}<tr>{% endif %}
+        <td class="col-num">{{ image_page.offset + loop.index }}</td>
+        <td>{% if digest in known_images %}<a class="row-link-target" href="/infra/images/{{ digest }}"><code>{{ r.image_name or r.raw_ref }}</code></a>{% else %}<code>{{ r.image_name or r.raw_ref }}</code>{% endif %}</td>
+        <td><code>{{ r.path }}:{{ r.line_no }}</code>{{ ref_badge(r.ref) }}</td>
+        <td>{{ note | image_reason if note else '-' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
+
+<div class="card" id="scans">
+  <div class="card-head">
+    <h2>{{ _("Tarama geçmişi") }}</h2>
+    {% if history %}<a href="/scan-history?{{ {'category': 'repo', 'repo': rid, 'q': repo.full_name} | urlencode }}">{{ _("Tümünü gör") }}</a>{% endif %}
+  </div>
+  <div class="table-wrap">
+  <table data-responsive>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Zaman") }}</th><th>{{ _("Başlatma nedeni") }}</th><th>{{ _("Durum") }}</th><th>{{ _("Değişim") }}</th></tr></thead>
+    <tbody>
+      {% for row in history %}
+      {% set run = row.run %}
+      {% set href = detail_href("/scan-history/" ~ run.id) %}
+      <tr class="row-link" data-href="{{ href }}">
+        <td class="col-num">{{ loop.index }}</td>
+        <td><a class="row-link-target" href="{{ href }}">{{ run.started_at | ts }}</a>{% if run.ref.startswith(("heads/", "tags/")) %}
+          <div class="hint">{{ _("Dal veya etiket: %(ref)s", ref=run.ref.split("/", 1)[1]) }}</div>{% endif %}</td>
+        <td>{{ tr(row.trigger) }}</td>
+        <td>{{ run.status | run_status_badge }}</td>
+        <td class="muted">{% if row.created is not none or row.resolved is not none %}{{ (row.created or 0) | num }} {{ _("yeni ·") }} {{ (row.resolved or 0) | num }} {{ _("kapandı") }}{% if row.reopened %} · {{ row.reopened | num }} {{ _("yeniden açıldı") }}{% endif %}{% else %}-{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">{{ _("Henüz tarama yok.") }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

@@ -100,7 +100,9 @@ def test_versions_are_kept_verbatim():
 def test_render_empty_scope_says_nothing_to_do():
     md = render(Brief("repo"), scope_label="tüm repolar", mask=False, generated_by="admin", now=TODAY)
     assert "açık bulgu yok" in md
+    assert md.startswith("# StackGuard güvenlik açığı giderme brifi: ") and "StackGuard güvenlik tarama panelinden" in md
+    assert "Şimdi tara" in md and "Şimdi kontrol et" not in md, "dugme adi paneldeki gibi"
 
 
 def test_filename():
-    assert filename("repo", dt.date(2026, 12, 10), "-5") == "giderme-brifi-repo-5-20261210.md"
+    assert filename("repo", dt.date(2026, 12, 10), "-5") == "stackguard-giderme-brifi-repo-5-20261210.md"

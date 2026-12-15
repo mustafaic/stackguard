@@ -18,7 +18,7 @@ from app.scan_changes import scan_findings
 from app.scan_history import CATEGORY_LABELS, CATEGORY_RUN_TYPES, active_scans, annotate, list_runs, run_allowed, run_category
 from core.access import scope_for_user
 from core.config import load_settings
-from core.models import ScanRun, User
+from core.models import Repository, ScanRun, User
 
 router = APIRouter()
 PAGE_SIZE = 50
@@ -34,6 +34,19 @@ _SCAN_TYPES = {
 _ASSET_LINKS = {"repo": "/repositories", "image": "/infra/images", "host": "/infra/servers"}
 
 
+def _exact_repo(db: DbSession, scope, params) -> int | None:
+    """Repo detay sayfasindaki link `repo=<id>` ile birlikte arama kutusunda reponun adini (`q`) tasir: boylece
+    "acme/api" secilince "acme/api-gateway" karismaz. Arama degisir ya da temizlenirse `repo` yok sayilir; ekranda
+    gorunmeyen bir filtre kalmaz."""
+    value = params.get("repo", "")
+    if not (value.isascii() and value.isdigit() and len(value) <= 19 and int(value) < 2**63):
+        return None
+    repo = db.get(Repository, int(value))
+    if repo is None or not scope.can_repo(repo.github_repo_id) or params.get("q", "").strip() != repo.full_name:
+        return None
+    return repo.github_repo_id
+
+
 @router.get("/scan-history")
 def scan_history(
     request: Request, category: str = "", page: int = 1, db: DbSession = Depends(get_db), user: User = Depends(require_user),
@@ -41,14 +54,17 @@ def scan_history(
     category = category if category in CATEGORY_RUN_TYPES else ""
     scope = scope_for_user(db, user)
     filters = {key: request.query_params.get(key, "") for key in ("status", "q", "date")}
-    rows, total, page = list_runs(db, category, page, PAGE_SIZE, scope=scope, **filters)
+    repo_id = _exact_repo(db, scope, request.query_params)
+    search = {**filters, "q": ""} if repo_id is not None else filters
+    rows, total, page = list_runs(db, category, page, PAGE_SIZE, scope=scope, repo_id=repo_id, **search)
     pending, pending_total = active_scans(
         db, category, scope, include_images=_settings.image_scan_enabled or _settings.host_image_scan_enabled,
+        repo_id=repo_id,
     )
     extra_qs = f"category={category}" if category else ""
     return render_page(
         request, "scan_history.html",
-        {"filters": filters, "rows": rows, "category": category, "categories": CATEGORY_LABELS, "page": page, "page_size": PAGE_SIZE,
+        {"exact_repo_id": repo_id, "filters": filters, "rows": rows, "category": category, "categories": CATEGORY_LABELS, "page": page, "page_size": PAGE_SIZE,
          "total": total, "extra_qs": extra_qs, "pending": pending, "pending_total": pending_total},
         user=user,
     )

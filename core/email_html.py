@@ -18,6 +18,8 @@ from __future__ import annotations
 import html
 from typing import Iterable, List, Optional, Sequence, Tuple
 
+from core.branding import APP_NAME
+
 FONT = "font-family:'Segoe UI',Calibri,Arial,Helvetica,sans-serif;"
 WIDTH = 680          # kart genisligi (piksel)
 PAD = 24             # kart ic bosluk
@@ -77,7 +79,7 @@ def stat_cards(cards: Sequence[Tuple[str, object, str, str]]) -> str:
         if i:
             cells.append(f'<td width="{gap}" style="width:{gap}px;font-size:1px;">&nbsp;</td>')
         cells.append(
-            f'<td width="{width}" align="center" bgcolor="{bg}" style="{FONT}width:{width}px;background-color:{bg};'
+            f'<td width="{width}" align="center" bgcolor="{bg}" style="{FONT}box-sizing:border-box;width:{width}px;background-color:{bg};'
             f'padding:12px 4px;text-align:center;">'
             f'<span style="font-size:26px;line-height:30px;font-weight:700;color:{fg};">{esc(value)}</span><br>'
             f'<span style="font-size:12px;line-height:16px;color:{C["muted"]};">{esc(label)}</span></td>')
@@ -94,13 +96,13 @@ def data_table(cols: Sequence[Col], rows: Iterable[Sequence[str]]) -> str:
     px = [INNER * pct // 100 for _, pct, _ in cols]
     px[-1] += INNER - sum(px)
     head = "".join(
-        f'<th width="{w}" align="{al}" bgcolor="{C["head"]}" style="{FONT}width:{w}px;background-color:{C["head"]};'
+        f'<th width="{w}" align="{al}" bgcolor="{C["head"]}" style="{FONT}box-sizing:border-box;width:{w}px;background-color:{C["head"]};'
         f'padding:8px 10px;color:{C["muted"]};font-size:12px;font-weight:600;text-align:{al};">{esc(label)}</th>'
         for (label, _pct, al), w in zip(cols, px))
     body = []
     for cells in rows:
         tds = "".join(
-            f'<td width="{w}" align="{al}" valign="top" style="{FONT}width:{w}px;padding:8px 10px;font-size:14px;'
+            f'<td width="{w}" align="{al}" valign="top" style="{FONT}box-sizing:border-box;width:{w}px;padding:8px 10px;font-size:14px;'
             f'line-height:20px;color:{C["text"]};text-align:{al};word-wrap:break-word;overflow-wrap:break-word;'
             f'border-bottom:1px solid {C["line"]};">{cell}</td>'
             for (_l, _p, al), w, cell in zip(cols, px, cells))
@@ -145,11 +147,11 @@ def button(label: str, url: str) -> str:
 
 
 def document(rows: Sequence[str], *, title: str, preheader: str = "", header_title: str = "",
-             header_sub: str = "", lang: str = "tr", brand: str = "Scanner Panel") -> str:
+             header_sub: str = "", lang: str = "tr", brand: str = APP_NAME) -> str:
     """Tam e-posta belgesi: gri sayfa, 680 px beyaz kart, ustte koyu mavi baslik bandi, `rows` icerik satirlari."""
     header = (
         f'<tr><td bgcolor="{C["brand"]}" style="{FONT}background-color:{C["brand"]};padding:18px {PAD}px;">'
-        f'<span style="font-size:12px;line-height:16px;color:#C7D2FE;letter-spacing:1px;">{esc(brand.upper())}</span><br>'
+        f'<span style="font-size:14px;line-height:18px;font-weight:600;color:#C7D2FE;">{esc(brand)}</span><br>'
         f'<span style="font-size:22px;line-height:30px;font-weight:700;color:#ffffff;">{esc(header_title or title)}</span>'
         + (f'<br><span style="font-size:13px;line-height:18px;color:#DBEAFE;">{esc(header_sub)}</span>' if header_sub else "")
         + "</td></tr>")

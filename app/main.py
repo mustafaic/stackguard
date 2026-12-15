@@ -52,6 +52,7 @@ from app import (
 from app.deps import SESSION_COOKIE_NAME, get_current_user, render_page, request_target, return_target
 from app.i18n import LanguageMiddleware
 from app.security import SecurityHeadersMiddleware
+from core.branding import APP_NAME
 from core.config import load_settings
 from core.db import init_engine, session_scope
 from core import diagnostics
@@ -61,7 +62,7 @@ settings = load_settings()
 configure_logging("app", settings.log_level)
 init_engine(settings.database_url)
 
-app = FastAPI()
+app = FastAPI(title=APP_NAME)
 if diagnostics.enabled():
     app.add_middleware(diagnostics.IncidentMiddleware, service="app")
 app.add_middleware(SecurityHeadersMiddleware)
@@ -118,7 +119,7 @@ def _panel_error_handler(request: Request, exc: StarletteHTTPException):
             next_query = urlencode({"next": request_target(request)})
             return RedirectResponse(f"/login?{next_query}", status_code=303)
         if exc.status_code in (400, 403, 404, 409, 422) and "text/html" in request.headers.get("accept", ""):
-            lists = ("/findings", "/secrets", "/infra/host-findings", "/infra/findings", "/scan-history")
+            lists = ("/repositories", "/findings", "/secrets", "/infra/host-findings", "/infra/findings", "/scan-history")
             parent = path.rpartition("/")[0]
             list_href = return_target(request.query_params.get("return_to", ""), parent) if parent in lists else ""
             context = {"code": exc.status_code, "list_href": list_href}

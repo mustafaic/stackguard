@@ -150,7 +150,7 @@ def test_admin_repo_brief_groups_findings_and_never_contains_secret_values(db):
     r = _login("boss").get("/remediation-brief.md?source=repo")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/markdown")
-    assert 'filename="giderme-brifi-repo-' in r.headers["content-disposition"]
+    assert 'filename="stackguard-giderme-brifi-repo-' in r.headers["content-disposition"]
     md = r.text
     assert "## Görev" in md and "## Kurallar" in md and "## Beklenen çıktı" in md
     # lodash: iki acik tek islemde; hedef iki duzeltmeyi de karsilayan 4.17.21, KEV oldugu icin ilk sirada
@@ -199,7 +199,7 @@ def test_target_brief_and_image_context(db):
     assert "| openssl | libssl3, openssl |" in row
     assert "api-1" in md  # sunucuda calisan container baglamda
     img = c.get(f"/remediation-brief.md?source=image&image={D_MINE}")
-    assert img.status_code == 200 and "giderme-brifi-image-aaaaaaaaaaaa-" in img.headers["content-disposition"]
+    assert img.status_code == 200 and "stackguard-giderme-brifi-image-aaaaaaaaaaaa-" in img.headers["content-disposition"]
     assert "reg.corp/team/api" in img.text and "deploy/Dockerfile:3" in img.text and "db-mine-01/api-1" in img.text
     assert "CVE-2099-4002" not in img.text
 

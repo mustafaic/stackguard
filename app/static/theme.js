@@ -1,17 +1,16 @@
 (function () {
-  var saved = localStorage.getItem('theme');
+  var saved = null;
+  try { saved = localStorage.getItem('theme'); } catch (e) { /* depolama kapali: sistem tercihi */ }
   if (saved === 'light' || saved === 'dark') {
     document.documentElement.setAttribute('data-theme', saved);
   }
 })();
 
-// Tema secimi: [gunes | ay] segment dugmeleri (.js-theme-set[data-theme-set]). Secim
-// localStorage'da saklanir; hic secilmemisse isletim sistemi tercihi gecerlidir ve o anki
-// etkin tema "basili" gosterilir. Eski tek dugmeli .js-theme-toggle da desteklenir.
+// Tema dugmesi (.js-theme-toggle): secim localStorage'da saklanir; hic secilmemisse isletim
+// sistemi tercihi gecerlidir. Ikonu CSS secer; burada yalniz etiket (gecilecek tema) guncellenir.
 document.addEventListener('DOMContentLoaded', function () {
-  var setters = document.querySelectorAll('.js-theme-set');
   var toggles = document.querySelectorAll('.js-theme-toggle');
-  if (!setters.length && !toggles.length) return;
+  if (!toggles.length) return;
 
   function current() {
     var attr = document.documentElement.getAttribute('data-theme');
@@ -21,25 +20,24 @@ document.addEventListener('DOMContentLoaded', function () {
 
   function apply(theme) {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('theme', theme);
     render();
+    try { localStorage.setItem('theme', theme); } catch (e) { /* secim yalniz bu sayfada gecerli */ }
   }
 
   function render() {
-    var now = current();
-    setters.forEach(function (btn) {
-      var on = btn.getAttribute('data-theme-set') === now;
-      btn.classList.toggle('is-on', on);
-      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    var next = current() === 'dark' ? 'light' : 'dark';
+    toggles.forEach(function (btn) {
+      var label = btn.getAttribute('data-label-' + next);
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
     });
   }
 
-  setters.forEach(function (btn) {
-    btn.addEventListener('click', function () { apply(btn.getAttribute('data-theme-set')); });
-  });
   toggles.forEach(function (btn) {
     btn.addEventListener('click', function () { apply(current() === 'dark' ? 'light' : 'dark'); });
   });
 
+  // Sayfa acikken isletim sistemi temasi degisirse etiket de degissin.
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
   render();
 });

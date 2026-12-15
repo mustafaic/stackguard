@@ -312,20 +312,27 @@ def run_allowed(run: ScanRun, scope: AccessScope) -> bool:
 
 
 def list_runs(db: DbSession, category: str = "", page: int = 1, page_size: int = 50,
-              scope: AccessScope = FULL_ACCESS, *, status="", q="", date="") -> tuple[list[dict], int, int]:
+              scope: AccessScope = FULL_ACCESS, *, status="", q="", date="",
+              repo_id: Optional[int] = None) -> tuple[list[dict], int, int]:
+    """`repo_id`: yalniz bu reponun kosulari (repo detay sayfasi)."""
     run_types = CATEGORY_RUN_TYPES.get(category)
     query = select(ScanRun).where(run_scope_clause(scope))
+    if repo_id is not None:
+        query = query.where(ScanRun.repo_id == repo_id)
     if run_types:
         query = query.where(ScanRun.run_type.in_(run_types))
     query = filter_local_date(query, ScanRun.started_at, date)
     run_status = ScanRun.status
     if category in ("", "repo"):
         steps = repo_steps()
-        query = query.where(ScanRun.id.not_in(select(steps.c.id).where(steps.c.parent_id.is_not(None))))
+        follow_ups = select(steps.c.id).where(steps.c.parent_id.is_not(None))
+        if repo_id is not None:
+            follow_ups = follow_ups.where(steps.c.repo_id == repo_id)
+        query = query.where(ScanRun.id.not_in(follow_ups))
         if status:
             follow, run_status = _check_status()
             query = query.outerjoin(follow, follow.c.parent_id == ScanRun.id)
-    if scope.unrestricted and category in ("", "repo") and not q.strip():
+    if scope.unrestricted and category in ("", "repo") and repo_id is None and not q.strip():
         query = grouped_runs(query, status, base_status=run_status)
     elif status:
         query = query.where(run_status == status)
@@ -355,9 +362,11 @@ def last_run(db: DbSession, category: str, scope: AccessScope = FULL_ACCESS) -> 
     return _combine(db, [run]).get(run.id, run) if run else None
 
 
-def active_scans(db: DbSession, category: str, scope: AccessScope, *, include_images: bool) -> tuple[list, int]:
+def active_scans(db: DbSession, category: str, scope: AccessScope, *, include_images: bool,
+                 repo_id: Optional[int] = None) -> tuple[list, int]:
     """Show queued requests and active jobs without exposing worker payloads or host credentials."""
     queries = []
+    in_repo = true() if repo_id is None else Repository.github_repo_id == repo_id
     if category in ("", "repo"):
         active_repo_ids = select(Job.repo_id).where(
             Job.repo_id.is_not(None), Job.status.in_(("pending", "running")),
@@ -365,13 +374,14 @@ def active_scans(db: DbSession, category: str, scope: AccessScope, *, include_im
         queries.extend([
             select(literal("repo"), Repository.full_name, Job.status, Job.created_at)
             .join(Repository, Repository.github_repo_id == Job.repo_id)
-            .where(Job.status.in_(("pending", "running")), scope.clause(Repository)),
+            .where(Job.status.in_(("pending", "running")), scope.clause(Repository), in_repo),
             select(literal("repo"), Repository.full_name, literal("pending"), func.min(ScanTrigger.created_at))
             .join(Repository, Repository.github_repo_id == ScanTrigger.repo_id)
-            .where(ScanTrigger.consumed_at.is_(None), ScanTrigger.repo_id.not_in(active_repo_ids), scope.clause(Repository))
+            .where(ScanTrigger.consumed_at.is_(None), ScanTrigger.repo_id.not_in(active_repo_ids), scope.clause(Repository),
+                   in_repo)
             .group_by(Repository.github_repo_id),
         ])
-    if category in ("", "host"):
+    if category in ("", "host") and repo_id is None:
         active_host_ids = select(CollectionJob.host_id).where(CollectionJob.status.in_(("pending", "running")))
         queries.extend([
             select(literal("host"), Host.hostname, CollectionJob.status, CollectionJob.created_at)
@@ -382,7 +392,7 @@ def active_scans(db: DbSession, category: str, scope: AccessScope, *, include_im
                    or_(Host.last_collect_at.is_(None), Host.collect_requested_at > Host.last_collect_at),
                    Host.id.not_in(active_host_ids), scope.clause(Host)),
         ])
-    if include_images and category in ("", "image"):
+    if include_images and category in ("", "image") and repo_id is None:
         queries.append(
             select(literal("image"), Image.digest, literal("pending"), Image.created_at)
             .where(Image.status == "pending", Image.scan_excluded.is_(False), scope.clause(Image)),

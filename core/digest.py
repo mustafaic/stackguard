@@ -43,6 +43,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from core.access import AccessScope, FULL_ACCESS, KIND_HOST, KIND_IMAGE, KIND_REPO, SourceOwner, source_owners
+from core.branding import APP_NAME
 from core.models import (
     Finding, FindingEvent, Host, HostFinding, HostFindingEvent, HostScan, Image, ImageFinding, ImageFindingEvent,
     ImageInstance, Job, RepoImageRef, Repository, ScanRun,
@@ -258,6 +259,8 @@ def _high_counts(items: Dict[str, List[DigestItem]]) -> Dict[str, int]:
     overdue = [i for i in opened if i.overdue]
     return {
         "open": len(opened),
+        # Surum kisitina takilanin da yamasi yayimlanmistir: ozet cumlesi "bilinen yama yok" dememeli.
+        "patched": sum(1 for i in opened if i.fix_status in (PATCH_AVAILABLE, "CONSTRAINT_BLOCKED")),
         "new": sum(1 for i in opened if i.new),
         "closed": len(items["closed"]),
         "fix_published": sum(1 for i in opened if i.fix_published),
@@ -561,7 +564,7 @@ def totals(counts: Dict[str, Any]) -> Dict[str, int]:
     """Acik kategorilerin toplamlari (ozetin "Dikkat gerektirenler" bolumu ve konu satiri)."""
     parts = [counts[key] for key in CATEGORY_LABELS if counts.get(key) is not None]
     out = {k: sum(p.get(k, 0) for p in parts) for k in (
-        "open", "new", "closed", "critical", "kev", "overdue", "overdue_critical", "due_soon", "stale",
+        "open", "patched", "new", "closed", "critical", "kev", "overdue", "overdue_critical", "due_soon", "stale",
         "fix_published")}
     out["max_overdue_days"] = max((p.get("max_overdue_days", 0) for p in parts), default=0)
     return out
@@ -686,6 +689,7 @@ class CriticalRow:
     source: str
     item: DigestItem
     packages: int = 1
+    patched: int = 0  # bu paketlerden kacinin yamasi yayimlandi
     owners: Optional[str] = None  # sorumlu(lar) | "atanmamış" | None (sahip ozeti: bilgi yok)
 
 
@@ -752,7 +756,19 @@ def critical_rows(counts: Dict[str, Any]) -> List[CriticalRow]:
                                                            owners=owner_text(counts, key, item.source))
         else:
             row.packages += 1
+        merged[(key, item.source, vuln)].patched += int(item.fix_status == PATCH_AVAILABLE)
     return list(merged.values())
+
+
+_NO_PATCH_TEXT = {"NO_FIX_YET": "henüz yama yok", "WONT_FIX": "düzeltilmeyecek",
+                  "CONSTRAINT_BLOCKED": "sürüm kısıtı engelliyor", "WORKAROUND": "geçici önlem var"}
+
+
+def _patch_text(row: CriticalRow) -> str:
+    """Okuyan paneldeki "yalniz yamali / hepsi" ayarini bilmeyebilir: her satir yamasi olup olmadigini soyler."""
+    if row.patched:
+        return "yama var" + (f" ({row.patched}/{row.packages} paket)" if row.patched < row.packages else "")
+    return _NO_PATCH_TEXT.get(row.item.fix_status, "yama bilgisi yok")
 
 
 def _status_text(item: DigestItem) -> str:
@@ -836,6 +852,14 @@ def _status_lines(counts: Dict[str, Any]) -> List[str]:
         lines.append("Hedef kapanma süresini geçen açık yok.")
     if t["due_soon"]:
         lines.append(f"{t['due_soon']} açığın süresi {DUE_SOON_DAYS} gün içinde doluyor.")
+    if t["open"] and all("patched" in counts[key] for key in CATEGORY_LABELS if counts.get(key) is not None):
+        unpatched = t["open"] - t["patched"]
+        if not unpatched:
+            lines.append("Açıkların hepsinin yaması var.")
+        elif not t["patched"]:
+            lines.append("Açıkların hiçbiri için bilinen yama yok.")
+        else:
+            lines.append(f"{t['patched']} açığın yaması var, {unpatched} açık için bilinen yama yok.")
     if t["fix_published"]:
         lines.append(f"{t['fix_published']} açığın yaması bu dönem yayımlandı.")
     return lines
@@ -851,7 +875,7 @@ def _email_text(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
     now = counts.get("now")
     when = f"{fmt_time(now, tz_name)} ({tz_label(tz_name)})" if now is not None else ""
     period = _period_text(counts)
-    lines = ["Günlük güvenlik özeti", " · ".join(p for p in (when, period) if p),
+    lines = [f"{APP_NAME} · Günlük güvenlik özeti", " · ".join(p for p in (when, period) if p),
              f"Kapsam: {_scope_short(counts.get('scope', 'all'), bool(counts.get('owner_scope')), counts.get('min_cvss', HIGH_CVSS_MIN))}",
              "", "DURUM"]
     lines += _status_lines(counts)
@@ -867,7 +891,7 @@ def _email_text(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
             cvss += ", aktif istismar"
         source = r.source + (f" ({r.packages} paket)" if r.packages > 1 else "")
         who = f" · sorumlu: {r.owners}" if r.owners else ""
-        lines.append(f"{r.vuln} · {source} · {cvss} · {_status_text(r.item)}{who}")
+        lines.append(f"{r.vuln} · {source} · {cvss} · {_status_text(r.item)} · {_patch_text(r)}{who}")
     if len(rows) > CRITICAL_LIST_MAX:
         lines.append(f"… ve {len(rows) - CRITICAL_LIST_MAX} açık daha (tamamı ekte ve panelde).")
 
@@ -940,12 +964,14 @@ def _critical_rows_html(rows: List[CriticalRow]) -> List[str]:
             status = eh.pill(_status_text(item), eh.C["amber"], eh.C["amber_bg"])
         else:
             status = eh.muted(eh.esc(_status_text(item)), 13)
-        cells = [f'<b>{eh.esc(r.vuln)}</b>', source, cvss, status]
+        patch = eh.esc(_patch_text(r))
+        patch = f'<span style="color:{eh.C["green"]};font-size:12px;">{patch}</span>' if r.patched else eh.muted(patch)
+        cells = [f'<b>{eh.esc(r.vuln)}</b><br>{patch}', source, cvss, status]
         if track:
             cells.insert(2, _owner_cell(r.owners))
         table.append(cells)
-    cols = (("CVE", 20, "left"), ("Kaynak", 29, "left"), ("Sorumlu", 18, "left"), ("CVSS", 14, "left"),
-            ("Durum", 19, "left")) if track else (("CVE", 24, "left"), ("Kaynak", 36, "left"), ("CVSS", 16, "left"),
+    cols = (("CVE", 22, "left"), ("Kaynak", 26, "left"), ("Sorumlu", 18, "left"), ("CVSS", 14, "left"),
+            ("Durum", 20, "left")) if track else (("CVE", 24, "left"), ("Kaynak", 36, "left"), ("CVSS", 16, "left"),
                                                   ("Durum", 24, "left"))
     out = [eh.data_table(cols, table)]
     if len(rows) > CRITICAL_LIST_MAX:
@@ -997,7 +1023,8 @@ def _email_html(counts: Dict[str, Any], panel_url: Optional[str], tz_name: str,
                                  _scope_short(counts.get("scope", "all"), bool(counts.get("owner_scope")),
                                               counts.get("min_cvss", HIGH_CVSS_MIN))) if p)
     c = eh.C
-    late_color, late_bg = (c["red"], c["red_bg"]) if t["overdue"] else (c["green"], c["green_bg"])
+    # Sifirken notr (2026-12-15): yesil 0, yanindaki hep yesil "Kapanan" gibi basari sayisi sanildi.
+    late_color, late_bg = (c["red"], c["red_bg"]) if t["overdue"] else (c["text"], c["head"])
     rows: List[str] = [
         eh.row(eh.muted(eh.esc(sub), 13), pad="0 0 14px 0"),
         eh.stat_cards([

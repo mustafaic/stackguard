@@ -26,6 +26,9 @@ def assert_outlook_safe(page: str) -> None:
     # Her baslik hucresi kendi yazi tipini tasir (Word ic ice tabloda Times'a duser).
     for th in re.findall(r"<th[^>]*>", page):
         assert "font-family" in th, th
+    # Ic bosluk genislige dahil: yoksa Gmail/tarayicida tablo kartin sagindan tasar (Outlook bu kurali yok sayar).
+    for cell in re.findall(r'<t[dh] width="\d+" align=[^>]*>', page):
+        assert "box-sizing:border-box" in cell, cell
     # Arka plan renkleri `bgcolor` ile de verilir (Word CSS arka plani her zaman cizmez).
     assert page.count("bgcolor=") >= 3
     assert "<script" not in page.lower()
@@ -43,6 +46,7 @@ def test_building_blocks_are_outlook_safe_and_escape_untrusted_text():
     assert_outlook_safe(page)
     assert "T &lt;x&gt;" in page and "<title>T <x>" not in page
     assert "v:roundrect" in page and 'href="https://panel.example/"' in page, "Outlook icin VML dugme"
+    assert ">StackGuard</span>" in page, "bantta ad yazildigi gibi (buyuk harfe cevrilmez)"
     assert "mso-hide:all" in page, "on izleme metni Outlook'ta gizlenir"
     # Sutun genislikleri piksele cevrilir ve icerik genisligine tam oturur (sag kenarda kirpilma olmasin).
     widths = [int(w) for w in re.findall(r'<th width="(\d+)"', page)]

@@ -38,6 +38,7 @@ from univers.versions import (
 
 from app.infra_queries import referenced_by_digest, running_by_digest
 from core.access import AccessScope, FULL_ACCESS, image_owner_name
+from core.branding import APP_NAME, FILE_PREFIX
 from core.finding_model import ECOSYSTEM_VERSION_CLASS
 from core.models import (
     EpssScore, Finding, Host, HostFinding, Image, ImageFinding, ImageInstance, KevEntry, Repository, ScanRun,
@@ -772,8 +773,8 @@ def _source_rules(brief: Brief) -> List[str]:
 
 def _verification(source: str) -> str:
     if source == "repo":
-        return ("5. **Doğrulama**: testler, uygulamanın ayağa kalktığının kontrolü ve panelde repo satırındaki "
-                "\"Şimdi kontrol et\" ile yeniden tarama; bulguların kapandığı ve kalan açıklar.")
+        return ("5. **Doğrulama**: testler, uygulamanın ayağa kalktığının kontrolü ve panelde reponun sayfasındaki "
+                "\"Şimdi tara\" ile yeniden tarama; bulguların kapandığı ve kalan açıklar.")
     if source == "image":
         return ("5. **Doğrulama**: yeni imajın sürümü/digest'i, container sağlık kontrolü ve bir sonraki imaj "
                 "taramasında bulguların kapandığı; kalan açıklar.")
@@ -800,7 +801,7 @@ def render(brief: Brief, *, scope_label: str, mask: bool, generated_by: str,
     title = SOURCE_TITLE[brief.source]
 
     out = [
-        f"# Güvenlik açığı giderme brifi: {title}",
+        f"# {APP_NAME} güvenlik açığı giderme brifi: {title}",
         "",
         f"- Oluşturulma: {now.strftime('%Y-%m-%d %H:%M')} UTC · oluşturan: {clean(generated_by, 60)}",
         f"- Kapsam: {clean(scope_label, 160)} · yalnız açık bulgular (OPEN / IN_PROGRESS / REOPENED)",
@@ -843,9 +844,9 @@ def render(brief: Brief, *, scope_label: str, mask: bool, generated_by: str,
         "",
         "## Görev",
         "",
-        "Sen deneyimli bir uygulama güvenliği ve DevOps mühendisisin. Aşağıdaki \"Veri\" bölümleri bir güvenlik tarama "
-        "panelinden alınan açık bulgulardır; aynı paketteki açıklar tek bir düzeltme işlemi olarak gruplanmıştır. Bu "
-        "veriye dayanarak ekibin açıkları kapatmak için izleyeceği somut ve güvenli bir giderme planı hazırla.",
+        "Sen deneyimli bir uygulama güvenliği ve DevOps mühendisisin. Aşağıdaki \"Veri\" bölümleri "
+        f"{APP_NAME} güvenlik tarama panelinden alınan açık bulgulardır; aynı paketteki açıklar tek bir düzeltme "
+        "işlemi olarak gruplanmıştır. Bu veriye dayanarak ekibin açıkları kapatmak için izleyeceği somut ve güvenli bir giderme planı hazırla.",
         "",
         "## Kurallar",
         "",
@@ -894,7 +895,7 @@ def render(brief: Brief, *, scope_label: str, mask: bool, generated_by: str,
 
 def filename(source: str, today: Optional[dt.date] = None, suffix: str = "") -> str:
     today = today or dt.datetime.now(dt.timezone.utc).date()
-    return f"giderme-brifi-{source}{suffix}-{today.strftime('%Y%m%d')}.md"
+    return f"{FILE_PREFIX}-giderme-brifi-{source}{suffix}-{today.strftime('%Y%m%d')}.md"
 
 
 def build(db: Session, source: str, scope: AccessScope, *, scope_label: str, mask: bool, generated_by: str,

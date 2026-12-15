@@ -16,7 +16,7 @@
     </td></tr>
     {% endif %}
 
-    <tr><th>{{ _("Repo") }}</th><td>{{ repo_name }}</td></tr>
+    <tr><th>{{ _("Repo") }}</th><td><a href="/repositories/{{ finding.repo_id }}">{{ repo_name }}</a></td></tr>
   </table>
   <details class="disclosure"><summary>{{ _("Teknik bilgiler") }}</summary>
   <table class="detail-fields">

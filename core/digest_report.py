@@ -39,6 +39,7 @@ from core.digest import (
     source_names, totals, tz_label, urgency_key,
 )
 from core.access import AccessScope, FULL_ACCESS
+from core.branding import APP_NAME, FILE_PREFIX
 from core.models import Host, HostScan, ImageInstance, Repository, ScanRun
 from core.sla import merged_sla_days
 
@@ -64,7 +65,6 @@ _RED_FILL = PatternFill("solid", fgColor="FDE2E1")
 _RED_FONT = Font(bold=True, color="9B1C1C")
 _ORANGE_FILL = PatternFill("solid", fgColor="FFF1D6")
 _ORANGE_FONT = Font(bold=True, color="8A4B00")
-_GREEN_FILL = PatternFill("solid", fgColor="E6F4EA")
 _YELLOW_FILL = PatternFill("solid", fgColor="FFF7CC")
 _THIN = Side(style="thin", color="D1D5DB")
 _BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
@@ -240,7 +240,7 @@ def _summary_sheet(ws: Worksheet, counts: Dict[str, Any], tz_name: str, panel_ur
     since, now = counts["since"], counts["now"]
     ws.title = "Özet"
     ws.sheet_properties.tabColor = "1F2937"
-    _put(ws, 1, 1, "Günlük Güvenlik Özeti", font=_TITLE_FONT)
+    _put(ws, 1, 1, f"{APP_NAME} · Günlük Güvenlik Özeti", font=_TITLE_FONT)
     _put(ws, 2, 1, f"Rapor zamanı: {fmt_time(now, tz_name)} ({tz_label(tz_name)})", font=_MUTED_FONT)
     _put(ws, 3, 1, f"Kapsanan dönem: {fmt_time(since, tz_name)} – {fmt_time(now, tz_name)}", font=_MUTED_FONT)
     _put(ws, 4, 1, _scope_line(counts.get("scope", "all"), bool(counts.get("owner_scope")), counts.get("min_cvss", 7.0)), font=_MUTED_FONT)
@@ -267,7 +267,7 @@ def _summary_sheet(ws: Worksheet, counts: Dict[str, Any], tz_name: str, panel_ur
     _put(ws, row, 2, f"KEV {sla['kev']} gün · CVSS 9+ {sla['cvss_9']} gün · CVSS 7+ {sla['cvss_7']} gün", border=True)
     row += 1
     if not t["overdue"]:
-        _put(ws, row, 1, "Hedef kapanma süresini aşan açık yok.", font=Font(color="166534", bold=True), fill=_GREEN_FILL)
+        _put(ws, row, 1, "Hedef kapanma süresini aşan açık yok.")  # notr: e-postadaki "Süresi geçmiş" 0 ile ayni
         row += 1
 
     row += 1
@@ -494,7 +494,7 @@ def digest_list_xlsx(session: Session, counts: Dict[str, Any], *, tz_name: str =
     images, servers = counts.get("images") is not None, counts.get("servers") is not None
     rows = digest_list_rows(session, counts)
     wb = Workbook()
-    wb.properties.creator = "Scanner Panel"
+    wb.properties.creator = APP_NAME
     wb.properties.title = "Günlük güvenlik özeti"
     _summary_sheet(wb.active, counts, tz_name, panel_url)
     _open_sheet(wb.create_sheet(f"Açık bulgular ({len(rows['open'])})"), rows["open"], tz_name, counts)
@@ -508,4 +508,4 @@ def digest_list_xlsx(session: Session, counts: Dict[str, Any], *, tz_name: str =
 
 
 def digest_list_filename(now: dt.datetime, tz_name: str) -> str:
-    return f"guvenlik-ozeti-{now.astimezone(_tz(tz_name)).date().isoformat()}.xlsx"
+    return f"{FILE_PREFIX}-guvenlik-ozeti-{now.astimezone(_tz(tz_name)).date().isoformat()}.xlsx"

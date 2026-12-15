@@ -1,4 +1,4 @@
-/* Scanner Panel — design tokens (v4 "sade panel", 2026-12-05).
+/* StackGuard — design tokens (v4 "sade panel", 2026-12-05).
 
    ============================================================================
    SEVERITY RENKLERI -- EVRENSEL, TEMADAN BAGIMSIZ (2026-11-11 kullanici karari)
@@ -125,6 +125,8 @@
   --row-alt: transparent;
   --row-hover: rgba(16, 24, 40, 0.035);
   --overlay: rgba(17, 24, 33, 0.45);
+  /* --bg, --overlay ile karartilmis hali (cekmece acikken scrollbar seridini boyar); --overlay degisirse bunu da guncelle. */
+  --bg-dimmed: #878c92;
   --scroll-shadow: rgba(16, 24, 40, 0.14);
 }
 
@@ -173,6 +175,7 @@
     --row-alt: transparent;
     --row-hover: rgba(255, 255, 255, 0.035);
     --overlay: rgba(0, 0, 0, 0.62);
+    --bg-dimmed: #040608;
     --scroll-shadow: rgba(0, 0, 0, 0.4);
   }
 }
@@ -217,6 +220,7 @@
   --row-alt: transparent;
   --row-hover: rgba(255, 255, 255, 0.035);
   --overlay: rgba(0, 0, 0, 0.62);
+  --bg-dimmed: #040608;
   --scroll-shadow: rgba(0, 0, 0, 0.4);
 }
 :root[data-theme="light"] { color-scheme: light; }

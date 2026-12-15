@@ -14,6 +14,7 @@ from typing import List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from core.branding import APP_NAME  # noqa: E402
 from core.config import load_settings  # noqa: E402
 from core.db import init_engine, session_scope  # noqa: E402
 from core.notifications import effective_smtp, parse_domains, send_email, split_recipients  # noqa: E402
@@ -35,7 +36,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print("Alici SMTP_ALLOWED_RECIPIENT_DOMAINS icinde degil (bos liste = hicbir alici).", file=sys.stderr)
         return 2
     try:
-        send_email(smtp, args.to, "Scanner Panel test e-postası", "Bu iletiyi görüyorsanız e-posta ayarları çalışıyor.")
+        send_email(smtp, args.to, f"{APP_NAME} test e-postası", "Bu iletiyi görüyorsanız e-posta ayarları çalışıyor.")
     except (smtplib.SMTPException, OSError, ValueError) as exc:  # OSError: ag + TLS sertifika hatalari
         print(f"Gonderilemedi ({type(exc).__name__}): {str(exc)[:300]}", file=sys.stderr)
         return 1

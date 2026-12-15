@@ -506,7 +506,7 @@ def test_teams(
         return _page(request, db, user, status_code=400, error=_("Önce geçerli bir webhook URL'si kaydedin."))
     try:
         send_teams_message(
-            webhook_url, _("Scanner Panel bağlantı testi"),
+            webhook_url, _("Bağlantı testi"),
             _("Bu mesajı görüyorsanız Teams entegrasyonu doğru çalışıyor."),
         )
     except httpx.HTTPError:
