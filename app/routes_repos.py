@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
@@ -31,16 +31,20 @@ from app.routes_asset_bulk import bulk_context
 from app.asset_deletion import remove_repo
 from app.auth_service import record_audit
 from app.csrf import require_csrf
-from app.deps import get_db, render_page, require_admin, require_user
+from app.deps import clamp_page, get_db, render_page, require_admin, require_user
+from app.list_filters import SCA_FIX_VALUES, apply_filters, fix_sort_expr, parse_filters
+from app.list_sort import resolve_sort
 from app.pagination import Page
+from app.scan_history import list_runs
 from app.time_display import utc_hour_to_local
 from core.backup_crypto import encrypt_bytes, load_fernet_key
 from core.access import KIND_REPO, owner_names_by_key, scope_for_user
 from core.config import load_settings
 from core.github_connections import STATE_NOT_FOUND, STATE_VISIBLE, connection_busy, expires_soon
+from core.image_usage import repo_digest_expr
 from core.models import (
-    Finding, GithubConnection, GithubConnectionRepo, Job, Repository, RepoCredential, RepoOnboardingRequest, ScanRun,
-    ScanTrigger, SystemHeartbeat, User,
+    ComponentSnapshot, Finding, GithubConnection, GithubConnectionRepo, Image, Job, ManifestDependency, RepoImageRef,
+    Repository, RepoCredential, RepoOnboardingRequest, ScanRun, ScanTrigger, SecretFinding, SystemHeartbeat, User,
 )
 from core.repo_scan_policy import SCHEDULED_CHECK_BEAT, effective_repo_scan_policy, next_scheduled_check
 from core.settings_store import DEFAULT_VIEWER_TRIGGER, VIEWER_TRIGGER_KEY, get_setting
@@ -50,6 +54,14 @@ router = APIRouter()
 
 _settings = load_settings()
 _PENDING_REQUEST_LIMIT = 20
+_OPEN = ("OPEN", "IN_PROGRESS", "REOPENED")
+_FINDINGS_PAGE_SIZE = 100
+_SECTION_PAGE_SIZE = 50
+_HISTORY_LIMIT = 15
+_DETAIL_SORT_COLUMNS = {
+    "package": Finding.package_name, "file": Finding.lockfile_path, "cve": Finding.canonical_vulnerability_id,
+    "severity": Finding.severity_cvss_score, "fix": fix_sort_expr(Finding), "first_seen": Finding.first_seen_at,
+}
 
 
 def _trigger_status_by_repo(db: DbSession, repo_ids: list[int]) -> dict[int, dict]:
@@ -89,7 +101,7 @@ def _trigger_status_by_repo(db: DbSession, repo_ids: list[int]) -> dict[int, dic
         select(func.max(ScanRun.id)).where(ScanRun.repo_id.in_(repo_ids), ScanRun.run_type == "extraction")
         .group_by(ScanRun.repo_id)
     )
-    for run in db.execute(select(ScanRun.repo_id, ScanRun.started_at, ScanRun.status)
+    for run in db.execute(select(ScanRun.id, ScanRun.repo_id, ScanRun.started_at, ScanRun.status)
                           .where(ScanRun.id.in_(latest_run_ids))):
         entry = status.setdefault(run.repo_id, {})
         entry["last_run"] = run
@@ -97,7 +109,7 @@ def _trigger_status_by_repo(db: DbSession, repo_ids: list[int]) -> dict[int, dic
         entry["rescanned"] = bool(trig_at and run.started_at and run.started_at >= trig_at)
     for repo_id, count in db.execute(
         select(Finding.repo_id, func.count()).where(
-            Finding.repo_id.in_(repo_ids), Finding.lifecycle_status.in_(("OPEN", "IN_PROGRESS", "REOPENED")))
+            Finding.repo_id.in_(repo_ids), Finding.lifecycle_status.in_(_OPEN))
         .group_by(Finding.repo_id)
     ).all():
         status.setdefault(repo_id, {})["open_findings"] = count
@@ -175,6 +187,12 @@ def _scan_policy_summary(db: DbSession, now: dt.datetime) -> dict:
     }
 
 
+def _can_trigger(db: DbSession, user: User) -> bool:
+    if user.role == "admin":
+        return True
+    return bool({**DEFAULT_VIEWER_TRIGGER, **(get_setting(db, VIEWER_TRIGGER_KEY) or {})}.get("enabled", False))
+
+
 def _repositories_context(db: DbSession, user: User, params=None) -> dict:
     scope = scope_for_user(db, user)
     now = dt.datetime.now(dt.timezone.utc)
@@ -188,8 +206,6 @@ def _repositories_context(db: DbSession, user: User, params=None) -> dict:
     page = Page.from_params(params, "page", total, size=size)
     repos = db.scalars(page.apply(select(Repository).where(*filters)
                                   .order_by(Repository.full_name, Repository.github_repo_id))).all()
-    viewer_trigger = {**DEFAULT_VIEWER_TRIGGER, **(get_setting(db, VIEWER_TRIGGER_KEY) or {})}
-    can_trigger = user.role == "admin" or viewer_trigger.get("enabled", False)
     trigger_status = _trigger_status_by_repo(db, [r.github_repo_id for r in repos])
     pending_requests = []
     connections = []
@@ -209,7 +225,7 @@ def _repositories_context(db: DbSession, user: User, params=None) -> dict:
         **bulk_context(db, user, params),
         "repo_page": page, "q": q,
         "repos": repos, "owners": owner_names_by_key(db, KIND_REPO, (r.github_repo_id for r in repos)),
-        "can_trigger": can_trigger, "trigger_status": trigger_status,
+        "can_trigger": _can_trigger(db, user), "trigger_status": trigger_status,
         "pending_requests": pending_requests, "manual_repo_ids": manual_repo_ids,
         "connections": connections, "connection_names": connection_names,
         "scan_policy": _scan_policy_summary(db, now),
@@ -236,6 +252,98 @@ def list_repositories(
                 "secret taraması yapılır. Sonuç aşağıdaki \"Tarama durumu\" sütununda görünür."
             ).format(repo=repo.full_name)
     return render_page(request, "repositories.html", context, user=user)
+
+
+def _open_secrets(db: DbSession, repo_id: int, params) -> tuple[Page, list]:
+    """Acik secret bulgulari. Yalniz gosterilen kolonlar okunur: hash ve fingerprint sayfaya hic tasinmaz."""
+    where = (SecretFinding.repo_id == repo_id, SecretFinding.lifecycle_status == "OPEN")
+    page = Page.from_params(params, "secret_page", db.scalar(select(func.count(SecretFinding.id)).where(*where)),
+                            size=_SECTION_PAGE_SIZE)
+    query = select(SecretFinding.id, SecretFinding.rule_id, SecretFinding.file_path, SecretFinding.line_number,
+                   SecretFinding.present_in_current_code, SecretFinding.lifecycle_status).where(*where)
+    return page, db.execute(page.apply(query.order_by(
+        SecretFinding.present_in_current_code.desc(), SecretFinding.first_seen_at.desc(), SecretFinding.id))).all()
+
+
+def _dependency_files(db: DbSession, repo_id: int, params) -> tuple[Page, list]:
+    """Guncel envanter, dosya + ref basina bir satir. `locked` False: lockfile'i olmayan manifest (surum kisiti)."""
+    def part(model, path, locked):
+        return (select(path.label("path"), model.ref.label("ref"),
+                       func.string_agg(model.ecosystem.distinct(), literal(", ")).label("ecosystems"),
+                       func.count().label("components"), literal(locked).label("locked"))
+                .where(model.repo_id == repo_id, model.is_current.is_(True)).group_by(path, model.ref))
+
+    files = union_all(part(ComponentSnapshot, ComponentSnapshot.lockfile_path, True),
+                      part(ManifestDependency, ManifestDependency.manifest_path, False)).subquery()
+    page = Page.from_params(params, "file_page", db.scalar(select(func.count()).select_from(files)),
+                            size=_SECTION_PAGE_SIZE)
+    return page, db.execute(page.apply(select(files).order_by(files.c.path, files.c.ref, files.c.locked))).all()
+
+
+def _image_refs(db: DbSession, scope, repo_id: int, params) -> tuple[Page, list, set]:
+    """Guncel Dockerfile/compose referanslari + panelde kaydi olan ve kullanicinin kapsamindaki digest'ler."""
+    where = (RepoImageRef.repo_id == repo_id, RepoImageRef.is_current.is_(True))
+    page = Page.from_params(params, "image_page", db.scalar(select(func.count(RepoImageRef.id)).where(*where)),
+                            size=_SECTION_PAGE_SIZE)
+    refs = db.execute(page.apply(select(RepoImageRef, repo_digest_expr().label("digest")).where(*where).order_by(
+        RepoImageRef.path, RepoImageRef.line_no, RepoImageRef.id))).all()
+    digests = {digest for _ref, digest in refs if digest}
+    known = set(db.scalars(select(Image.digest).where(Image.digest.in_(digests), scope.clause(Image)))) if digests else set()
+    return page, refs, known
+
+
+@router.get("/repositories/{repo_id}")
+def repository_detail(
+    request: Request, repo_id: int, checked: str = "", view: str = "", show: str = "", q: str = "", page: int = 1,
+    sev: str = "", fix: str = "", kev: str = "", cvss: str = "", sort: str = "", dir: str = "desc",
+    db: DbSession = Depends(get_db), user: User = Depends(require_user),
+):
+    scope = scope_for_user(db, user)
+    # Bilinmeyen, kapsam disi ve BigInteger'a sigmayan kimlik ayni yaniti verir.
+    repo = db.get(Repository, repo_id) if repo_id < 2**63 and scope.can_repo(repo_id) else None
+    if repo is None:
+        raise HTTPException(status_code=404, detail="repo bulunamadi")
+    params = request.query_params
+
+    base = select(Finding).where(Finding.repo_id == repo_id, Finding.lifecycle_status.in_(_OPEN))
+    filters = parse_filters(view, show, sev, fix, kev, q, SCA_FIX_VALUES, cvss=cvss)
+    base = apply_filters(db, base, Finding, filters)
+    total = filters.counts[filters.view]
+    page = clamp_page(page, _FINDINGS_PAGE_SIZE, total)
+    sort, dir, order_expr = resolve_sort(_DETAIL_SORT_COLUMNS, sort, dir)
+    order_by = (order_expr, Finding.id) if order_expr is not None else (
+        Finding.kev.desc(), Finding.severity_cvss_score.desc().nullslast(), Finding.first_seen_at.desc(), Finding.id)
+    findings = db.scalars(
+        base.order_by(*order_by).offset((page - 1) * _FINDINGS_PAGE_SIZE).limit(_FINDINGS_PAGE_SIZE)).all()
+
+    status = _trigger_status_by_repo(db, [repo_id]).get(repo_id, {})
+    busy = bool(status.get("queued") or status.get("scanning"))
+    history, _total, _page = list_runs(db, "repo", 1, _HISTORY_LIMIT, scope=scope, repo_id=repo_id)
+    last = status.get("last_run")
+    # Gecmis satiri butun adimlari ozetler (ör. secret taramasi basarisizsa "Kismi"): iki kart ayni sonucu gostersin.
+    last_status = next((row["run"].status for row in history if last and row["run"].id == last.id),
+                       last.status if last else None)
+    secret_page, secrets = _open_secrets(db, repo_id, params)
+    file_page, files = _dependency_files(db, repo_id, params)
+    image_page, image_refs, known_images = _image_refs(db, scope, repo_id, params)
+    connection_names = dict(db.execute(select(GithubConnection.id, GithubConnection.name).where(
+        GithubConnection.id == repo.connection_id)).all()) if repo.connection_id is not None else {}
+    context = {
+        "repo": repo, "owners": owner_names_by_key(db, KIND_REPO, [repo_id]).get(str(repo_id), []),
+        "can_trigger": _can_trigger(db, user), "state": status, "auto_refresh": busy,
+        "last_run": last, "last_status": last_status, "connection_names": connection_names,
+        "has_credential": user.role == "admin" and repo.discovered_via == "manual_pat" and db.scalar(
+            select(RepoCredential.github_repo_id).where(RepoCredential.github_repo_id == repo_id)) is not None,
+        "scan_policy": _scan_policy_summary(db, dt.datetime.now(dt.timezone.utc)),
+        "findings": findings, "filters": filters, "page": page, "page_size": _FINDINGS_PAGE_SIZE, "total": total,
+        "sort": sort, "dir": dir, "secret_page": secret_page, "secrets": secrets, "file_page": file_page, "files": files,
+        "image_page": image_page, "image_refs": image_refs, "known_images": known_images, "history": history,
+    }
+    # Tarama bitince sayfa ayni adresle yenilenir: bildirim yalniz is kuyruktayken / surerken gosterilir.
+    if busy and checked == str(repo_id):
+        context["flash_ok"] = _("{repo} taranmak üzere sıraya alındı. Tarama bitince bu sayfa kendiliğinden güncellenir."
+                                ).format(repo=repo.full_name)
+    return render_page(request, "repository_detail.html", context, user=user)
 
 
 @router.post("/repositories/add")
@@ -311,6 +419,7 @@ def delete_repository(repo_id: int, db: DbSession = Depends(get_db), user: User 
 @router.post("/repositories/{repo_id}/remove-credential")
 def remove_repository_credential(
     repo_id: int,
+    next: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
@@ -328,7 +437,7 @@ def remove_repository_credential(
         repo.scan_excluded = True
         repo.scan_exclude_reason = _("Manuel eklenen token kaldırıldı -- bu repo artık taranamıyor.")
     record_audit(db, user, "repo_credential_removed", "repository", str(repo_id))
-    return RedirectResponse("/repositories", status_code=303)
+    return RedirectResponse(safe_next(next) if next else "/repositories", status_code=303)
 
 
 @router.post("/repositories/{repo_id}/trigger")

@@ -9,7 +9,8 @@
 {% set has_summary = counts | length > 0 %}
 <div class="page-header">
   <h1>{{ _("Tarama #") }}{{ r.id }}</h1>
-  <div class="page-actions"><a class="btn" href="{{ detail_return('/scan-history') }}" data-list-return>{{ _("Tarama geçmişi") }}</a></div>
+  {% set back = detail_return('/scan-history') %}
+  <div class="page-actions"><a class="btn" href="{{ back }}" data-list-return>{{ return_label(back) if back.startswith("/repositories/") else _("Tarama geçmişi") }}</a></div>
 </div>
 
 <section class="card scan-overview">

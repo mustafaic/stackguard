@@ -1,0 +1,74 @@
+{# Repo listesi ile repo detay sayfasinin ortak parcalari: ayni metin, ayni islem, tek yerde.
+   `r` = Repository, `t` = app/routes_repos.py _trigger_status_by_repo kaydi, `next` = islemden sonra donulecek adres. #}
+{% from "_macros.html" import confirm_action %}
+
+{% macro repo_source(r, connection_names) -%}
+{% if r.discovered_via == "connection" %}<span class="badge badge-neutral" title="{{ _('GitHub bağlantısıyla eklendi') }}">{{ connection_names.get(r.connection_id) or _("Bağlantı (silinmiş)") }}</span>
+{%- elif r.discovered_via == "manual_pat" %}<span class="badge badge-neutral" title="{{ _('Eski yöntemle tek bir token ile eklendi. Aynı token ile bir GitHub bağlantısı kurup bu repoyu seçerseniz repo bağlantıya taşınır.') }}">{{ _("Manuel (PAT)") }}</span>
+{%- else %}<span class="badge badge-neutral" title="{{ _('GitHub App org-wide keşfi') }}">{{ _("GitHub App") }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro inactive_reason(r) -%}
+{% if r.discovered_via == "connection" %}{{ _("Bağlantıda seçili değil ya da token bu repoyu artık göremiyor") }}
+{%- elif r.discovered_via == "github_app" %}{{ _("Bu repo GitHub App kurulumunda artık görünmüyor") }}
+{%- else %}{{ _("Bu repo artık taranmıyor") }}{% endif %}
+{%- endmacro %}
+
+{% macro repo_policy(r) -%}
+{% if not r.is_active %}<span class="badge badge-ACCEPTED_RISK" title="{{ inactive_reason(r) }}">{{ _("pasif") }}</span>
+{%- elif r.scan_excluded %}<span class="badge badge-ACCEPTED_RISK">{{ _("hariç") }}</span>
+{%- else %}<span class="badge badge-RESOLVED">{{ _("dahil") }}</span>{% endif %}
+{%- endmacro %}
+
+{# Kuyruktaki / suren tarama rozeti; is yoksa bos. #}
+{% macro repo_live(t) -%}
+{% if t.scanning %}<span class="badge badge-info">{{ _("Taranıyor&hellip;") }}</span>
+{%- elif t.queued %}<span class="badge badge-info">{{ _("Sırada…") }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro scan_now(r, csrf_token, next) -%}
+<form method="post" action="/repositories/{{ r.github_repo_id }}/trigger" class="inline">
+  <input type="hidden" name="next" value="{{ next }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button class="btn" type="submit" title="{{ _('Yeni commit olmasa da bağımlılıklar en güncel açık verisiyle yeniden eşleştirilir ve secret taraması yapılır') }}">{{ _("Şimdi tara") }}</button>
+</form>
+{%- endmacro %}
+
+{% macro include_repo(r, csrf_token, next) -%}
+<form method="post" action="/repositories/{{ r.github_repo_id }}/unexclude" class="inline" data-confirm="{{ _('Taramaya yeniden dahil edilsin mi?') }}" data-confirm-body="{{ _('Bir sonraki tarama turunda yeniden taranır ve bulguları güncellenir.') }}" data-confirm-label="{{ _('Dahil et') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="next" value="{{ next }}">
+  <button class="btn" type="submit">{{ _("Taramaya dahil et") }}</button>
+</form>
+{%- endmacro %}
+
+{% macro exclude_repo(r, csrf_token, next, trigger_class="btn") -%}
+{% call confirm_action(
+     id="exclude-repo-" ~ r.github_repo_id,
+     action="/repositories/" ~ r.github_repo_id ~ "/exclude",
+     csrf_token=csrf_token,
+     trigger_label=_("Taramadan hariç tut"),
+     trigger_class=trigger_class,
+     title=_("Bu repo taramadan çıkarılsın mı?"),
+     body=_("%(repo)s bundan sonra taranmaz; mevcut bulguları listede kalır ama güncellenmez. Gerekçe denetim kaydına yazılır.", repo=r.full_name),
+     confirm_label=_("Hariç tut")) %}
+  <input type="hidden" name="next" value="{{ next }}">
+  <label for="exclude-reason-{{ r.github_repo_id }}">{{ _("Gerekçe (zorunlu)") }}</label>
+  <input type="text" id="exclude-reason-{{ r.github_repo_id }}" name="reason"
+         placeholder="{{ _('örn. arşivlendi, artık geliştirilmiyor') }}" required>
+{% endcall %}
+{%- endmacro %}
+
+{% macro remove_credential(r, csrf_token, next, trigger_class="btn") -%}
+{% call confirm_action(
+     id="remove-cred-" ~ r.github_repo_id,
+     action="/repositories/" ~ r.github_repo_id ~ "/remove-credential",
+     csrf_token=csrf_token,
+     trigger_label=_("Kayıtlı token'ı kaldır"),
+     trigger_class=trigger_class,
+     title=_("Token kaldırılsın mı?"),
+     body=_("%(repo)s panelden eklenmiş bir repo. Token kaldırılırsa bu repo artık taranamaz ve otomatik olarak taramadan çıkarılır. Taramaya geri almak için token'ı yeniden girmeniz gerekir.", repo=r.full_name),
+     confirm_label=_("Token'ı kaldır")) %}
+  <input type="hidden" name="next" value="{{ next }}">
+{% endcall %}
+{%- endmacro %}

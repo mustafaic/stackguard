@@ -73,7 +73,7 @@
     <thead><tr><th>{{ _("Repo") }}</th><th>{{ _("Dosya") }}</th><th>{{ _("Referans") }}</th><th>{{ _("Not") }}</th></tr></thead>
     <tbody>
       {% for r in refs %}
-      <tr><td>{{ repo_names.get(r.repo_id, r.repo_id) }}</td><td>{{ r.path }}:{{ r.line_no }}</td><td><code>{{ r.image_name }}</code></td><td>{{ r.note | image_reason if r.note else '' }}</td></tr>
+      {% if r.repo_id in repo_names %}<tr class="row-link" data-href="/repositories/{{ r.repo_id }}"><td><a class="row-link-target" href="/repositories/{{ r.repo_id }}">{{ repo_names[r.repo_id] }}</a></td>{% else %}<tr><td>{{ r.repo_id }}</td>{% endif %}<td>{{ r.path }}:{{ r.line_no }}</td><td><code>{{ r.image_name }}</code></td><td>{{ r.note | image_reason if r.note else '' }}</td></tr>
       {% else %}
       <tr><td colspan="4">{{ _("Bu imaja referans veren repo yok.") }}</td></tr>
       {% endfor %}
