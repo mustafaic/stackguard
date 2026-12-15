@@ -22,6 +22,7 @@ from app.finding_queries import finding_query, secret_query
 from app.health_queries import build_health
 from app.deps import get_db, get_repo_names, require_admin, require_user
 from core.access import scope_for_user
+from core.branding import FILE_PREFIX
 from core.config import load_settings
 from core.models import AuditLog, Finding, Host, SecretFinding, User
 
@@ -60,20 +61,22 @@ def csv_cell(value: Any) -> Any:
     return value
 
 
+def _attachment(filename: str) -> dict[str, str]:
+    """Tum CSV / JSON indirmelerinin adi uygulama onekiyle baslar (ör. stackguard-findings.csv)."""
+    return {"Content-Disposition": f'attachment; filename="{FILE_PREFIX}-{filename}"'}
+
+
 def csv_response(fieldnames: list[str], rows: Iterable[dict[str, Any]], filename: str) -> Response:
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=fieldnames)
     writer.writeheader()
     for row in rows:
         writer.writerow({k: csv_cell(v) for k, v in row.items()})
-    return Response(
-        buf.getvalue(), media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    return Response(buf.getvalue(), media_type="text/csv; charset=utf-8", headers=_attachment(filename))
 
 
 def json_response(rows: list[dict[str, Any]], filename: str) -> JSONResponse:
-    return JSONResponse(rows, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    return JSONResponse(rows, headers=_attachment(filename))
 
 
 def _finding_row(f: Finding, repo_names: dict[int, str]) -> dict[str, Any]:

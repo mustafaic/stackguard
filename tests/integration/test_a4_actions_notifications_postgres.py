@@ -458,7 +458,7 @@ def test_daily_digest_goes_to_email_and_teams_once_per_day_unless_forced(session
     page = mails[0][4]  # HTML surumu: ayni icerik, ayni ek adi
     assert page.startswith("<!DOCTYPE html") and "GHSA-1" in page and name in page
     assert 'href="https://panel.corp.example/"' in page
-    assert name.startswith("guvenlik-ozeti-") and name.endswith(".xlsx") and isinstance(listing, bytes)
+    assert name.startswith("stackguard-guvenlik-ozeti-") and name.endswith(".xlsx") and isinstance(listing, bytes)
     from io import BytesIO
 
     from openpyxl import load_workbook
@@ -520,6 +520,21 @@ def test_json_exports_and_status_filter(session):
     only = client.get("/infra/all-findings/export.json?source_type=image").json()
     assert [x["source_type"] for x in only] == ["image"] and only[0]["asset"] == DIGEST
     assert len(client.get("/infra/all-findings/export.json?source_type=x'%20OR%201=1").json()) == 3
+
+
+def test_exported_file_names_start_with_the_app_name(session):
+    client = _client(session)
+    for path, name in (
+        ("/findings/export.csv", "findings.csv"), ("/findings/export.json", "findings.json"),
+        ("/secrets/export.csv", "secret_findings.csv"), ("/secrets/export.json", "secret_findings.json"),
+        ("/audit-log/export.csv", "audit_log.csv"),
+        ("/infra/host-findings/export.csv", "host_findings.csv"), ("/infra/host-findings/export.json", "host_findings.json"),
+        ("/infra/findings/export.csv", "image_findings.csv"), ("/infra/findings/export.json", "image_findings.json"),
+        ("/infra/all-findings/export.csv", "all_findings.csv"), ("/infra/all-findings/export.json", "all_findings.json"),
+    ):
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert r.headers["content-disposition"] == f'attachment; filename="stackguard-{name}"'
 
 
 def test_exports_require_login(session):

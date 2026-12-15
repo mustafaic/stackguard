@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from app.auth_service import get_session_user
 from app.csrf import ensure_csrf_token, set_csrf_cookie
+from core.branding import APP_NAME
 from core.config import load_settings
 from core.finding_actions import REASON_REQUIRED_STATUSES
 from core.db import session_scope
@@ -45,6 +46,10 @@ templates.env.filters["cve_id"] = display_vulnerability_id
 _current_request: contextvars.ContextVar[Optional[Request]] = contextvars.ContextVar("current_request", default=None)
 
 
+# Tek seferlik bildirim parametreleri: sayfadaki linklere ve donus adresine tasinmaz, yoksa bildirim tekrar cikar.
+_ONE_SHOT_PARAMS = ("bulk_count", "bulk_error", "checked")
+
+
 def url_with(**changes: Any) -> str:
     """Mevcut sayfanin URL'si, query parametreleri `changes` ile degistirilmis olarak.
     Degeri None/"" olan parametre kaldirilir; `page` acikca verilmedikce sifirlanir
@@ -53,7 +58,7 @@ def url_with(**changes: Any) -> str:
     request = _current_request.get()
     if request is None:
         return "?" + urlencode({k: v for k, v in changes.items() if v not in (None, "")})
-    params = {k: v for k, v in request.query_params.items() if k not in ("bulk_count", "bulk_error")}
+    params = {k: v for k, v in request.query_params.items() if k not in _ONE_SHOT_PARAMS}
     if "page" not in changes:
         params.pop("page", None)
     for key, value in changes.items():
@@ -106,7 +111,9 @@ def download_href(extension: str, everything: bool = False) -> str:
 
 
 def detail_href(path: str) -> str:
-    return path + "?" + urlencode({"return_to": request_target(_current_request.get())})
+    request = _current_request.get()
+    query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k not in _ONE_SHOT_PARAMS])
+    return path + "?" + urlencode({"return_to": request.url.path + ("?" + query if query else "")})
 
 
 def return_target(value: str, fallback: str, *, asset: str = "") -> str:
@@ -115,6 +122,9 @@ def return_target(value: str, fallback: str, *, asset: str = "") -> str:
     if fallback in {"/findings", "/secrets", "/infra/findings", "/infra/host-findings"}:
         if path in {"/blast-radius", "/analytics/repos", "/analytics/images", "/analytics/servers"} or re.fullmatch(r"/scan-history/[0-9]+", path):
             return target
+    # Repo detay sayfasi: buradan acilan bulgu, secret ve tarama kaydi ayni sayfaya doner.
+    if fallback in {"/findings", "/secrets", "/scan-history"} and re.fullmatch(r"/repositories/[0-9]+", path):
+        return target
     if path == fallback or (asset and re.fullmatch(asset, path)):
         return target
     return fallback
@@ -133,6 +143,8 @@ def return_label(target: str) -> str:
         return _("Analize dön")
     if path.startswith("/scan-history/"):
         return _("Tarama detayına dön")
+    if path.startswith("/repositories/"):
+        return _("Repoya dön")
     if path.startswith("/infra/servers/"):
         return _("Sunucuya dön")
     if path.startswith("/infra/images/"):
@@ -175,6 +187,7 @@ def asset_url(path: str) -> str:
 
 templates.env.globals["reason_statuses"] = REASON_REQUIRED_STATUSES
 templates.env.globals["asset_url"] = asset_url
+templates.env.globals["app_name"] = APP_NAME
 templates.env.globals["VIEW_LABELS"] = list_filters.VIEW_LABELS
 templates.env.globals["VIEW_HINTS"] = list_filters.VIEW_HINTS
 templates.env.filters["sev_bucket"] = list_filters.sev_bucket

@@ -10,7 +10,7 @@ Elle:
 Cikti (--out klasoru):
   gunluk-ozet.eml    Outlook'ta cift tiklayin: taslak olarak acilir (X-Unsent), Excel eki icinde. Alici ekleyip gonderin.
   gunluk-ozet.html   Tarayicida onizleme / mail govdesine yapistirmak icin.
-  guvenlik-ozeti-YYYY-AA-GG.xlsx   Ek dosya (ayri kopya).
+  stackguard-guvenlik-ozeti-YYYY-AA-GG.xlsx   Ek dosya (ayri kopya).
 
 Mail, panelin gercekten gonderecegi gunluk ozetle AYNI kodla uretilir; hicbir sey gonderilmez,
 bildirim kaydi/dedup etkilenmez."""
@@ -31,6 +31,7 @@ from core.config import load_settings  # noqa: E402
 from core.db import init_engine, session_scope  # noqa: E402
 from core.digest import build_digest, digest_counts  # noqa: E402
 from core.digest_report import digest_list_filename, digest_list_xlsx  # noqa: E402
+from core.notifications import sender_header  # noqa: E402
 from core.settings_store import effective_panel_url, notification_rules  # noqa: E402
 
 XLSX = ("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -58,7 +59,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     message = EmailMessage()
     message["Subject"] = digest["subject"]
-    message["From"] = config.smtp_from_address or "stackguard@sirket.local"
+    message["From"] = sender_header(config.smtp_from_address or "stackguard@sirket.local")[0]
     message["To"] = ""
     message["Date"] = formatdate()
     message["X-Unsent"] = "1"  # Outlook: taslak olarak acilir, alici eklenip gonderilebilir

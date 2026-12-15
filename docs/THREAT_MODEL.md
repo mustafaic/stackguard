@@ -181,7 +181,7 @@ Uygulandı (2026-11-09, LIMITATIONS.md madde 3). Webhook URL'si admin
 panelden (`/settings`) girilir, Fernet ile şifrelenip DB'de saklanır
 (`TEAMS_ENCRYPTION_KEY_PATH` — SMTP host'un aksine env'de değil, kullanıcı
 kararı: panelden kolayca değiştirilebilir olmalı). İçerik HER ZAMAN minimal
-(sayılar + panel linki) — `core.notifications.build_minimal_teams_text`
+(uygulama adı + sayılar + panel linki) — `core.notifications.build_minimal_teams_text`
 finding/secret nesnesini parametre olarak bile almaz, bu yüzden
 repo/paket/CVE/secret detayının yanlışlıkla sızması yapısal olarak
 engellenir (bkz. `tests/unit/test_notifications.py`).

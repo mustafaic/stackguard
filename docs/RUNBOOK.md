@@ -123,9 +123,9 @@ Panel → *Bildirim ayarları*:
   bildirilir) ve *Günlük özet eşiği* (varsayılan 7). 0.1 adımlıdır (ör. 7.5). "KEV listesindekileri eşiğin altında da
   bildir" işaretliyse aktif sömürülen açık skorundan bağımsız gider. Kaynak sahiplerine giden bildirimler de aynı
   eşikleri kullanır.
-- **E-posta biçimi:** "Özet metni + açık listesi eki (Excel)". Ek tek bir `.xlsx` dosyasıdır (Windows ve Mac'te
-  açılır): *Özet*, *Açık bulgular* (en acil olan en üstte; kırmızı = hedef kapanma süresi geçmiş, turuncu = 2 gün
-  içinde doluyor), *Kapananlar*, *Kapsam* (taranan / taranamayan / taramadan çıkarılmış kaynaklar).
+- **E-posta biçimi:** "Özet metni + açık listesi eki (Excel)". Ek tek bir `.xlsx` dosyasıdır
+  (`stackguard-guvenlik-ozeti-YYYY-AA-GG.xlsx`; Windows ve Mac'te açılır): *Özet*, *Açık bulgular* (en acil olan
+  en üstte; kırmızı = hedef kapanma süresi geçmiş, turuncu = 2 gün içinde doluyor), *Kapananlar*, *Kapsam* (taranan / taranamayan / taramadan çıkarılmış kaynaklar).
 - **Panel adresi** (*Bildirimler → Günlük özet → Bildirimlerdeki panel linki*): e-postalardaki link. Çalışanların
   panele tarayıcıdan girdiği adresi yazın. HTTPS ve alan adı yoksa geçici olarak `http://<sunucu-adı-ya-da-IP>:8081`
   (bu durumda §1.7'deki `DOCKER-USER` kuralları 8081'i dışarıya kapatır; ya kuralı ofis ağına açın ya da proxy
@@ -134,7 +134,10 @@ Panel → *Bildirim ayarları*:
 - **E-posta metni:** üstte rapor / son tarama zamanı ve kapsam → *KRİTİK* listesi (hedef süresi geçmiş, 2 gün içinde
   dolacak ya da KEV / CVSS 9+ her açık: CVE – kaynak – CVSS – gecikme; en çok 50 satır, gerisi ekte) → *Repolar*,
   *Sunucular*, *Docker imajları* başlıklarında taranan her kaynak bir satır (hâlâ açık · yeni · kapanan) → uyarılar →
-  panel linki. Teams'e aynı özetin yalnız sayıları gider.
+  panel linki. Teams'e aynı özetin yalnız sayıları gider. HTML e-postanın üstündeki kartlarda *Süresi geçmiş* 0'dan
+  büyükse kırmızı, 0 iken nötr (gri); *Kapanan* her zaman yeşildir.
+- **Uygulama adı:** e-postalar "StackGuard" gönderen adıyla, Teams mesajları "StackGuard: ..." başlığıyla gider.
+  E-posta konuları adı içermez (posta kuralları bozulmasın); kural için gönderen adresini de kullanabilirsiniz.
 - **Hedef kapanma süreleri:** *Ayarlar → SLA* (varsayılan KEV 1, CVSS 9+ 3, CVSS 7+ 14 gün). Kritik bir açık bu
   süreyi aşarsa özetin konusu `[ACİL] ...`, başka bir açık aşarsa `[DİKKAT] ...` ile başlar. Şirket politikasına
   göre bu değerleri ilk gün ayarlayın.
@@ -698,7 +701,8 @@ salt-okunur görünüm ekler). A2/A3 kurulduysa panel açılmıyordu; bu sürüm
   taşır: yalnız kurum içi SMTP kullanın. Egress katmanı açıkken SMTP çalışmaz (§14).
 - **Host anahtarı uyarısı geldiğinde:** parmak izini sunucu konsolundan doğrulayın; eşleşmiyorsa olay
   müdahalesi başlatın; yeniden kurulumsa kaydı silip yeni anahtarla ekleyin.
-- **Dışa aktarma:** bulgu sayfalarındaki CSV/JSON düğmeleri; *Altyapı → Tüm bulgular* repo+imaj+sunucu.
+- **Dışa aktarma:** bulgu sayfalarındaki CSV/JSON düğmeleri; *Altyapı → Tüm bulgular* repo+imaj+sunucu. İndirilen
+  tüm dosyaların adı `stackguard-` ile başlar (ör. `stackguard-findings.csv`, `stackguard-host_findings.json`).
 - **API:** `GET /api/image-findings`, `/api/host-findings`, `/api/all-findings?source_type=repo|image|host&status=`
   (`Authorization: Bearer <token>`).
 - **Durum:** bulgu detayında (yalnız admin). RESOLVED elle verilemez.
@@ -763,6 +767,7 @@ güvenliği, gönderen adresi, gerekiyorsa kullanıcı adı ve parola. Parola ş
 anahtar: `TEAMS_ENCRYPTION_KEY_PATH`). Panelde girilen sunucu varsa `.env`'deki `SMTP_*` yerine o kullanılır; sunucu ve
 gönderen adresi boş kaydedilirse panel ayarı silinir ve `.env` geçerli olur. İzinli alıcı alan adları
 (`SMTP_ALLOWED_RECIPIENT_DOMAINS`) ve kurum içi CA (`SMTP_CA_FILE`) güvenlik gereği yalnız `.env`'dedir.
+Gönderen adı "StackGuard" olarak kendiliğinden eklenir; `.env`'de `SMTP_FROM_ADDRESS="Başka Ad <adres>"` yazılırsa o ad kalır.
 
 **`.env` ile:** `deploy/.env`:
 
@@ -771,7 +776,7 @@ SMTP_HOST=mail.sirket.com.tr
 SMTP_PORT=587
 SMTP_USE_TLS=true
 SMTP_IMPLICIT_TLS=false
-SMTP_FROM_ADDRESS=scanner@sirket.com.tr
+SMTP_FROM_ADDRESS=stackguard@sirket.com.tr
 SMTP_ALLOWED_RECIPIENT_DOMAINS=sirket.com.tr
 # kimlik dogrulama varsa:
 SMTP_USERNAME=scanner

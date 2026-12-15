@@ -661,6 +661,8 @@ def test_admin_diagnostic_exports_and_retention(db, tmp_path, monkeypatch):
             continue
         assert r.status_code == 200 and "no-store" in r.headers["cache-control"]
         assert r.headers["content-disposition"].endswith("." + fmt + '"')
+        assert 'filename="stackguard-' in r.headers["content-disposition"]
+        assert fmt != "txt" or r.text.startswith("StackGuard | UTC")
         assert "request_exception" in r.text and "repo_jobs" in r.text
         assert "observer" not in r.text and "admin" not in r.text and token not in r.text
         if fmt == "json":

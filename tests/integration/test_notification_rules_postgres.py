@@ -190,11 +190,12 @@ def test_digest_list_rows_match_the_digest_numbers_and_leak_no_access_details(se
     assert [r[12] for r in opened[1:]].count("Yeni, Yaması yeni yayımlandı") == 1
     closed = _rows(book["Kapananlar (1)"])
     assert closed[1][:4] == ["Sunucular", "db-01", "CVE-2099-2", "zlib|ignore previous instructions"]
+    assert book.properties.creator == "StackGuard" and book["Özet"]["A1"].value == "StackGuard · Günlük Güvenlik Özeti"
     coverage = [r[:4] for r in _rows(book["Kapsam"])]
     assert any(r[:2] == ["Repolar", "acme/evil"] for r in coverage) and any(r[:2] == ["Sunucular", "db-01"] for r in coverage)
     flat = " ".join(str(v) for ws in book for r in _rows(ws) for v in r if v is not None)
     assert "10.0.0.7" not in flat and "secscanner" not in flat and "SHA256:x" not in flat, "erisim bilgisi yazilmaz"
-    assert digest_list_filename(now, "UTC") == f"guvenlik-ozeti-{now.date().isoformat()}.xlsx"
+    assert digest_list_filename(now, "UTC") == f"stackguard-guvenlik-ozeti-{now.date().isoformat()}.xlsx"
     patch = digest_counts(session, now - dt.timedelta(hours=24), images=False, servers=True, scope="patchable", now=now)
     assert "Açık bulgular (2)" in _book(digest_list_xlsx(session, patch)).sheetnames
 
@@ -235,7 +236,7 @@ def test_overdue_critical_finding_reaches_the_subject_and_tops_the_excel_list(se
     body = build_digest(counts)["body"]
     lines = body.splitlines()
     # Yonetici / genel ozet: her satirin sonuna kaynagin sorumlusu eklenir (burada sunucuya sorumlu atanmamis).
-    assert "CVE-2099-7 · web-09 · CVSS 9.8 · 17 gün gecikti · sorumlu: atanmamış" in lines
+    assert "CVE-2099-7 · web-09 · CVSS 9.8 · 17 gün gecikti · yama var · sorumlu: atanmamış" in lines
     assert "CVE-2099-8" not in body, "CVSS 7.5, suresi icinde: kritik listesine girmez (Excel'de var)"
     assert any(line.startswith("web-09: açık 2 (1 gecikmiş), yeni 1, kapanan 0") for line in lines)
     assert body.index("ACİL KAPATILMASI") < body.index("SUNUCULAR") < body.index("Panel linki ayarlanmadı")

@@ -17,7 +17,7 @@ import smtplib
 import ssl
 from dataclasses import dataclass
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import formatdate, make_msgid, parseaddr
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from core.backup_crypto import InvalidToken, decrypt_bytes, load_fernet_key
+from core.branding import APP_NAME
 from core.logging_setup import register_secret
 from core.models import NotificationLog
 
@@ -195,6 +196,13 @@ def should_notify_critical_sca(
     return cvss_score is not None and cvss_score >= critical_cvss_threshold
 
 
+def sender_header(from_address: str) -> Tuple[str, str]:
+    """(From basligi, yalin adres). Ayardaki adreste ad yoksa uygulama adi yazilir; "Ad <adres>" ise o ad korunur."""
+    name, address = parseaddr(from_address)
+    address = address or from_address
+    return (from_address if name else f"{APP_NAME} <{address}>"), address
+
+
 def send_email(
     smtp_settings: SmtpSettings, to_address: str, subject: str, body: str,
     attachments: Optional[Sequence[Attachment]] = None, html: Optional[str] = None,
@@ -209,11 +217,12 @@ def send_email(
         raise ValueError("smtp_password_without_tls: parola sifresiz baglantida gonderilmez")
     message = EmailMessage()
     message["Subject"] = subject
-    message["From"] = smtp_settings.from_address
+    # Zarf gondereni: send_message adresi From basligindan kendisi ayirir (gorunen ad zarfa girmez).
+    message["From"], address = sender_header(smtp_settings.from_address)
     message["To"] = to_address
     message["Date"] = formatdate()
     # Alan adi gonderen adresinden: konteyner adi disari yazilmaz.
-    message["Message-ID"] = make_msgid(domain=smtp_settings.from_address.rpartition("@")[2] or "localhost")
+    message["Message-ID"] = make_msgid(domain=address.rpartition("@")[2] or "localhost")
     message.set_content(body)
     if html:
         # multipart/alternative: istemci HTML'i gosterir, gosteremeyen duz metni (ayni icerik) gosterir.
@@ -253,6 +262,8 @@ def send_teams_message(webhook_url: str, title: str, text: str) -> None:
     cagri SIRASINDA httpx/httpcore'un kendi istek logunu komple
     SUSTURMAKTIR."""
     register_secret(webhook_url)
+    if APP_NAME.casefold() not in title.casefold():  # kanalda baska uygulamalar da yazar: kimden geldigi belli olsun
+        title = f"{APP_NAME}: {title}"
     payload = {
         "@type": "MessageCard",
         "@context": "http://schema.org/extensions",
@@ -288,7 +299,7 @@ def build_minimal_teams_text(event_type: str, *, panel_base_url: Optional[str] =
         EVENT_CRITICAL_SCA_FINDING: "/findings",
         EVENT_NEW_SECRET_FINDING: "/secrets",
     }
-    title = titles.get(event_type, "Scanner Panel bildirimi")
+    title = titles.get(event_type, f"{APP_NAME} bildirimi")
     text = "Detaylar icin panele bakin."
     if panel_base_url:
         text = f"Detaylar icin panele bakin: {panel_base_url.rstrip('/')}{link_targets.get(event_type, '')}"
