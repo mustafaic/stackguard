@@ -435,7 +435,7 @@ def test_pat_repos_are_polled_without_a_github_app_and_count_as_checked(session)
     session.add_all([RepoCredential(github_repo_id=i, encrypted_token="x", added_by_user_id=1) for i in (881, 882)])
     session.commit()
     try:
-        assert orchestrator_main._poll_pat_repos(session) == 1, "yalniz token'li ve haric olmayan repo"
+        assert len(orchestrator_main._poll_pat_repos(session)) == 1, "yalniz token'li ve haric olmayan repo"
         session.commit()
         session.expire_all()
         assert set(session.execute(select(ScanTrigger.repo_id, ScanTrigger.source)
@@ -505,3 +505,39 @@ def test_smtp_password_is_stored_encrypted_and_never_shown(tmp_path):
     assert effective_smtp(Settings(database_url="postgresql://unused"), stored) is None
     assert effective_smtp(config, {**stored, "password_encrypted": "bozuk"}) is None
 
+
+def test_digest_counts_only_repos_whose_check_really_succeeded(session):
+    """2026-12-15: GitHub kontrolu basarisizken de "45/45 kontrol edildi" yaziliyordu (tek genel zaman damgasi)."""
+    from core.digest import scanned_sources
+    from core.models import Job, ScanRun
+
+    now = dt.datetime.now(dt.timezone.utc)
+    since, at = now - dt.timedelta(hours=24), now - dt.timedelta(hours=2)
+    for i in range(1, 5):
+        session.add(Repository(github_repo_id=i, full_name=f"acme/r{i}", owner="acme", name=f"r{i}", default_branch="main",
+                               visibility="private", discovered_via="connection"))
+    # 1, 2: commit okundu, degismemis. 3: tek tek kontrol edildi. 4: kontrol isi basarisiz.
+    cycle = ScanRun(run_type="daily_match", scanner_name="repo-cycle", status="success", started_at=at, details={
+        "repos_eligible": 4, "queued": 2, "unchanged_repo_ids": [1, 2], "queued_repo_ids": [3, 4], "check_errors": []})
+    session.add(cycle)
+    for i, status in ((3, "done"), (4, "failed")):
+        session.add(Job(job_type="repo_check", repo_id=i, idempotency_key=f"digest-{i}", status=status, payload={},
+                        updated_at=at))
+    session.commit()
+
+    def scanned():
+        return digest_counts(session, since, images=False, servers=False, now=now)["scanned"]["repos"]
+
+    assert (scanned()["scanned"], scanned()["total"], scanned()["last"]) == (3, 4, at)
+    rows = {r["id"]: r for r in scanned_sources(session, since, images=False, servers=False)["repos"]}
+    assert [rows[i]["checked"] for i in (1, 2, 3, 4)] == [True, True, True, False]
+    assert rows[1]["last"] == at and rows[4]["last"] is None, "degismeyen reponun son kontrol ani da yazilir"
+    # Repo listesi tasimayan eski kayit: hata yoksa hepsi, o kaynakta hata varsa yalniz isi tamamlanan sayilir.
+    cycle.details = {"repos_eligible": 4, "queued": 2, "check_errors": []}
+    session.commit()
+    assert scanned()["scanned"] == 4
+    cycle.details = {"repos_eligible": 4, "queued": 2, "check_errors": ["connection"]}
+    session.commit()
+    assert scanned()["scanned"] == 1
+    session.execute(text("DELETE FROM jobs"))
+    session.commit()

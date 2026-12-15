@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import result_pagination %}
+{% from "_macros.html" import cycle_text, result_pagination %}
 {% block content %}
 <div class="page-header"><h1>{{ _("Tarama geçmişi") }}</h1></div>
 <p class="hint">{{ _("Sonuçları görmek için bir tarama açın.") }}</p>
@@ -51,8 +51,9 @@
       <td class="col-num">{{ (page - 1) * page_size + loop.index }}</td>
       <td><a class="row-link-target" href="{{ detail_href("/scan-history/" ~ r.id) }}">{{ r.started_at | ts }}</a></td>
       <td><span class="badge badge-neutral">{{ tr(categories.get(row.category, row.category)) }}</span></td>
-      <td>{% if row.image_name %}{{ row.image_name }}<br>{% endif %}{{ row.target }}{% if (r.details or {}).get("queued") is not none %}
-        <div class="hint">{{ _("Kontrol için sıraya alınan repo sayısı %(n)s", n=r.details.queued) }}</div>{% endif %}</td>
+      <td>{% if row.image_name %}{{ row.image_name }}<br>{% endif %}{{ row.target }}{% if row.cycle %}
+        <div class="hint">{{ cycle_text(row.cycle) }}</div>{% endif %}{% if row.category == "repo" and r.repo_id and r.ref.startswith(("heads/", "tags/")) %}
+        <div class="hint">{{ _("Dal veya etiket: %(ref)s", ref=r.ref.split("/", 1)[1]) }}</div>{% endif %}</td>
       <td>{{ tr(row.trigger) }}</td>
       <td>{{ r.status | run_status_badge }}</td>
       <td>

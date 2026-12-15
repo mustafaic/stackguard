@@ -256,6 +256,7 @@ def test_daily_cycle_one_slot_no_change_and_manual_update(engine, monkeypatch):
         run = db.query(ScanRun).order_by(ScanRun.id.desc()).first()
         assert run.status == "success" and run.details["trigger_reason"] == "scheduled"
         assert run.details["queued"] == 0 and run.details["repos_eligible"] == 1 and run.details["empty_inventory"]
+        assert run.details["unchanged_repo_ids"] == [1] and run.details["queued_repo_ids"] == []
         assert db.get(SystemHeartbeat, SCHEDULED_CHECK_BEAT).last_success_at == slot
         monkeypatch.setattr(scheduler, "_auth", None)
         scheduler._poll_tick(slot + dt.timedelta(days=1))
@@ -263,6 +264,7 @@ def test_daily_cycle_one_slot_no_change_and_manual_update(engine, monkeypatch):
         assert db.query(ScanRun).count() == 3
         failed = db.query(ScanRun).order_by(ScanRun.id.desc()).first()
         assert failed.status == "partial" and failed.details["check_errors"] == ["github_app"]
+        assert failed.details["unchanged_repo_ids"] == [], "kontrol edilemeyen repo kontrol edilmis sayilmaz"
         db.execute(text("DELETE FROM system_heartbeats WHERE component IN ('repo_scan_cycle','hat_b','poll_loop')"))
         db.commit()
 

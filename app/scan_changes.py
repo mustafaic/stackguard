@@ -73,36 +73,48 @@ def _change_query(db, run, model, event, base, kind, expected):
 def scan_findings(db, row, scope, params):
     """Each group has its own page so new findings never crowd out closures."""
     run = row["run"]
-    model, event, target, href = _source(run)
-    base = select(model).where(scope.clause(model), target)
-    expected = {key: row[key] for key in _TYPES if row[key]}
+    # A repository check has a dependency part and a secret part; every other scan is a single part.
+    parts = [(prefix, part, {kind: (part.details or {}).get(kind) for kind in _TYPES})
+             for prefix, part in getattr(run, "parts", ())] or [("", run, {kind: row[kind] for kind in _TYPES})]
+    counts, available = [], {}
+    for prefix, part, reported in parts:
+        secret = part.run_type == "secret_scan"
+        for kind in _TYPES:
+            if reported[kind]:
+                available[prefix + kind] = (kind, part, reported)
+            if any(n is not None for n in reported.values()) and (
+                    reported[kind] or kind == "created" or (kind == "resolved" and not secret)):
+                counts.append(dict(key=prefix + kind, kind=kind, secret_part=bool(prefix), count=reported[kind] or 0))
     change = params.get("change")
-    if change == "linked" and model is not SecretFinding:
-        kinds = ["linked"]
-    elif change in expected:
-        kinds = [change]
+    if change == "linked" and parts[0][1].run_type != "secret_scan":
+        selected = {"linked": ("linked", *parts[0][1:])}
+    elif change in available:
+        selected = {change: available[change]}
     else:
         change = "all"
-        kinds = list(expected)
+        selected = available
     groups = []
-    for kind in kinds:
+    for key, (kind, part, expected) in selected.items():
+        model, event, target, href = _source(part)
+        base = select(model).where(scope.clause(model), target)
         if kind == "linked":
-            query = base.where(_linked(model, run))
+            query = base.where(_linked(model, part))
             total = db.scalar(query.with_only_columns(func.count(model.id)))
         else:
-            query, total = _change_query(db, run, model, event, base, kind, expected[kind])
-        page_key = f"{kind}_page" if change == "all" else "page"
+            query, total = _change_query(db, part, model, event, base, kind, expected[kind])
+        page_key = f"{key}_page" if change == "all" else "page"
         page = Page.from_params(params, page_key, total)
         items = db.scalars(page.apply(query.order_by(model.id))).all()
         # Earlier matchers sometimes closed one another's findings for the same file.
-        cross_match = (kind == "resolved" and model is Finding and run.scanner_name in ("manifest-range", "osv-scanner")
+        cross_match = (kind == "resolved" and model is Finding and part.scanner_name in ("manifest-range", "osv-scanner")
                        and any((f.needs_review_reason or "").startswith(MANIFEST_REASON_PREFIX)
-                               != (run.scanner_name == "manifest-range") for f in items))
-        groups.append(dict(kind=kind, findings=items, page=page, reported=expected.get(kind, total),
-                           cross_match=cross_match))
+                               != (part.scanner_name == "manifest-range") for f in items))
+        groups.append(dict(key=key, kind=kind, secret=model is SecretFinding, secret_part=key.startswith("secret_"),
+                           href=href, findings=items, page=page, cross_match=cross_match,
+                           reported=total if kind == "linked" else expected[kind]))
     repos = {}
-    if model is Finding and run.repo_id is None and groups:
+    if run.run_type == "daily_match" and run.repo_id is None and groups:
         repo_ids = {f.repo_id for group in groups for f in group["findings"]}
         repos = dict(db.execute(select(Repository.github_repo_id, Repository.full_name)
                                 .where(Repository.github_repo_id.in_(repo_ids))).all())
-    return dict(groups=groups, finding_href=href, change=change, repo_names=repos)
+    return dict(groups=groups, counts=counts, change=change, repo_names=repos)

@@ -285,3 +285,112 @@ def test_scan_diagnostics_allowlist_and_local_time(engine):
         for fmt in ("txt", "json", "csv"):
             exported = render(report, fmt)
             assert "scheduled" in exported and "PRIVATE_VALUE" not in exported
+
+
+def _repo_check(db, repo_id, at, *, secret="success", match="success", ref="@default"):
+    """Bir repo kontrolunun gercekte yazdigi kayitlar: envanter + dosya basina eslestirme (ayni an) + secret."""
+    import datetime as dt
+
+    def run(kind, offset=0, status="success", **kw):
+        r = ScanRun(run_type=kind, repo_id=repo_id, ref=kw.pop("ref", ref), status=status,
+                    started_at=at + dt.timedelta(seconds=offset), finished_at=at + dt.timedelta(seconds=offset + 2), **kw)
+        db.add(r)
+        db.flush()
+        return r
+
+    scheduled = {"trigger_reason": "scheduled"}
+    runs = [run("extraction", details=dict(scheduled)),
+            run("immediate_match", lockfile_path="a/package-lock.json", status=match, scanner_name="osv-scanner",
+                details={**scheduled, "created": 1, "resolved": 2}),
+            run("immediate_match", lockfile_path="b/requirements.txt", scanner_name="osv-scanner",
+                details={**scheduled, "created": 2, "resolved": 0})]
+    if ref == "@default":
+        runs.append(run("secret_scan", 40, status=secret, scanner_name="gitleaks", details={**scheduled, "created": 1}))
+    return runs
+
+
+def test_one_repo_check_is_one_history_row_and_detail_lists_every_step(engine):
+    import datetime as dt
+
+    from app.scan_history import last_run, list_runs
+    from core.models import SecretFinding, SecretFindingEvent
+
+    day = dt.datetime(2026, 12, 15, tzinfo=dt.timezone.utc)
+    with sessionmaker(bind=engine, expire_on_commit=False)() as db:
+        db.execute(text("DELETE FROM secret_findings"))
+        for i, name in ((1, "one"), (2, "two")):
+            db.add(Repository(github_repo_id=i, full_name=f"acme/{name}", owner="acme", name=name, default_branch="main",
+                              visibility="private"))
+        old = _repo_check(db, 1, day - dt.timedelta(days=1))
+        new = _repo_check(db, 1, day)
+        other = _repo_check(db, 2, day, secret="failed")  # iki reponun kayitlari ayni ana denk gelse de karismaz
+        branch = _repo_check(db, 1, day + dt.timedelta(minutes=5), ref="heads/release")
+        finding = _finding(1, "GHSA-grouped", 8)
+        secret = SecretFinding(repo_id=1, rule_id="grouped-rule", file_path="x.env", commit_sha="a" * 40,
+                               secret_content_hash="h" * 64, custom_fingerprint="f" * 64, lifecycle_status="OPEN")
+        db.add_all([finding, secret])
+        db.flush()
+        db.add(FindingEvent(finding_id=finding.id, scan_run_id=new[1].id, event_type="CREATED"))
+        db.add(SecretFindingEvent(secret_finding_id=secret.id, scan_run_id=new[3].id, event_type="CREATED"))
+        db.commit()
+
+        rows, total, _page = list_runs(db, "repo")
+        assert total == 4 and [r["run"].id for r in rows] == [branch[0].id, other[0].id, new[0].id, old[0].id]
+        row = rows[2]
+        assert (row["created"], row["resolved"], row["run"].status) == (4, 2, "success")
+        assert row["run"].finished_at == new[3].finished_at
+        # Birlesik durum: adimlardan biri basarisizsa kismi; suzgec de ayni sonucu verir (aramayla birlikte de).
+        assert rows[1]["run"].status == "partial"
+        for q in ("", "acme"):
+            assert [r["run"].id for r in list_runs(db, "repo", status="partial", q=q)[0]] == [other[0].id]
+            assert list_runs(db, status="success", q=q)[1] == 3 and list_runs(db, status="failed", q=q)[1] == 0
+        assert list_runs(db, "repo", page=2, page_size=3)[0][0]["run"].id == old[0].id
+        assert last_run(db, "repo").id == branch[0].id
+        assert db.query(ScanRun).count() == 15, "denetim kayitlari silinmez"
+        ids = [r.id for r in new]
+    client = _login_client(engine)
+    pages = [client.get(f"/scan-history/{i}").text for i in ids]
+    for page in pages:  # eski dogrudan baglantilar da ayni ozeti acar
+        assert f"Tarama #{ids[0]}" in page and "Bu taramada yapılan işlemler" in page
+        assert "a/package-lock.json" in page and "b/requirements.txt" in page and "gitleaks" in page
+        assert "GHSA-grouped" in page and 'id="created"' in page
+        assert "grouped-rule" in page and 'id="secret_created"' in page and "1 yeni secret" in page
+    only = client.get(f"/scan-history/{ids[0]}?change=secret_created").text
+    assert "grouped-rule" in only and "GHSA-grouped" not in only
+    only = client.get(f"/scan-history/{ids[0]}?change=created").text
+    assert "grouped-rule" not in only and "GHSA-grouped" in only
+    assert client.get("/scan-history").text.count('class="row-link"') == 4
+    assert "release" in client.get("/scan-history").text
+
+
+def test_daily_check_row_says_how_many_repos_were_checked_and_rescanned(engine):
+    import datetime as dt
+
+    from app.scan_history import list_runs
+    from core.models import Job
+
+    day = dt.datetime(2026, 12, 15, tzinfo=dt.timezone.utc)
+
+    def cycle(at, **details):
+        return ScanRun(run_type="daily_match", scanner_name="repo-cycle", status="success", started_at=at,
+                       details={"trigger_reason": "scheduled", "repos_eligible": 45, "queued": 3, "created": 0,
+                                "check_errors": [], **details})
+
+    with sessionmaker(bind=engine)() as db:
+        db.execute(text("DELETE FROM jobs"))
+        db.add_all([cycle(day - dt.timedelta(days=2), check_errors=["connection"]), cycle(day - dt.timedelta(days=1)),
+                    cycle(day, unchanged_repo_ids=list(range(10, 52)), queued_repo_ids=[1, 2, 3])])
+        for i in (1, 2):
+            _repo_check(db, i, day + dt.timedelta(minutes=i))
+        for i, status in ((1, "done"), (2, "done"), (3, "failed"), (99, "done")):  # 99: o gun eklenen baska repo
+            db.add(Job(job_type="repo_check", repo_id=i, idempotency_key=f"k{i}", status=status, payload={},
+                       updated_at=day + dt.timedelta(minutes=i)))
+        db.commit()
+        found = [r["cycle"] for r in list_runs(db, "repo")[0] if r["cycle"]]
+        assert found == [{"total": 45, "checked": 44, "rescanned": 2}, {"total": 45, "checked": 45, "rescanned": 0},
+                         {"total": 45, "checked": None, "rescanned": 0}]
+    page = _login_client(engine).get("/scan-history").text
+    assert "45 repodan 44 tanesi kontrol edildi, 2 repo yeniden tarandı" in page
+    assert "45 repo kontrol edildi, 0 repo yeniden tarandı" in page
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM jobs"))
