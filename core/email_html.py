@@ -7,6 +7,8 @@ Outlook'un (Word) bilmedikleri, bu yuzden KULLANILMAZ ya da yedegi vardir:
   * `border-radius` -> yok sayilir (kose kare gorunur, bozulmaz). Rozetler `span` arka plani + `&nbsp;` ile.
   * Yazi tipi iç ice tablolara miras KALMAZ (Word Times New Roman'a duser) -> her `td`/`th` kendi font-family'sini tasir.
   * Sabit genislik: tablolar piksel `width` ozniteligi tasir (yuzde + max-width Outlook'ta tasar / sag kenardan kirpilir).
+  * Telefon (Outlook masaustu `<style>` medya sorgusunu yok sayar): `w` sinifli tablolar ekrana siger, `i` sinifli
+    tablonun her satiri alt alta kart olur; CVSS ve yama degerinin etiketini orada CSS yazar (sutun basligi gizlenir).
   * Dugme: VML `roundrect` (Outlook) + normal baglanti (digerleri) -- dugmenin TAMAMI tiklanir.
   * Koyu mod: acik renkli sayfa `bgcolor` ile sabitlenir; `color-scheme: light` bildirilir.
 
@@ -83,32 +85,40 @@ def stat_cards(cards: Sequence[Tuple[str, object, str, str]]) -> str:
             f'padding:12px 4px;text-align:center;">'
             f'<span style="font-size:26px;line-height:30px;font-weight:700;color:{fg};">{esc(value)}</span><br>'
             f'<span style="font-size:12px;line-height:16px;color:{C["muted"]};">{esc(label)}</span></td>')
-    return (f'<tr><td><table role="presentation" width="{INNER}" cellpadding="0" cellspacing="0" border="0" '
+    return (f'<tr><td><table role="presentation" class="w" width="{INNER}" cellpadding="0" cellspacing="0" border="0" '
             f'style="width:{INNER}px;border-collapse:collapse;"><tr>{"".join(cells)}</tr></table></td></tr>')
 
 
 Col = Tuple[str, int, str]  # (baslik, genislik %, hizalama)
 
 
-def data_table(cols: Sequence[Col], rows: Iterable[Sequence[str]]) -> str:
-    """Basliklu tablo. Sutun genislikleri yuzde (toplam 100) -> piksele cevrilir. Hucre icerigi HAZIR HTML'dir.
-    Sutuna sigmayan bosluksuz metin (uzun repo / imaj adi) hucre icinde bolunur, yandaki sutuna tasmaz."""
+def table_rows(cols: Sequence[Col], rows: Iterable[Sequence[str]]) -> List[str]:
+    """Govde satirlari, her biri ayri parca: cagiran, e-posta boyutu dolunca kalanini atabilir. Hucre icerigi HAZIR
+    HTML'dir. Genislik yalniz baslik hucresindedir (sabit yerlesimde ilk satir belirler); satir basina tekrar
+    edilseydi uzun liste Gmail'in kirpma sinirini asardi."""
+    style = (f"font:14px/20px 'Segoe UI',Arial,sans-serif;padding:8px 10px;"
+             f"border-bottom:1px solid {C['line']};")
+    cells = [f'<td align="{al}" style="{style}">' if al != "left" else f'<td style="{style}">' for _l, _p, al in cols]
+    return ['<tr valign="top">' + "".join(f"{td}{cell}</td>" for td, cell in zip(cells, row_)) + "</tr>" for row_ in rows]
+
+
+def table(cols: Sequence[Col], body: Sequence[str], *, stack: bool = False) -> str:
+    """Baslikli tablo (`body` = `table_rows`). Sutun genislikleri yuzde (toplam 100) -> piksele cevrilir. Sutuna
+    sigmayan bosluksuz metin (uzun repo / imaj adi) hucre icinde bolunur, yandaki sutuna tasmaz. `stack`: telefonda
+    her satir alt alta kart olur."""
     px = [INNER * pct // 100 for _, pct, _ in cols]
     px[-1] += INNER - sum(px)
     head = "".join(
         f'<th width="{w}" align="{al}" bgcolor="{C["head"]}" style="{FONT}box-sizing:border-box;width:{w}px;background-color:{C["head"]};'
         f'padding:8px 10px;color:{C["muted"]};font-size:12px;font-weight:600;text-align:{al};">{esc(label)}</th>'
         for (label, _pct, al), w in zip(cols, px))
-    body = []
-    for cells in rows:
-        tds = "".join(
-            f'<td width="{w}" align="{al}" valign="top" style="{FONT}box-sizing:border-box;width:{w}px;padding:8px 10px;font-size:14px;'
-            f'line-height:20px;color:{C["text"]};text-align:{al};word-wrap:break-word;overflow-wrap:break-word;'
-            f'border-bottom:1px solid {C["line"]};">{cell}</td>'
-            for (_l, _p, al), w, cell in zip(cols, px, cells))
-        body.append(f"<tr>{tds}</tr>")
-    return (f'<tr><td><table role="presentation" width="{INNER}" cellpadding="0" cellspacing="0" border="0" '
-            f'style="width:{INNER}px;border-collapse:collapse;table-layout:fixed;"><tr>{head}</tr>{"".join(body)}</table></td></tr>')
+    return (f'<tr><td><table role="presentation" class="{"w i" if stack else "w s"}" width="{INNER}" cellpadding="0" '
+            f'cellspacing="0" border="0" style="width:{INNER}px;border-collapse:collapse;table-layout:fixed;color:{C["text"]};'
+            f'word-wrap:break-word;overflow-wrap:break-word;"><tr class="h">{head}</tr>{"".join(body)}</table></td></tr>')
+
+
+def data_table(cols: Sequence[Col], rows: Iterable[Sequence[str]]) -> str:
+    return table(cols, table_rows(cols, rows))
 
 
 def kv_table(pairs: Sequence[Tuple[str, str]]) -> str:
@@ -119,13 +129,13 @@ def kv_table(pairs: Sequence[Tuple[str, str]]) -> str:
         f'color:{C["muted"]};border-bottom:1px solid {C["line"]};">{esc(k)}</td>'
         f'<td width="{INNER - left}" valign="top" style="{FONT}width:{INNER - left}px;padding:7px 0;font-size:14px;'
         f'line-height:20px;color:{C["text"]};border-bottom:1px solid {C["line"]};">{v}</td></tr>' for k, v in pairs)
-    return (f'<tr><td><table role="presentation" width="{INNER}" cellpadding="0" cellspacing="0" border="0" '
+    return (f'<tr><td><table role="presentation" class="w" width="{INNER}" cellpadding="0" cellspacing="0" border="0" '
             f'style="width:{INNER}px;border-collapse:collapse;">{rows}</table></td></tr>')
 
 
 def callout(text_html: str, fg: str, bg: str) -> str:
     """Renkli kutu: arka plan `td bgcolor`."""
-    return (f'<tr><td><table role="presentation" width="{INNER}" cellpadding="0" cellspacing="0" border="0" '
+    return (f'<tr><td><table role="presentation" class="w" width="{INNER}" cellpadding="0" cellspacing="0" border="0" '
             f'style="width:{INNER}px;border-collapse:collapse;"><tr><td bgcolor="{bg}" style="{FONT}background-color:{bg};'
             f'padding:12px 14px;font-size:14px;line-height:20px;color:{fg};">{text_html}</td></tr></table></td></tr>')
 
@@ -169,7 +179,16 @@ def document(rows: Sequence[str], *, title: str, preheader: str = "", header_tit
         '</o:OfficeDocumentSettings></xml><![endif]-->'
         f'<style type="text/css">body{{margin:0;padding:0;}}table{{border-collapse:collapse;}}'
         f'td,th,p{{font-family:\'Segoe UI\',Calibri,Arial,Helvetica,sans-serif;}}'
-        f'@media screen and (max-width:700px){{.card{{width:100%!important;}}}}</style>'
+        f'@media screen and (max-width:700px){{.card,.w{{width:100%!important;}}}}'
+        f'@media screen and (max-width:600px){{.p{{padding:14px 12px!important;}}'
+        f'.w{{table-layout:auto!important;}}.w td,.w th{{word-break:break-word;}}'
+        f'.i,.i tbody,.i tr,.i td{{display:block!important;width:auto!important;}}'
+        f'.i .h{{display:none!important;}}.i tr{{padding:8px 0;border-bottom:1px solid {C["line"]};}}'
+        f'.i td{{padding:2px 0!important;border-bottom:0!important;}}.i td+td+td{{display:inline!important;padding:0 8px 0 0!important;}}'
+        f'.s td,.s th{{padding-left:3px!important;padding-right:3px!important;}}.s th{{word-break:normal!important;}}.s b{{white-space:nowrap;}}}}</style>'
+        # Ayri blok: sozde ogeyi tanimayan istemci yalniz bunu atar.
+        f'<style type="text/css">@media screen and (max-width:600px){{'
+        f'.i .v::before{{content:"CVSS ";color:{C["muted"]};}}.i .y::before{{content:"Yama: ";font-weight:400;color:{C["muted"]};}}}}</style>'
         '<!--[if mso]><style type="text/css">td,th,p,span,a,center{font-family:\'Segoe UI\',Arial,sans-serif !important;}'
         '</style><![endif]-->'
         f'</head><body bgcolor="{C["page"]}" style="margin:0;padding:0;background-color:{C["page"]};">{pre}'
@@ -178,8 +197,8 @@ def document(rows: Sequence[str], *, title: str, preheader: str = "", header_tit
         f'<table role="presentation" class="card" width="{WIDTH}" cellpadding="0" cellspacing="0" border="0" '
         f'bgcolor="#ffffff" style="width:{WIDTH}px;max-width:100%;background-color:#ffffff;border:1px solid {C["line"]};">'
         f'{header}'
-        f'<tr><td style="padding:{PAD - 6}px {PAD}px {PAD}px {PAD}px;">'
-        f'<table role="presentation" width="{INNER}" cellpadding="0" cellspacing="0" border="0" style="width:{INNER}px;">'
+        f'<tr><td class="p" style="padding:{PAD - 6}px {PAD}px {PAD}px {PAD}px;">'
+        f'<table role="presentation" class="w" width="{INNER}" cellpadding="0" cellspacing="0" border="0" style="width:{INNER}px;">'
         f'{"".join(rows)}</table></td></tr></table></td></tr></table></body></html>')
 
 

@@ -119,7 +119,7 @@ def test_patchable_scope_waits_for_the_patch_then_notifies_once(session, monkeyp
     assert "FIX_AVAILABLE" in events
     notify_infra(session, smtp, ["sec@corp.example"], teams, "https://panel", tz_name="Europe/Istanbul")
     session.commit()
-    assert len(mails) == 1 and "yama: 3.0.1-2" in mails[0][1] and "Bildirim zamanı:" in mails[0][1]
+    assert len(mails) == 1 and "yama: Var" in mails[0][1] and "Bildirim zamanı:" in mails[0][1]
     assert len(posts) == 1, "Teams'e ayni bulgu ikinci kez gitmez"
     notify_infra(session, smtp, ["sec@corp.example"], teams, "https://panel")
     session.commit()
@@ -145,10 +145,13 @@ def test_digest_counts_period_scanned_sources_and_markdown(session):
     assert "db-01" not in teams and "CVE-2099" not in teams, "Teams metni (dis hizmet) isim icermez"
     body = digest["body"]
     assert "SUNUCULAR · 0/1 tarandı" in body
-    assert "db-01: açık 2, yeni 2, kapanan 0 – bu dönem taranmadı, temiz sayılmaz" in body, "temiz gibi gosterilmez"
+    host_line = next(line for line in body.splitlines() if line.startswith("db-01: "))
+    assert host_line.startswith("db-01: açık 2, yeni 2, kapanan 0 – bu dönem taranmadı, temiz sayılmaz")
+    _, source_start, host_html = digest["html"].partition("db-01<br>")
+    assert source_start and "bu dönem taranmadı, temiz sayılmaz" in host_html.split("</td>", 1)[0]
     assert "acme|evil: açık 0, yeni 0, kapanan 0" in body, "bulgusuz taranan repo da listelenir"
     assert "Kapsam: CVSS 7 ve üzeri tüm açıklar" in body
-    assert "Kapsam: CVSS 7 ve üzeri, yaması yayımlanmış açıklar" in build_digest(patch)["body"]
+    assert "Kapsam: CVSS 7 ve üzeri, yaması yayımlanmış ya da KEV açıklar" in build_digest(patch)["body"]
 
 
 def _book(data):
@@ -186,8 +189,8 @@ def test_digest_list_rows_match_the_digest_numbers_and_leak_no_access_details(se
     assert sorted(r[4] for r in opened[1:]) == ["CVE-2099-1", "CVE-2099-3"]
     row3 = next(r for r in opened[1:] if r[4] == "CVE-2099-3")
     assert row3[1:9] == ["Kritik", "Sunucular", "db-01", "CVE-2099-3", "openssl", "3.0.1-1", "3.0.1-2", 9.8]
-    assert row3[0] == "Süresi içinde · 3 gün kaldı" and row3[9] == 0 and row3[12] == "Yeni"
-    assert [r[12] for r in opened[1:]].count("Yeni, Yaması yeni yayımlandı") == 1
+    assert row3[0] == "Süresi içinde · 3 gün kaldı" and row3[9] == 0
+    assert not {"Hedef kapanma tarihi", "Not"} & set(opened[0])
     closed = _rows(book["Kapananlar (1)"])
     assert closed[1][:4] == ["Sunucular", "db-01", "CVE-2099-2", "zlib|ignore previous instructions"]
     assert book.properties.creator == "StackGuard" and book["Özet"]["A1"].value == "StackGuard · Günlük Güvenlik Özeti"
@@ -232,14 +235,16 @@ def test_overdue_critical_finding_reaches_the_subject_and_tops_the_excel_list(se
     first = book["Açık bulgular (2)"]["A2"]
     assert first.value == "GECİKTİ · 17 gün" and first.fill.fgColor.rgb.endswith("FDE2E1")
     assert book["Açık bulgular (2)"]["E2"].value == "CVE-2099-7" and book["Açık bulgular (2)"]["J2"].value == 20
-    # 2026-12-09: e-postanin KRITIK bolumu -- her acik bir satir: CVE - kaynak - CVSS - gecikme.
     body = build_digest(counts)["body"]
-    lines = body.splitlines()
-    # Yonetici / genel ozet: her satirin sonuna kaynagin sorumlusu eklenir (burada sunucuya sorumlu atanmamis).
-    assert "CVE-2099-7 · web-09 · CVSS 9.8 · 17 gün gecikti · yama var · sorumlu: atanmamış" in lines
-    assert "CVE-2099-8" not in body, "CVSS 7.5, suresi icinde: kritik listesine girmez (Excel'de var)"
-    assert any(line.startswith("web-09: açık 2 (1 gecikmiş), yeni 1, kapanan 0") for line in lines)
-    assert body.index("ACİL KAPATILMASI") < body.index("SUNUCULAR") < body.index("Panel linki ayarlanmadı")
+    urgent = body.split("ACİL KAPATILMASI GEREKENLER\n", 1)[1].split("\nDİĞER AÇIKLAR\n", 1)[0]
+    others = body.split("DİĞER AÇIKLAR\n", 1)[1].split("\nSUNUCULAR", 1)[0]
+    assert ("CVE-2099-7 · web-09 · CVSS 9.8 · yama: Var · 17 gün gecikti · "
+            "sorumlu: atanmamış") in urgent.splitlines()
+    assert "CVE-2099-8" not in urgent
+    assert any(line.startswith("CVE-2099-8 · web-09 · CVSS 7.5") for line in others.splitlines())
+    assert any(line.startswith("web-09: açık 2 (1 gecikmiş), yeni 1, kapanan 0") for line in body.splitlines())
+    assert body.index("ACİL KAPATILMASI") < body.index("DİĞER AÇIKLAR") < body.index("SUNUCULAR") < body.index(
+        "Panel linki ayarlanmadı")
 
 
 def test_panel_url_is_set_from_the_notifications_page_and_used_in_links(session, monkeypatch):

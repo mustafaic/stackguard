@@ -388,7 +388,7 @@ def test_admin_digest_names_the_owner_of_every_resource(db):
 
     from openpyxl import load_workbook
 
-    from core.digest import build_digest, critical_rows
+    from core.digest import build_digest, open_rows
     from core.digest_report import digest_list_xlsx
 
     mine, theirs = _seed(db)
@@ -406,14 +406,14 @@ def test_admin_digest_names_the_owner_of_every_resource(db):
     assert names["servers"] == {mine: ["alice"]}
     assert names["images"] == {D_OWN: ["alice"], D_HOST: ["alice"]}  # D_OTHER: baskasinin sunucusunda, sorumlusuz
 
-    by_source = {r.source: r.owners for r in critical_rows(counts)}
+    by_source = {r.source: r.owners for rows in open_rows(counts) for r in rows}
     assert by_source["acme/mine"] == "Alice Yilmaz, bob" and by_source["acme/theirs"] == "atanmamış"
     assert by_source["web-mine"] == "Alice Yilmaz" and by_source["web-theirs"] == "atanmamış"
 
     mail = build_digest(counts, tz_name="UTC")
     critical = [ln for ln in mail["body"].splitlines() if ln.startswith("CVE-2099-")]
-    assert any(ln.startswith("CVE-2099-0101 · acme/mine") and ln.endswith("· sorumlu: Alice Yilmaz, bob") for ln in critical)
-    assert any(ln.startswith("CVE-2099-0202 · acme/theirs") and ln.endswith("· sorumlu: atanmamış") for ln in critical)
+    assert any(ln.startswith("CVE-2099-0101 · ") and " · acme/mine · " in ln and ln.endswith("· sorumlu: Alice Yilmaz, bob") for ln in critical)
+    assert any(ln.startswith("CVE-2099-0202 · ") and " · acme/theirs · " in ln and ln.endswith("· sorumlu: atanmamış") for ln in critical)
     lines = mail["body"].splitlines()
     assert any(ln.startswith("acme/mine: açık 1,") and ln.endswith(" · sorumlu: Alice Yilmaz, bob") for ln in lines)
     assert any(ln.startswith("acme/theirs: açık 1,") and ln.endswith(" · sorumlu: atanmamış") for ln in lines)
@@ -452,6 +452,54 @@ def test_digest_owner_marks_inactive_accounts(db):
     assert owner_text(counts, "repos", 1) == "gone (pasif)"
 
 
+def test_patch_only_digest_keeps_owners_of_sources_with_and_without_visible_findings(db):
+    from core.access import owner_names_by_key
+    from core.digest import build_digest
+
+    _seed(db)
+    visible_owner = _user(db, "visible-owner")
+    hidden_owner = _user(db, "hidden-owner")
+    set_owned(db, visible_owner.id, KIND_REPO, ["1"])
+    set_owned(db, hidden_owner.id, KIND_REPO, ["2"])
+    findings = {f.repo_id: f for f in db.scalars(select(Finding))}
+    findings[2].fix_status = "FIX_UNKNOWN"
+    findings[2].fix_version = None
+    alias = _finding(2, "GHSA-example", score=8.1)
+    alias.aliases = [findings[2].canonical_vulnerability_id]
+    alias.fix_status = "NO_FIX_YET"
+    alias.fix_version = None
+    kev = _finding(1, "CVE-2099-0888", score=7.5)
+    kev.kev, kev.fix_status, kev.fix_version = True, "NO_FIX_YET", None
+    db.add_all([alias, kev])
+    db.commit()
+
+    assert owner_names_by_key(db, KIND_REPO, [1, 2]) == {"1": ["visible-owner"], "2": ["hidden-owner"]}
+    counts = digest_counts(db, NOW - dt.timedelta(days=1), images=False, servers=False, scope="patchable", now=NOW)
+    mail = build_digest(counts)
+    assert counts["repos"]["open"] == 2 and counts["repos"]["hidden"] == 1
+    assert "acme/mine: açık 2" in mail["body"] and "sorumlu: visible-owner" in mail["body"]
+    hidden_line = next(line for line in mail["body"].splitlines() if line.startswith("acme/theirs:"))
+    assert "açık 0" in hidden_line and hidden_line.endswith("sorumlu: hidden-owner")
+    assert "hidden-owner</td>" in mail["html"] and "visible-owner</td>" in mail["html"]
+    assert "CVE-2099-0888" in mail["body"] and "CVE-2099-0202" not in mail["body"]
+    assert "1 açık kapsam ayarı nedeniyle listede yok." in mail["body"]
+
+
+def test_digest_days_left_at_istanbul_midnight(db):
+    from core.digest import build_digest
+
+    _seed(db)
+    finding = db.scalars(select(Finding).where(Finding.repo_id == 1)).one()
+    finding.first_seen_at = dt.datetime(2026, 1, 10, 12, tzinfo=dt.timezone.utc)
+    finding.severity_cvss_score = 8.2
+    now = dt.datetime(2026, 1, 10, 21, 30, tzinfo=dt.timezone.utc)
+    counts = digest_counts(db, now - dt.timedelta(days=1), images=False, servers=False, now=now,
+                           tz_name="Europe/Istanbul")
+    item = next(i for i in counts["items"]["repos"]["open"] if i.source == 1)
+    assert item.due == dt.date(2026, 1, 24) and item.days_left == 13
+    assert "13 gün kaldı" in build_digest(counts, tz_name="Europe/Istanbul")["body"]
+
+
 def test_infra_alerts_go_to_owners_only_for_their_resources(db, monkeypatch):
     mine, theirs = _seed(db)
     viewer = _user(db, "v", email="v@corp.example")
@@ -471,6 +519,198 @@ def test_infra_alerts_go_to_owners_only_for_their_resources(db, monkeypatch):
     assert "CVE-2099-0303" in by["v@corp.example"] and "CVE-2099-0505" in by["v@corp.example"] \
         and "CVE-2099-0606" in by["v@corp.example"]
     assert "CVE-2099-0404" not in by["v@corp.example"] and "CVE-2099-0707" not in by["v@corp.example"]
+
+
+def test_patch_only_image_mail_hides_private_host_from_image_owner(db, monkeypatch):
+    from core.settings_store import set_setting
+
+    _, private_id = _seed(db)
+    viewer = _user(db, "image-only", email="image@example.test")
+    set_owned(db, viewer.id, KIND_IMAGE, ["reg.corp/x/other"])
+    db.get(Host, private_id).hostname = "private-node"
+    instance = db.scalars(select(ImageInstance).where(ImageInstance.host_id == private_id)).one()
+    instance.container_name = "internal-service-container"
+    finding = db.scalars(select(ImageFinding).where(ImageFinding.image_digest == D_OTHER)).one()
+    finding.kev, finding.baseline, finding.severity_cvss_score = True, False, 7.2
+    finding.fix_status, finding.fix_version, finding.first_seen_at = "FIX_UNKNOWN", None, NOW
+    set_setting(db, "kev_instant_alert_cutoff", (NOW - dt.timedelta(hours=1)).isoformat())
+    db.commit()
+    owners = owner_recipients(db, ["example.test"])
+    owner, = owners
+    assert owner.scope.can_image(D_OTHER) and not owner.scope.can_host(private_id)
+
+    mail = {}
+    monkeypatch.setattr(infra_notifications, "send_email", lambda smtp, to, subject, body, html: mail.update({to: (body, html)}))
+    smtp = SmtpSettings("smtp.example.test", 25, False, "scanner@example.test", scope="patchable")
+    notify_infra(db, smtp, Audience(["general@example.test"], owners), None, now=NOW)
+    for part in mail[owner.email]:
+        assert "CVE-2099-0707" in part and "private-node" not in part and "internal-service-container" not in part
+    assert all("private-node/internal-service-container" in part for part in mail["general@example.test"])
+
+
+def test_patch_only_infra_alerts_send_recent_unpatched_kev_once_without_replaying_older_findings(db, monkeypatch):
+    from core.infra_notifications import EVENT_CRITICAL_INFRA_FINDING
+    from core.notifications import TeamsSettings
+    from core.settings_store import set_setting
+
+    _seed(db)
+    set_setting(db, "kev_instant_alert_cutoff", (NOW - dt.timedelta(hours=2)).isoformat())
+    recent = {"CVE-2099-0303", "CVE-2099-0505"}
+    ordinary = {"CVE-2099-0707"}
+    for model in (HostFinding, ImageFinding):
+        for finding in db.scalars(select(model)):
+            vuln = finding.canonical_vulnerability_id
+            finding.kev = vuln not in ordinary
+            finding.first_seen_at = NOW - dt.timedelta(hours=1 if vuln in recent | ordinary else 49)
+            finding.severity_cvss_score = 7.2 if finding.kev else 9.8
+            finding.fix_status, finding.fix_version = "FIX_UNKNOWN", None
+            finding.baseline = False
+    db.commit()
+    mails, posts = [], []
+    monkeypatch.setattr(infra_notifications, "send_email", lambda smtp, to, subject, body, html=None: mails.append(body))
+    monkeypatch.setattr(infra_notifications, "send_teams_message", lambda url, title, body: posts.append(body))
+    smtp = SmtpSettings("smtp.example.test", 25, False, "scanner@example.test", scope="patchable")
+    teams = TeamsSettings("https://teams.example.test/hook", {EVENT_CRITICAL_INFRA_FINDING: True}, scope="patchable")
+    recipient = ["alerts@example.test"]
+
+    assert notify_infra(db, smtp, recipient, teams, now=NOW)[EVENT_CRITICAL_INFRA_FINDING] == {"email": 2, "teams": 2}
+    db.commit()
+    assert len(mails) == len(posts) == 1
+    assert {v for v in mails[0].split() if v.startswith("CVE-")} == recent
+    assert "CVE-" not in posts[0]
+    assert notify_infra(db, smtp, recipient, teams, now=NOW)[EVENT_CRITICAL_INFRA_FINDING] == {"email": 0, "teams": 0}
+    assert len(mails) == len(posts) == 1
+
+
+def test_patch_only_repo_alerts_do_not_replay_existing_kev_or_alert_again_when_patch_arrives(db, monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from core import notifications
+    from core.finding_model import BuiltFinding, FixRecommendation, SeverityResult, ingest_lockfile_findings
+    from core.infra_notifications import notify_sca_fix_published
+    from orchestrator import matching
+
+    _seed(db)
+    path = "sample/package-lock.json"
+    run = ScanRun(run_type="immediate_match", status="success", scanner_name="osv-scanner", repo_id=1, lockfile_path=path)
+    db.add(run)
+    db.flush()
+
+    def candidate(vuln):
+        return BuiltFinding(repo_id=1, lockfile_path=path, ecosystem="npm", purl="pkg:npm/sample@1", package_name="sample",
+                            version="1", scope="prod", relation="direct", canonical_vulnerability_id=vuln, aliases=[],
+                            severity=SeverityResult(cvss_score=7.5), fix=FixRecommendation("FIX_UNKNOWN"),
+                            verification_status="VERIFIED", needs_review_reason=None)
+
+    def ingest(candidates):
+        return ingest_lockfile_findings(db, 1, path, run.id, "success", candidates, False)[1]
+
+    existing = [candidate(f"CVE-2099-{n}") for n in range(1000, 1050)]
+    for finding in ingest(existing):
+        finding.kev = True
+        finding.first_seen_at = NOW - dt.timedelta(days=7)
+    db.commit()
+
+    monkeypatch.setattr(matching, "load_settings", lambda: SimpleNamespace(panel_base_url=None, display_timezone="UTC"))
+    mails = []
+    monkeypatch.setattr(notifications, "send_email", lambda smtp, to, subject, body, html=None: mails.append(body))
+    smtp = SmtpSettings("smtp.example.test", 25, False, "scanner@example.test", scope="patchable")
+    recipients = ["alerts@example.test"]
+    new = candidate("CVE-2099-1100")
+    created = ingest([*existing, new])
+    assert [f.canonical_vulnerability_id for f in created] == [new.canonical_vulnerability_id]
+    created[0].kev = True
+    matching._notify_critical_sca_findings(db, created, smtp, recipients)
+    db.commit()
+    assert len(mails) == 1 and new.canonical_vulnerability_id in mails[0]
+
+    patched = replace(new, fix=FixRecommendation("PATCH_AVAILABLE", "2"))
+    assert ingest([*existing, patched]) == []
+    assert notify_sca_fix_published(db, smtp, recipients, None) == 0
+    assert len(mails) == 1
+
+
+def test_kev_rollout_excludes_older_infra_events_and_sends_later_events_once_per_recipient(db, monkeypatch):
+    from core.models import HostFindingEvent, ImageFindingEvent
+    from core.settings_store import set_setting
+
+    _seed(db)
+    cutoff = NOW - dt.timedelta(hours=1)
+    set_setting(db, "kev_instant_alert_cutoff", cutoff.isoformat())
+    fresh_ids = {"CVE-2099-0303", "CVE-2099-0505"}
+    for model, event_type in ((HostFinding, HostFindingEvent), (ImageFinding, ImageFindingEvent)):
+        for row in db.scalars(select(model)):
+            row.kev, row.fix_status, row.fix_version = True, "FIX_UNKNOWN", None
+            row.baseline, row.severity_cvss_score = False, 7.2
+            row.first_seen_at = NOW - dt.timedelta(days=10) if row.canonical_vulnerability_id in fresh_ids else (
+                cutoff - dt.timedelta(minutes=15))
+            when = cutoff + dt.timedelta(minutes=10 if row.canonical_vulnerability_id in fresh_ids else -10)
+            db.add(event_type(finding_id=row.id, event_type="KEV_ADDED", created_at=when))
+    db.commit()
+
+    sent = []
+    monkeypatch.setattr(infra_notifications, "send_email", lambda smtp, to, subject, body, html: sent.append((to, body)))
+    smtp = SmtpSettings("smtp.example.test", 25, False, "scanner@example.test", scope="patchable")
+    recipients = ["one@example.test", "two@example.test"]
+    notify_infra(db, smtp, recipients, None, now=NOW)
+    db.commit()
+    db.expire_all()
+    notify_infra(db, smtp, recipients, None, now=NOW + dt.timedelta(minutes=1))
+    assert [to for to, _ in sent] == recipients
+    for _, body in sent:
+        assert {word for word in body.split() if word.startswith("CVE-")} == fresh_ids
+
+
+def test_kev_alert_cutoff_is_initialized_once_and_persists_across_sessions(db):
+    from core.settings_store import KEV_ALERT_CUTOFF_KEY, get_setting, kev_alert_cutoff
+
+    assert get_setting(db, KEV_ALERT_CUTOFF_KEY) is None
+    cutoff = kev_alert_cutoff(db)
+    db.commit()
+    with db.__class__(bind=db.get_bind()) as restarted:
+        assert cutoff.tzinfo is not None
+        assert get_setting(restarted, KEV_ALERT_CUTOFF_KEY) == cutoff.isoformat()
+        assert kev_alert_cutoff(restarted) == cutoff
+
+
+def test_existing_repo_kev_event_after_rollout_sends_once_and_pre_rollout_event_is_ignored(db, monkeypatch):
+    from core import notifications
+    from core.enrichment import enrich_findings
+    from core.infra_notifications import notify_sca_fix_published
+    from core.models import FindingEvent, KevEntry
+    from core.settings_store import set_setting
+
+    _seed(db)
+    cutoff = NOW - dt.timedelta(hours=1)
+    set_setting(db, "kev_instant_alert_cutoff", cutoff.isoformat())
+    old, recent = db.scalars(select(Finding).order_by(Finding.repo_id)).all()
+    recent.canonical_vulnerability_id = "CVE-2099-9102"
+    for row in (old, recent):
+        row.first_seen_at = NOW - dt.timedelta(days=10)
+        row.baseline, row.severity_cvss_score = False, 7.2
+        row.fix_status, row.fix_version = "FIX_UNKNOWN", None
+    old.kev = True
+    db.add(FindingEvent(finding_id=old.id, event_type="KEV_ADDED", created_at=cutoff - dt.timedelta(minutes=10)))
+    db.add(KevEntry(cve_id=recent.canonical_vulnerability_id, date_added=NOW.date()))
+    db.commit()
+    try:
+        assert enrich_findings(db, [recent.id])["kev_flipped"] == 1
+        db.flush()
+        sent = []
+        monkeypatch.setattr(notifications, "send_email", lambda smtp, to, subject, body, html: sent.append((to, body, html)))
+        smtp = SmtpSettings("smtp.example.test", 25, False, "scanner@example.test", scope="patchable")
+        recipients = ["one@example.test", "two@example.test"]
+        assert notify_sca_fix_published(db, smtp, recipients, None) == 2
+        assert notify_sca_fix_published(db, smtp, recipients, None) == 0
+        assert [to for to, _, _ in sent] == recipients
+        for _, body, html in sent:
+            assert all(recent.canonical_vulnerability_id in part and old.canonical_vulnerability_id not in part
+                       for part in (body, html))
+    finally:
+        db.rollback()
+        db.execute(text("DELETE FROM kev_entries WHERE cve_id = 'CVE-2099-9102'"))
+        db.commit()
 
 
 def test_daily_digest_sends_a_scoped_digest_to_each_owner(db, monkeypatch):
@@ -955,3 +1195,193 @@ def test_atomic_bulk_assets_and_authorization(db):
         assert "bulk_count=2" in apply(kind, keys, "delete", confirm_delete="yes")
     assert not db.scalar(select(Repository)) and not db.scalar(select(Host))
     assert db.get(Image, D_OTHER) and not db.get(Image, D_HOST) and not db.get(Image, D_OWN)
+
+
+# --- KEV rollout: what the cutoff must guarantee --------------------------------------------------------------
+
+_KEV_SMTP = SmtpSettings("smtp.example.test", 25, False, "scanner@example.test", scope="patchable")
+
+
+def _kev_rows(db, *, event_at, first_seen):
+    for model, event_model in ((HostFinding, __import__("core.models", fromlist=["x"]).HostFindingEvent),
+                               (ImageFinding, __import__("core.models", fromlist=["x"]).ImageFindingEvent)):
+        for row in db.scalars(select(model)):
+            row.kev, row.fix_status, row.fix_version, row.baseline, row.severity_cvss_score = True, "FIX_UNKNOWN", None, False, 7.2
+            row.first_seen_at = first_seen
+            if event_at is not None:
+                db.add(event_model(finding_id=row.id, event_type="KEV_ADDED", created_at=event_at))
+    db.commit()
+
+
+def test_first_start_stores_now_so_events_before_the_update_stay_silent_and_a_later_one_arrives_once_each(db, monkeypatch):
+    from core.models import HostFindingEvent, ImageFindingEvent
+    from core.settings_store import KEV_ALERT_CUTOFF_KEY, get_setting, kev_alert_cutoff
+
+    _seed(db)
+    sent = []
+    monkeypatch.setattr(infra_notifications, "send_email", lambda smtp, to, subject, body, html=None: sent.append(to))
+    before_update = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=10)  # inside the 24 h window
+    _kev_rows(db, event_at=before_update, first_seen=dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=1))
+    assert get_setting(db, KEV_ALERT_CUTOFF_KEY) is None
+    recipients = ["a@example.test", "b@example.test"]
+    cutoff = kev_alert_cutoff(db)  # what the orchestrator does before any worker starts
+    db.commit()
+    assert abs((cutoff - dt.datetime.now(dt.timezone.utc)).total_seconds()) < 60, "the cutoff starts now, not in the past"
+    notify_infra(db, _KEV_SMTP, recipients, None)
+    db.commit()
+    db.expire_all()
+    notify_infra(db, _KEV_SMTP, recipients, None)  # after a restart: still silent
+    db.commit()
+    assert sent == []
+    for model, event_model in ((HostFinding, HostFindingEvent), (ImageFinding, ImageFindingEvent)):
+        row = db.scalars(select(model).order_by(model.id)).first()
+        row.first_seen_at = NOW - dt.timedelta(days=30)
+        db.add(event_model(finding_id=row.id, event_type="KEV_ADDED", created_at=cutoff + dt.timedelta(seconds=1)))
+    db.commit()
+    later = cutoff + dt.timedelta(minutes=1)
+    notify_infra(db, _KEV_SMTP, recipients, None, now=later)
+    db.commit()
+    assert sorted(sent) == recipients
+    db.expire_all()
+    notify_infra(db, _KEV_SMTP, recipients, None, now=later)
+    assert len(sent) == 2
+
+
+def test_an_existing_cutoff_is_never_overwritten_even_when_a_second_start_races_the_first(db, monkeypatch):
+    import core.settings_store as store
+
+    old = (NOW - dt.timedelta(days=3)).replace(microsecond=0)
+    store.set_setting(db, store.KEV_ALERT_CUTOFF_KEY, old.isoformat())
+    db.commit()
+    real = store.get_setting
+    # A second process read "nothing stored" just before the first one wrote; its insert must lose.
+    monkeypatch.setattr(store, "get_setting", lambda session, key, default=None:
+                        None if key == store.KEV_ALERT_CUTOFF_KEY else real(session, key, default))
+    assert store.kev_alert_cutoff(db) == old
+    db.commit()
+    assert real(db, store.KEV_ALERT_CUTOFF_KEY) == old.isoformat()
+
+
+def test_enrichment_stores_the_cutoff_before_it_records_a_kev_flip_for_repos_and_infrastructure(db):
+    from core.enrichment import enrich_findings
+    from core.image_model import enrich_asset_findings
+    from core.models import HostFindingEvent, KevEntry
+    from core.settings_store import KEV_ALERT_CUTOFF_KEY, get_setting
+
+    _seed(db)
+    repo_finding = db.scalars(select(Finding).order_by(Finding.id)).first()
+    host_finding = db.scalars(select(HostFinding)).first()
+    for row in (repo_finding, host_finding):
+        row.kev, row.baseline = False, False
+        db.add(KevEntry(cve_id=row.canonical_vulnerability_id, date_added=NOW.date()))
+    db.commit()
+    try:
+        assert get_setting(db, KEV_ALERT_CUTOFF_KEY) is None
+        assert enrich_findings(db, [repo_finding.id])["kev_flipped"] == 1
+        assert get_setting(db, KEV_ALERT_CUTOFF_KEY) is not None, "repository enrichment"
+        db.rollback()
+        db.execute(text("DELETE FROM settings"))
+        db.commit()
+        assert get_setting(db, KEV_ALERT_CUTOFF_KEY) is None
+        assert enrich_asset_findings(db, HostFinding, HostFindingEvent)["kev_flipped"] == 1
+        db.flush()
+        assert get_setting(db, KEV_ALERT_CUTOFF_KEY) is not None, "infrastructure enrichment"
+    finally:
+        db.rollback()
+        db.execute(text("DELETE FROM kev_entries"))
+        db.commit()
+
+
+def test_a_status_decision_outside_the_users_scope_is_refused_and_changes_nothing(db):
+    from app.finding_status import change_finding_status
+    from core.models import FindingEvent
+
+    mine, _ = _seed(db)
+    user = _user(db, "status-viewer")
+    _assign(db, user, mine)
+    own, other = db.scalars(select(Finding).order_by(Finding.repo_id)).all()
+    assert (own.repo_id, other.repo_id) == (1, 2)
+    refused = change_finding_status(db, Finding, FindingEvent, "finding", other.id, "ACCEPTED_RISK", "not mine", user)
+    db.commit()
+    db.expire_all()
+    assert refused is False and db.get(Finding, other.id).lifecycle_status == "OPEN"
+    assert not db.scalars(select(AuditLog).where(AuditLog.target_id == str(other.id))).all()
+
+
+# --- owners: the mail follows the panel ----------------------------------------------------------------------
+
+def _repo_row(body, name):
+    return next(line for line in body.splitlines() if line.startswith(f"{name}: "))
+
+
+def test_mail_owner_cases_match_the_repository_owner_page(db):
+    """Owner shown with and without open findings; a suggestion that nobody applied yet is not an owner on either side."""
+    from core import owner_assignment as oa
+    from core.digest import build_digest
+    from core.models import RepoContributor
+
+    _seed(db)
+    for rid, name in ((3, "acme/suggested"), (4, "acme/clean-owned"), (5, "acme/clean-unowned")):
+        db.add(Repository(github_repo_id=rid, full_name=name, owner="acme", name=name.split("/")[1], default_branch="main",
+                          visibility="private", archived=False, fork=False, is_active=True))
+    db.add(_finding(3, "CVE-2099-0505"))
+    users = {name: _user(db, name) for name in ("manual-owner", "auto-owner", "clean-owner", "top-committer")}
+    users["top-committer"].github_login = "Top-Committer"
+    set_owned(db, users["manual-owner"].id, KIND_REPO, ["1"])
+    db.add(ResourceOwner(user_id=users["auto-owner"].id, resource_type=KIND_REPO, resource_key="2", source="auto"))
+    set_owned(db, users["clean-owner"].id, KIND_REPO, ["4"])
+    db.add(RepoContributor(repo_id=3, login="top-committer", contributions=3))
+    db.commit()
+
+    def check(expected):
+        counts = digest_counts(db, NOW - dt.timedelta(days=1), images=False, servers=False)
+        plans = {p.repo.full_name: p for p in oa.plan_repos(db)}
+        panel = {name: [u.username for u in p.manual_owners + p.auto_owners] for name, p in plans.items()}
+        mail = {src["name"]: [o.username for o in counts["owners"]["repos"].get(src["id"], [])]
+                for src in counts["sources"]["repos"]}
+        assert mail == panel == expected
+        return build_digest(counts), plans
+
+    expected = {"acme/mine": ["manual-owner"], "acme/theirs": ["auto-owner"], "acme/suggested": [],
+                "acme/clean-owned": ["clean-owner"], "acme/clean-unowned": []}
+    mail, plans = check(expected)
+    assert plans["acme/suggested"].status == oa.STATUS_SUGGEST
+    assert _repo_row(mail["body"], "acme/mine").endswith("sorumlu: manual-owner")
+    assert _repo_row(mail["body"], "acme/theirs").endswith("sorumlu: auto-owner")
+    assert _repo_row(mail["body"], "acme/suggested").endswith("sorumlu: atanmamış")
+    clean = _repo_row(mail["body"], "acme/clean-owned")
+    assert "açık 0" in clean and clean.endswith("sorumlu: clean-owner")
+    assert "sorumlu" not in _repo_row(mail["body"], "acme/clean-unowned"), "nothing open, nobody to warn"
+    assert "Sorumlusu atanmamış 1 kaynakta açık var: acme/suggested." in mail["body"]
+
+    oa.apply_plan(db, oa.plan_repos(db))
+    db.commit()
+    mail, _ = check({**expected, "acme/suggested": ["top-committer"]})
+    assert _repo_row(mail["body"], "acme/suggested").endswith("sorumlu: top-committer")
+
+
+def test_image_list_and_mail_name_the_same_owners_direct_and_inherited(db):
+    """The owner of the host or repository an image belongs to is responsible for the image: panel and mail agree."""
+    import re
+
+    from core.access import source_owners
+
+    mine, theirs = _seed(db)
+    admin, by_name, by_host = _user(db, "admin", "admin"), _user(db, "name-owner"), _user(db, "host-owner")
+    set_owned(db, by_name.id, KIND_IMAGE, _image_keys(db, D_OWN))
+    set_owned(db, by_host.id, KIND_HOST, [str(mine), str(theirs)])
+    db.commit()
+    owners = {d: sorted(o.username for o in found)
+              for d, found in source_owners(db, KIND_IMAGE, [D_OWN, D_HOST, D_OTHER]).items()}
+    assert "name-owner" in owners[D_OWN] and owners[D_HOST] == ["host-owner"]
+    page = _login(admin.username).get("/infra/images").text
+    for digest in (D_OWN, D_HOST, D_OTHER):
+        row = next(r for r in page.split("<tr") if f"/infra/images/{digest}" in r)
+        cell = re.search(r'class="asset-owners">([^<]*)<', row).group(1)
+        assert cell == (", ".join(owners.get(digest, [])) or "—"), digest
+
+
+def _image_keys(db, digest):
+    from core.access import image_name_index
+
+    return [name for name, digests in image_name_index(db).items() if digest in digests]

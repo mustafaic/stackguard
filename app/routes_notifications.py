@@ -29,6 +29,7 @@ from app.routes_settings import _settings
 from app.time_display import local_hour_to_utc, utc_hour_to_local
 from app.finding_sources import image_names_in_scope
 from core.access import AccessScope, FULL_ACCESS, owner_counts, owner_recipients, scope_for_user
+from core.daily_digest import make_digest_options
 from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
 from core.digest import build_digest, digest_counts
 from core.digest_report import XLSX_MEDIA_TYPE, digest_list_filename, digest_list_xlsx
@@ -178,7 +179,8 @@ def _preview_counts(db: DbSession, digest_hours: float, access: AccessScope = FU
     now = dt.datetime.now(dt.timezone.utc)
     return digest_counts(
         db, now - dt.timedelta(hours=digest_hours), images=_settings.image_scan_enabled or _settings.host_image_scan_enabled,
-        servers=_settings.host_scan_enabled, scope=notification_rules(db)["scope"], now=now, access=access)
+        servers=_settings.host_scan_enabled, scope=notification_rules(db)["scope"], now=now, access=access,
+        tz_name=_settings.display_timezone)
 
 
 def _digest_preview(db: DbSession, digest_hours: float, access: AccessScope = FULL_ACCESS) -> dict:
@@ -635,4 +637,42 @@ def digest_list_download(db: DbSession = Depends(get_db), user: User = Depends(r
     filename = digest_list_filename(counts["now"], tz_name)
     record_audit(db, user, "digest_list_exported", "settings", "daily_digest", {"filename": filename})
     return Response(data, media_type=XLSX_MEDIA_TYPE,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+def _html_preview_filename(now: dt.datetime, tz_name: str, who: Optional[str]) -> str:
+    try:
+        from zoneinfo import ZoneInfo
+        date = now.astimezone(ZoneInfo(tz_name)).date().isoformat()
+    except Exception:
+        date = now.date().isoformat()
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", (who or "yonetici")).strip("-").lower() or "yonetici"
+    return f"gunluk-ozet-{slug}-{date}.html"
+
+
+@router.get("/notifications/digest-preview.html")
+def digest_preview_download(user_id: str = "", db: DbSession = Depends(get_db),
+                            user: User = Depends(require_admin)):
+    """Gunluk ozet e-postasinin SIMDI gonderilseydi uretecegi HTML'i indirir (orchestrator ile ayni kod:
+    core/daily_digest.py + core/digest.py, ayni kurallar, kapsam, panel adresi ve ek-dosya notu).
+
+    `user_id` verilirse ozet o kullanicinin KAPSAMIYLA (ona gidecek hali) uretilir; bos birakilirsa yonetici
+    ozeti (tum kaynaklar) uretilir. Tum kaynaklari gorebildigi icin yalniz yonetici; indirme denetime yazilir."""
+    now = dt.datetime.now(dt.timezone.utc)
+    target: Optional[User] = None
+    uid = (user_id or "").strip()
+    if uid:
+        try:
+            target = db.get(User, int(uid))
+        except (TypeError, ValueError):
+            target = None
+    scope = scope_for_user(db, target) if target is not None else FULL_ACCESS
+    options = make_digest_options(db, _settings, now)
+    counts = options.counts(db, access=scope)
+    digest = options.render(counts)
+    who = (target.full_name or target.username) if target is not None else None
+    filename = _html_preview_filename(now, _settings.display_timezone, who)
+    record_audit(db, user, "digest_preview_exported", "settings", "daily_digest",
+                 {"filename": filename, "for_user_id": target.id if target is not None else None})
+    return Response(digest["html"], media_type="text/html; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})

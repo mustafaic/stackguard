@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -83,6 +83,45 @@ def _extra_findings(db):
 
 def _order(html, ids):
     return sorted(ids, key=lambda v: html.index(v))
+
+
+def test_dashboard_patch_count_matches_the_linked_pages_for_a_viewer(db, monkeypatch):
+    from app import routes_findings
+    from core.models import Finding
+
+    _seed(db)
+    viewer = _user(db, "panel-dedupe-viewer")
+    advisory_a, advisory_b = "TEST-PATCHED-A", "TEST-PATCHED-B"
+    existing = db.scalar(select(Finding).where(Finding.repo_id == 1))
+    existing.canonical_vulnerability_id = advisory_a
+    patched = _finding(1, advisory_b)
+    bridge = _finding(1, "TEST-ONLY-BRIDGE")
+    bridge.aliases, bridge.fix_status = [advisory_a, advisory_b], "FIX_UNKNOWN"
+    private = _finding(2, "TEST-PRIVATE-DUPLICATE")
+    private.aliases, private.kev = [advisory_a, advisory_b], True
+    db.add_all([patched, bridge, private])
+    db.commit()
+    # Assign the viewer only the first repo, so every KPI has a single source.
+    from core.access import KIND_REPO, set_owned
+
+    set_owned(db, viewer.id, KIND_REPO, ["1"])
+    db.commit()
+    monkeypatch.setattr(routes_findings, "FINDINGS_PAGE_SIZE", 1)
+
+    with _login(viewer.username) as client:
+        dashboard = client.get("/")
+        assert dashboard.status_code == 200
+        assert 'href="/findings?view=actionable">Repo 2</a>' in dashboard.text
+        link = re.search(r'href="([^"]+)">2 bulgunun yaması hazır</a>', dashboard.text)
+        assert link
+        url = unescape(link.group(1))
+        ids = []
+        for page in (1, 2):
+            findings = client.get(url + f"&sort=cve&dir=asc&page={page}")
+            assert findings.status_code == 200
+            ids.append({v for v in (advisory_a, advisory_b) if v in findings.text})
+            assert "TEST-ONLY-BRIDGE" not in findings.text and "TEST-PRIVATE-DUPLICATE" not in findings.text
+        assert ids == [{advisory_a}, {advisory_b}]
 
 
 # --- bulgu listesi filtreleri ----------------------------------------------------------------------------------

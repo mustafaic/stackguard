@@ -23,8 +23,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
 from core.access import Audience, owner_recipients
-from core.digest import build_digest, digest_counts
-from core.digest_report import digest_list_filename, digest_list_xlsx
+from core.daily_digest import make_digest_options
 from core.enrichment import enrich_findings
 from core.infra_notifications import notify_infra, notify_sca_fix_published
 from core import diagnostics
@@ -72,6 +71,7 @@ from core.settings_store import (
     SMTP_KEY,
     TEAMS_KEY,
     get_setting,
+    kev_alert_cutoff,
     notification_rules,
 )
 from core.update_check import (
@@ -724,17 +724,12 @@ def _send_daily_digest(
     """master_prompt.md 6: 'Bulgu basina mesaj yok, konsolide'. Icerik sade: kategori basina CVSS >= 7
     'Kapanan' / 'Hala acik' sayilari (core/digest.py). dedup_key=gun bazli -> ayni gun icin ikinci cagri
     idempotent ATLANIR; `force` (yalniz tools/send_daily_digest.py, sunum/deneme) anahtara zaman ekler.
-    `interval_hours`: Ayarlar sayfasindan DB override'i (bkz. `_digest_interval_hours`); verilmezse env."""
+    `interval_hours`: Zamanlayici araligi zaten okuduysa tekrar kullanilir."""
     if not (smtp_settings and notify_recipients) and not teams_settings:
         return
     now = dt.datetime.now(dt.timezone.utc)
-    window_start = now - dt.timedelta(hours=interval_hours or settings.daily_jobs_interval_hours)
-    images = settings.image_scan_enabled or settings.host_image_scan_enabled
-    rules = notification_rules(session)
-    panel_url = effective_panel_url(session, settings.panel_base_url)
-    tz_name = settings.display_timezone
-    counts = digest_counts(session, window_start, images=images, servers=settings.host_scan_enabled,
-                           scope=rules["scope"], now=now)
+    options = make_digest_options(session, settings, now, interval_hours=interval_hours)
+    counts = options.counts(session)
     dedup_key = f"daily_digest:{now.date().isoformat()}"
     if force:
         dedup_key += f":manual:{now.strftime('%H%M%S%f')}"
@@ -742,12 +737,8 @@ def _send_daily_digest(
     # arkasindaki bulgular, aciliyete gore sirali, core/digest_report.py). E-posta HTML + ayni icerikli duz metin;
     # Teams'e yalniz sayi giden metin.
     def send_email_digest(digest_counts_: dict, recipients: List[str]) -> dict:
-        attachments = None
-        if rules["email_format"] == "both":
-            filename = digest_list_filename(now, tz_name)
-            attachments = [(filename, digest_list_xlsx(session, digest_counts_, tz_name=tz_name, panel_url=panel_url))]
-        digest_ = build_digest(digest_counts_, panel_url=panel_url, tz_name=tz_name,
-                               attachment_name=attachments[0][0] if attachments else None)
+        attachments = options.attachments(session, digest_counts_)
+        digest_ = options.render(digest_counts_)
         record_and_maybe_send(
             session, event_type=EVENT_DAILY_DIGEST, dedup_key=dedup_key, channel=CHANNEL_EMAIL,
             recipients=recipients, subject=digest_["subject"], body=digest_["body"], smtp_settings=smtp_settings,
@@ -767,13 +758,12 @@ def _send_daily_digest(
                 continue
             try:
                 with session.begin_nested():
-                    owner_counts = digest_counts(session, window_start, images=images, servers=settings.host_scan_enabled,
-                                                 scope=rules["scope"], now=now, access=owner.scope)
+                    owner_counts = options.counts(session, access=owner.scope)
                     send_email_digest(owner_counts, [owner.email])
             except Exception:  # noqa: BLE001 - bir sahibin ozeti digerlerini durdurmamali
                 LOG.exception("Kaynak sahibi ozeti gonderilemedi: user=%s", owner.username)
     if digest is None:
-        digest = build_digest(counts, panel_url=panel_url, tz_name=tz_name)
+        digest = options.render(counts, for_email=False)
     if teams_settings:
         # E-posta govdesi isim icerir; Teams'e AYRI, yalniz sayi iceren metin gider (docs/THREAT_MODEL.md 9).
         record_and_maybe_send_teams(
@@ -835,6 +825,15 @@ def _run_mirror_sync(collect: Optional[List[Dict[str, Any]]] = None) -> None:
         with session_scope() as session:
             stats = enrich_findings(session)
             _write_heartbeat(session, "mirror_sync", stats)
+        try:
+            # Existing findings newly added to KEV: announce once per recipient (dedup keys make a second run a no-op).
+            with session_scope() as session:
+                smtp_settings, notify_recipients = _build_notification_config(session)
+                notify_sca_fix_published(
+                    session, smtp_settings, notify_recipients, _build_teams_config(session),
+                    effective_panel_url(session, settings.panel_base_url), tz_name=settings.display_timezone)
+        except Exception:  # noqa: BLE001
+            LOG.exception("Repo bulgu bildirimleri islenemedi")
 
 
 def _has_inventory(session: Any) -> bool:
@@ -1277,6 +1276,14 @@ def _daily_digest_loop() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_engine(settings.database_url)
+    # Fix the KEV instant-alert cutoff before any worker runs. The insert is idempotent (restarts and parallel
+    # starts keep the first value). If it fails here, workers create it on first use, never earlier than now,
+    # and an unreadable value makes the alert queries fail instead of replaying old events.
+    try:
+        with session_scope() as session:
+            kev_alert_cutoff(session)
+    except Exception:  # noqa: BLE001
+        LOG.exception("KEV uyari esigi yazilamadi")
     threads = [
         threading.Thread(target=_claim_loop, daemon=True, name="claim-loop"),
         threading.Thread(target=_poll_loop, daemon=True, name="poll-loop"),

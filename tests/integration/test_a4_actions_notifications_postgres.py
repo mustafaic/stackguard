@@ -376,8 +376,11 @@ def test_digest_counts_only_cvss_7_and_above_closed_in_window_and_still_open(ses
     assert "pkg-" not in teams and "openssl" not in teams and "web-01" not in teams and "CVE-" not in teams and "GHSA" not in teams
     # E-posta (kurum ici): kritik listesi ve kaynak basina satir isimli; sayilar Teams metniyle ayni.
     body = digest["body"].splitlines()
-    assert any(line.startswith("GHSA-1 · acme/web · CVSS 9.8") for line in body)
-    assert not any("GHSA-2" in line for line in body), "CVSS 7.0, yeni: kritik / gecikmis degil -> kritik listesinde yok"
+    urgent = digest["body"].split("ACİL KAPATILMASI GEREKENLER")[1].split("DİĞER AÇIKLAR")[0]
+    others = digest["body"].split("DİĞER AÇIKLAR")[1].split("REPOLAR")[0]
+    assert "GHSA-1 · acme/web · CVSS 9.8 · yama: Belirsiz · " in urgent
+    assert "GHSA-2" not in urgent, "CVSS 7.0, yeni: kritik / gecikmis degil -> acil listede yok"
+    assert "GHSA-2 · acme/web · CVSS 7.0" in others, "ama kapsamdaki diger acik olarak govdede adiyla listelenir"
     assert any(line.startswith("acme/web: açık 2, yeni ") and ", kapanan 1" in line for line in body)
     assert "Açık: 3 · " in digest["body"] and "SUNUCULAR" in digest["body"] and "DOCKER İMAJLARI" in digest["body"]
     assert digest["body"].index("REPOLAR") < digest["body"].index("SUNUCULAR") < digest["body"].index("DOCKER İMAJLARI")
@@ -697,8 +700,8 @@ def test_empty_category_pages_render(session):
 
 
 def test_sql_totals_match_the_python_sla_rule_and_trend_ends_at_open_count(session):
-    from app.category_stats import open_series, totals
-    from core.sla import DEFAULT_SLA_DAYS, compute_due_date, is_overdue
+    from app.category_stats import DISPLAY_TZ, open_series, totals
+    from core.sla import DEFAULT_SLA_DAYS, compute_due_date, is_overdue, local_date
 
     host = _host(session)
     cases = [(True, 9.8, 0), (True, 9.8, 5), (False, 9.8, 2), (False, 9.0, 4), (False, 8.9, 14), (False, 7.0, 15),
@@ -709,9 +712,10 @@ def test_sql_totals_match_the_python_sla_rule_and_trend_ends_at_open_count(sessi
         row = rows[f"pkg{i}"]
         row.kev, row.severity_cvss_score, row.first_seen_at = kev, score, NOW - dt.timedelta(days=age)
     session.commit()
-    data = totals(session, HostFinding, DEFAULT_SLA_DAYS)
+    today = local_date(NOW, DISPLAY_TZ)
+    data = totals(session, HostFinding, DEFAULT_SLA_DAYS, today=today)
     expected = sum(is_overdue(compute_due_date(kev=k, cvss_score=s, first_seen_at=NOW - dt.timedelta(days=a),
-                                               sla_days=DEFAULT_SLA_DAYS)) for k, s, a in cases)
+                                               sla_days=DEFAULT_SLA_DAYS, tz_name=DISPLAY_TZ), today) for k, s, a in cases)
     assert data["open"] == len(cases) and data["overdue"] == expected and 0 < expected < len(cases)
     assert data["severity"] == {"critical": 4, "high": 2, "medium": 2, "low": 1, "none": 2}
     assert data["kev"] == 2 and sum(data["overdue_by_severity"].values()) == expected
@@ -722,6 +726,65 @@ def test_sql_totals_match_the_python_sla_rule_and_trend_ends_at_open_count(sessi
     assert series["values"][-1] == totals(session, HostFinding, DEFAULT_SLA_DAYS)["open"] == len(cases) - 2
     # iki gun once: o gune kadar gorulenler, elle kapatilan pkg0 haric (pkg1 o gun henuz acik)
     assert series["values"][-3] == sum(1 for i, (_, _, age) in enumerate(cases) if age >= 2 and i != 0)
+
+
+def test_local_midnight_changes_panel_sla_status_in_detail_and_filtered_list(session, monkeypatch):
+    from app import category_stats, list_filters, routes_findings
+    from app.finding_queries import finding_query
+    from core.access import AccessScope
+    from core.settings_store import SLA_DAYS_KEY, set_setting
+    from core.sla import DEFAULT_SLA_DAYS, local_date
+
+    tz_name = "Europe/Istanbul"
+    for module in (category_stats, list_filters, routes_findings):
+        monkeypatch.setattr(module, "DISPLAY_TZ", tz_name)
+    finding = Finding(repo_id=70421, lockfile_path="demo.lock", ecosystem="npm", package_name="demo",
+                      version="1", canonical_vulnerability_id="CVE-2099-70421", verification_status="VERIFIED",
+                      kev=True, first_seen_at=dt.datetime(2026, 1, 1, 22, tzinfo=dt.timezone.utc))
+    session.add(finding)
+    set_setting(session, SLA_DAYS_KEY, DEFAULT_SLA_DAYS)
+    session.flush()
+    scope = AccessScope(False, repo_ids=frozenset({finding.repo_id}))
+    for hour, minute, remaining in ((20, 59, 0), (21, 0, -1)):
+        now = dt.datetime(2026, 1, 3, hour, minute, tzinfo=dt.timezone.utc)
+
+        def frozen_date(*, tz_name="UTC"):
+            return local_date(now, tz_name)
+
+        for module in (category_stats, list_filters, routes_findings):
+            monkeypatch.setattr(module, "local_date", frozen_date)
+        detail = routes_findings._sla_info(finding, DEFAULT_SLA_DAYS)
+        assert detail == {"due_date": dt.date(2026, 1, 3), "days_remaining": remaining, "overdue": remaining < 0}
+        totals = category_stats.totals(session, Finding, DEFAULT_SLA_DAYS, scope.clause(Finding))
+        query, filters, *_ = finding_query(session, Finding, scope, {"view": "all", "sla": "overdue"})
+        expected = [finding.id] if remaining < 0 else []
+        assert [row.id for row in session.scalars(query)] == expected
+        assert filters.counts["all"] == totals["overdue"] == len(expected)
+
+
+def test_server_risk_bar_deduplicates_across_severity_bands(session, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    from app import routes_analytics
+    from app.finding_queries import finding_query
+    from core.access import FULL_ACCESS
+
+    host = _host(session, name="test-risk-host")
+    critical_id, high_id = "CVE-2099-70421", "GHSA-TEST-HOST"
+    _host_findings(session, host, [_vuln(critical_id, score=9.8), _vuln(high_id, score=7.8)])
+    high = session.scalar(select(HostFinding).where(HostFinding.canonical_vulnerability_id == high_id))
+    high.aliases = [critical_id]
+    session.flush()
+
+    monkeypatch.setattr(routes_analytics, "render_page", lambda request, name, context, **kw: context)
+    dashboard = routes_analytics.server_analytics(None, session, User(role="admin"))
+    bar, = dashboard["top_hosts"]
+    assert bar["count"] == 1
+    params = {key: values[0] for key, values in parse_qs(urlsplit(bar["href"]).query).items()}
+    assert params == {"view": "all", "sev": "ge7", "host": str(host.id)}
+    query, filters, *_ = finding_query(session, HostFinding, FULL_ACCESS, params)
+    assert filters.counts[filters.view] == bar["count"]
+    assert [row.canonical_vulnerability_id for row in session.scalars(query)] == [critical_id]
 
 
 def test_health_page_flags_stale_failed_and_disabled_components(session, monkeypatch):

@@ -4,9 +4,11 @@ alinmasini engeller."""
 
 import datetime as dt
 import re
+from dataclasses import replace
 
 from core import email_html as eh
-from core.digest import CriticalRow, DigestItem, _critical_rows_html, _name_html
+from core.access import SourceOwner
+from core.digest import DigestItem, OpenRow, _high_counts, _item_cols, _item_html, _name_html, build_digest
 from core.infra_notifications import _batch_email_html, sca_email_html
 from core.models import Finding
 
@@ -65,7 +67,7 @@ def test_alert_emails_are_outlook_safe():
                       first_seen_at=dt.datetime(2026, 1, 10, 6, 0, tzinfo=dt.timezone.utc))
     page = sca_email_html(finding, "acme/pay", "https://panel.example", tz_name="Europe/Istanbul")
     assert_outlook_safe(page)
-    assert "x&lt;y&gt;" in page and "KEV" in page and "Güncelle → 2.0" in page and "/findings/7" in page
+    assert "x&lt;y&gt;" in page and "KEV" in page and ">Var<" in page and "/findings/7" in page
 
     batch = _batch_email_html("[Kritik] Altyapıda 2 yeni kritik bulgu", "Yeni kritik bulgular:", "10.01.2026 09:00 (TSİ)", 48,
                               ["[sunucu] db-01 (prod): CVE-2026-2 bash 5.1 (CVSS 9.8)", "[imaj] nginx: CVE-2026-3"], 3,
@@ -79,10 +81,123 @@ def test_long_repo_name_stays_inside_its_column():
     name = "DSC-RDI-Projects/ohs_image_processing"
     item = DigestItem(source=1, ids=["CVE-2026-112398"], package="pillow", version="9.0", where="requirements.txt (PyPI)",
                       fix_status="PATCH_AVAILABLE", fix_version="10.0", cvss=9.8, kev=True, first_seen=None, days_left=2)
-    html = "".join(_critical_rows_html([CriticalRow("repos", "CVE-2026-112398", name, item, packages=2, owners="atanmamış")]))
-    assert name not in html and "DSC-RDI-Projects/</span><br>ohs_image_processing<br>" in html
-    assert "2 paket" in html and "overflow-wrap:break-word" in html
+    row = OpenRow("repos", "CVE-2026-112398", name, item, owners="atanmamış")
+    html = eh.table(_item_cols(True), _item_html([row], True), stack=True)
+    assert name not in html and "DSC-RDI-Projects/</span><br>ohs_image_processing</td>" in html
+    assert "overflow-wrap:break-word" in html
+    assert "pillow" not in html and "10.0" not in html, "package and version are in the Excel file only"
     assert sum(int(w) for w in re.findall(r'<th width="(\d+)"', html)) == eh.INNER
     # Imaj adinda kayit yolu bolunmez; guvenilmeyen ad kacislanir.
     assert _name_html("ghcr.io/acme/app:1 (2e26275ed7a4)").startswith("ghcr.io/acme/app:1 ")
     assert "<b>" not in _name_html("a<b>/c<b>")
+
+
+def _digest_item(n, **changes):
+    item = DigestItem(source=1, ids=[f"CVE-2099-{n:04d}"], package=f"package-{n}", version="1.0", where="npm",
+                      fix_status="PATCH_AVAILABLE", fix_version="2.0", cvss=8.2, kev=False, first_seen=None,
+                      days_left=8)
+    return replace(item, **changes)
+
+
+def _digest_counts(items, *, hidden=(), names=None, owners=None):
+    names = names or {1: "example/service"}
+    parts = {"open": items, "closed": [], "stale": [], "hidden": list(hidden)}
+    return {"repos": _high_counts(parts), "items": {"repos": parts}, "scope": "patchable", "names": {"repos": names},
+            "owners": {"repos": owners or {}},
+            "sources": {"repos": [{"id": key, "name": name, "checked": True} for key, name in names.items()]}}
+
+
+def test_digest_body_limits_utf8_bytes_and_counts_omitted_findings_in_both_formats():
+    items = [_digest_item(n, package=f"paket-ş-{n}", cvss=8.9 if n % 2 == 0 else 7.1) for n in range(398)]
+    items += [_digest_item(398), _digest_item(399, kev=True, fix_status="FIX_UNKNOWN")]
+    mail = build_digest(_digest_counts(items), attachment_name="digest.xlsx")
+    ids = r"CVE-2099-\d{4}"
+    html_ids = re.findall(ids, mail["html"])
+    text_ids = re.findall(ids, mail["body"])
+    assert len(mail["html"].encode("utf-8")) < 90_000
+    assert html_ids == text_ids and html_ids[0] == "CVE-2099-0399"
+    assert len(html_ids) == len(set(html_ids)) and 1 < len(html_ids) < len(items)
+    assert [int(v.rsplit("-", 1)[1]) % 2 for v in text_ids[1:]] == sorted(
+        int(v.rsplit("-", 1)[1]) % 2 for v in text_ids[1:])
+    for part in ("html", "body"):
+        assert re.findall(r"… ve (\d+) açık daha ekteki Excel dosyasında\.", mail[part]) == [str(400 - len(text_ids))]
+
+
+def test_digest_keeps_distinct_findings_with_the_same_display_id():
+    prefix = "GHSA-" + "x" * 63
+    counts = _digest_counts([_digest_item(1, days_left=-1), _digest_item(1, kev=True, package="affected-library"),
+                             _digest_item(2, ids=[prefix + "a"]), _digest_item(3, ids=[prefix + "b"])])
+    mail = build_digest(counts)
+    for part in ("html", "body"):
+        assert mail[part].count("CVE-2099-0001") == 2
+        assert mail[part].count("GHSA-") == 2
+    overdue, kev = [line for line in mail["body"].splitlines() if line.startswith("CVE-2099-0001")]
+    assert "1 gün gecikti" in overdue and "aktif istismar" not in overdue
+    assert "aktif istismar" in kev
+
+
+def test_digest_shows_owners_with_and_without_in_scope_findings_and_escapes_values():
+    item = _digest_item(1, ids=['CVE-X<id>&"'], package="pkg<name>", version="installed<version>",
+                        fix_version="fixed<version>")
+    hidden = _digest_item(2, source=2, fix_status="FIX_UNKNOWN")
+    kev = _digest_item(3, cvss=7.2, kev=True, fix_status="FIX_UNKNOWN", fix_version=None)
+    names = {1: "example/service<repo>", 2: "example/quiet"}
+    owners = {1: [SourceOwner(1, "one", "Owner<one>", None, True)],
+              2: [SourceOwner(2, "two", "Owner Two", None, True)]}
+    mail = build_digest(_digest_counts([item, kev], hidden=[hidden], names=names, owners=owners))
+    assert_outlook_safe(mail["html"])
+    assert "example/quiet: açık 0, yeni 0, kapanan 0 · sorumlu: Owner Two" in mail["body"]
+    assert "Owner Two</td>" in mail["html"]
+    assert "example/service<repo>: açık 2, yeni 0, kapanan 0 · sorumlu: Owner<one>" in mail["body"]
+    for value in (item.ids[0], "service<repo>", "Owner<one>"):
+        assert value not in mail["html"] and eh.esc(value) in mail["html"]
+    for part in ("html", "body"):
+        assert "1 açık kapsam ayarı nedeniyle listede yok." in mail[part]
+        assert "CVE-2099-0002" not in mail[part]
+        for value in ("pkg<", "pkg&lt;", "installed", "fixed<", "fixed&lt;"):
+            assert value not in mail[part], "no package or version in the mail"
+    no_hidden = build_digest(_digest_counts([item]))
+    assert "listede yok" not in no_hidden["body"] and "listede yok" not in no_hidden["html"]
+
+
+def test_same_id_in_several_packages_is_one_row_only_when_everything_shown_is_equal():
+    alpha = _digest_item(4, package="alpha", days_left=3)
+    mail = build_digest(_digest_counts([alpha, replace(alpha, package="beta")]))
+    line, = [line for line in mail["body"].splitlines() if line.startswith("CVE-2099-0004")]
+    assert "example/service (2 paket)" in line and mail["html"].count("CVE-2099-0004") == 1 and "2 paket" in mail["html"]
+    assert "Açık: 2 ·" in mail["body"], "the number still counts findings"
+    for change in ({"days_left": 6}, {"fix_status": "FIX_UNKNOWN"}, {"cvss": 8.3}, {"kev": True}):
+        mail = build_digest(_digest_counts([alpha, replace(alpha, package="beta", **change)]))
+        assert mail["body"].count("CVE-2099-0004") == mail["html"].count("CVE-2099-0004") == 2, change
+        assert "paket" not in mail["body"] and "paket" not in mail["html"]
+
+
+def test_patch_word_is_bold_and_coloured_in_its_own_column():
+    items = [_digest_item(n, fix_status=s) for n, s in enumerate(("PATCH_AVAILABLE", "NO_FIX_YET", "FIX_UNKNOWN"))]
+    html = build_digest(_digest_counts(items))["html"]
+    assert re.findall(r"<th[^>]*>([^<]+)</th>", html)[:6] == ["CVE", "Kaynak", "Sorumlu", "CVSS", "Yama", "Durum"]
+    for word, color in (("Var", "green"), ("Yok", "red"), ("Belirsiz", "muted")):
+        assert f'<b class="y" style="color:{eh.C[color]};">{word}</b>' in html
+
+
+def test_overflow_names_only_actual_excel_rows(monkeypatch):
+    from openpyxl import Workbook
+
+    from core import digest_report
+
+    monkeypatch.setattr(digest_report, "MAX_ROWS", 3)
+    # The body prefers CVSS within the non-urgent section. Excel prefers the nearest deadline.
+    items = [_digest_item(n, cvss=8.9 if n < 100 else 7.0, days_left=20 if n < 100 else 4) for n in range(400)]
+    counts = _digest_counts(items)
+    monkeypatch.setattr(digest_report, "_source_names", lambda session, key, items: counts["names"][key])
+    workbook = Workbook()
+    attachment_rows = digest_report.digest_list_rows(None, counts)["open"]
+    digest_report._open_sheet(workbook.active, attachment_rows, "UTC", counts)
+    excel_ids = {row[4] for row in workbook.active.iter_rows(min_row=2, values_only=True) if row[4]}
+    mail = build_digest(counts, attachment_name="digest.xlsx")
+    visible = set(re.findall(r"CVE-2099-\d{4}", mail["body"]))
+    assert len(excel_ids) == 3 and visible and not (excel_ids & visible)
+    for part in ("body", "html"):
+        assert f"{len(excel_ids - visible)} açık daha ekteki Excel dosyasında" in mail[part]
+        assert f"{len(items) - len(visible | excel_ids)} açık daha panelde" in mail[part]
+        assert "Tüm açıklar ekteki Excel dosyasında" not in mail[part]

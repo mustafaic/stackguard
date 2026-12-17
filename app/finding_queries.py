@@ -6,6 +6,7 @@ from app.finding_export import ALL_STATUSES, OPEN_STATUSES
 from app.finding_sources import host_source, image_source, repo_source, source_clause
 from app.list_filters import INFRA_FIX_VALUES, SCA_FIX_VALUES, apply_filters, fix_sort_expr, parse_filters
 from app.list_sort import resolve_sort
+from core.finding_dedupe import distinct_only
 from core.models import Finding, HostFinding, ImageFinding, SecretFinding
 
 _FILTER_KEYS = ("view", "show", "q", "sev", "fix", "kev", "cvss", "sla", "sort", "dir", "repo", "image", "host")
@@ -19,8 +20,9 @@ def finding_query(db, model, scope, params, *, export=False):
     if status != "all":
         query = query.where(model.lifecycle_status == status if status else model.lifecycle_status.in_(OPEN_STATUSES))
 
-    # Original download URLs remain compatible with clients that fetch all open findings.
+    # The panel's unfiltered download includes all open findings.
     if export and "filtered" not in params and not any(key in params for key in _FILTER_KEYS):
+        query = query.where(distinct_only(db, model, query.whereclause))
         return query.order_by(model.first_seen_at.desc(), model.id), None, status, "", "desc"
 
     digests = None

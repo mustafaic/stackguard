@@ -1,7 +1,6 @@
 {
  "\"%(name)s\" token'ı hemen geçersiz olur ve onu kullanan entegrasyonlar çalışmayı bırakır. Bu işlem geri alınamaz -- yeni bir token oluşturmanız gerekir.": "The \"%(name)s\" token becomes invalid immediately and integrations using it will stop working. This cannot be undone -- you will need to create a new token.",
  "\"Lockfile'sız\" sinyali, bağımlılığı olmayan bir repo ile lockfile'ı eksik bir repoyu ayırt etmez.": "The \"no lockfile\" signal does not distinguish a repository without dependencies from one missing its lockfile.",
- "\"Yalnız yaması yayımlanmış olanlar\" seçilirse yaması olmayan kritik bulgu hemen bildirilmez; yaması yayımlandığı turda bildirilir. Secret ve host anahtarı olaylarında yama kavramı yoktur, her zaman gönderilir. Açık listesi yalnız e-postaya eklenir: özetteki sayıların arkasındaki bulguları (kaynak, CVE, paket, sürüm, hedef kapanma tarihi) en acil olan en üstte tek bir Excel dosyasında listeler; Windows ve Mac'te açılır.": "With \"Only those with a published patch\", a critical finding without a patch is not notified right away; it is notified in the round its patch is published. Secret and host key events have no patch concept and are always sent. The findings list is attached to e-mail only: it lists the findings behind the summary numbers (source, CVE, package, version, target close date), most urgent first, in a single Excel file that opens on Windows and Mac.",
  "\"Çözüldü\" (RESOLVED) durumu panelden elle ayarlanamaz: yalnız eşleştirme motoru, taze advisory verisiyle kapatabilir.": "The \"Resolved\" (RESOLVED) status cannot be set manually from the panel: only the matching engine can close a finding, using fresh advisory data.",
  "\"Çözüldü\" (RESOLVED) panelden ayarlanamaz: yalnız eşleştirme motorları, taze veritabanıyla kapatır.": "\"Resolved\" (RESOLVED) cannot be set from the panel: only the matching engines close findings, using a fresh database.",
  "%(a)s taranıyor · %(b)s hariç": "%(a)s scanned · %(b)s excluded",
@@ -35,7 +34,6 @@
  "(percentile": "(percentile",
  "(sayfa": "(page",
  "(yalnız Debian, Ubuntu, RHEL doğrulandı)": "(only Debian, Ubuntu and RHEL are validated)",
- "(yalnız yaması yayımlanmış olanlar)": "(only those with a published patch)",
  "(önce RUNBOOK §13: hedefe toplayıcıyı kurun ve SOC'u bilgilendirin).": "(first RUNBOOK §13: install the collector on the target and inform the SOC).",
  "(örn.": "(e.g.",
  ") girilir. Host anahtarı PİNLENİR; farklı bir anahtarla bağlanılmaz.": ") is entered. The host key is PINNED; connections with a different key are refused.",
@@ -130,6 +128,11 @@
  "Açık imaj bulgusu": "Open image findings",
  "Açık kritik/yüksek bulgusu olan repo yok.": "No repositories with open critical/high findings.",
  "Açık listesini indir (Excel)": "Download the findings list (Excel)",
+ "Gidecek e-postanın HTML örneği": "HTML sample of the outgoing email",
+ "Şu anki ayarlar, kapsam ve verilerle, e-posta gerçekten gönderilse nasıl görünecekse öyle. Kullanıcı seçerseniz o kişiye gidecek hali (yalnız kendi kaynakları) indirilir.": "Exactly how the email would look if it were really sent now, with the current settings, scope and data. Pick a user to download the version that would go to them (only their own resources).",
+ "Kime göre": "For whom",
+ "Yönetici özeti (tüm kaynaklar)": "Administrator summary (all resources)",
+ "HTML örneğini indir": "Download the HTML sample",
  "Açık secret bulgusu": "Open secret findings",
  "Açık secret bulgusu yok.": "No open secret findings.",
  "Açık sunucu bulgusu": "Open server findings",
@@ -291,6 +294,7 @@
  "Durduruldu (kill-switch)": "Stopped (kill switch)",
  "Durum": "Status",
  "Durum bilinmiyor": "Status unknown",
+ "Bu işlem aynı bulgunun bu kaynaktaki açık kayıtlarına uygulanır. Değişen her kayıt için gerekçe denetim kaydına yazılır.": "This action applies to open copies of the finding in this source. The audit log records the reason for each changed record.",
  "Durum değişikliği listeleri, bildirimleri ve SLA göstergelerini etkiler; gerekçe denetim kaydına yazılır.": "A status change affects lists, notifications and SLA indicators; the reason is written to the audit log.",
  "Durumu değiştir": "Change status",
  "Düzeltilmeyecek": "Won't fix",
@@ -2160,5 +2164,7 @@
  "Bağımlılık dosyaları": "Dependency files",
  "Kesin sürümler bilinmiyor; eşleştirme sürüm aralığına göre yapılır ve bulgular inceleme gerektirir.": "Exact versions are unknown; matching uses version ranges and the findings need review.",
  "Lockfile yok": "No lockfile",
- "Docker imaj referansları": "Docker image references"
+ "Docker imaj referansları": "Docker image references",
+ "Yalnız yaması yayımlanmış olanları seçtiğinizde KEV bulguları yama koşulundan muaftır. Puan eşikleri yukarıdaki ayarlara göre uygulanır. Günlük özet, yama koşulu nedeniyle dışarıda kalan açık bulgu sayısını gösterir. Secret ve host anahtarı olayları her iki kapsamda da bildirilir.": "In patch-only scope, known exploited vulnerabilities (KEV) qualify even without a patch. The score thresholds follow the settings above. The daily digest shows how many open findings the patch requirement excludes. Secret and host key events qualify under either scope.",
+ "(yalnız yaması yayımlanmış olanlar ve KEV)": "(published patches or KEV only)"
 }

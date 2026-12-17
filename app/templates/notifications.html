@@ -167,7 +167,7 @@
     <tbody>
       {% for e in events %}
       <tr>
-        <td><div class="plan-job" title="{{ tr(e.when) }}">{{ tr(e.label) }}</div><div class="visually-hidden">{{ tr(e.when) }}{% if e.key in patch_scoped_events and rules.scope == "patchable" %} {{ _("(yalnız yaması yayımlanmış olanlar)") }}{% endif %}</div></td>
+        <td><div class="plan-job" title="{{ tr(e.when) }}">{{ tr(e.label) }}</div><div class="visually-hidden">{{ tr(e.when) }}{% if e.key in patch_scoped_events and rules.scope == "patchable" %} {{ _("(yalnız yaması yayımlanmış olanlar ve KEV)") }}{% endif %}</div></td>
         {% for ch_name, on in (("email", e.email), ("teams", e.teams)) %}
         <td class="col-center">
           {% if is_admin %}
@@ -186,7 +186,7 @@
   <div class="field-grid rule-fields">
     <div class="field">
       <label for="scope">{{ _("Kapsam") }}</label>
-      <select class="input-sm" id="scope" name="scope">
+      <select class="input-sm" id="scope" name="scope" aria-describedby="scope-help">
         {% for key, label in scope_labels.items() %}<option value="{{ key }}" {% if rules.scope == key %}selected{% endif %}>{{ tr(label) }}</option>{% endfor %}
       </select>
     </div>
@@ -213,6 +213,9 @@
   </form>
   {% else %}
   <p class="hint">{{ _("Kapsam:") }} {{ tr(scope_labels[rules.scope]) }} · {{ _("Anlık bildirim eşiği:") }} CVSS ≥ {{ '%g' % rules.critical_min_cvss }}{% if rules.kev_always %} {{ _("(KEV her zaman)") }}{% endif %} · {{ _("Günlük özet eşiği:") }} CVSS ≥ {{ '%g' % rules.digest_min_cvss }} · {{ _("E-posta biçimi:") }} {{ tr(email_format_labels[rules.email_format]) }}</p>
+  {% endif %}
+  {% if is_admin or rules.scope == "patchable" %}
+  <p class="hint" id="scope-help">{{ _("Yalnız yaması yayımlanmış olanları seçtiğinizde KEV bulguları yama koşulundan muaftır. Puan eşikleri yukarıdaki ayarlara göre uygulanır. Günlük özet, yama koşulu nedeniyle dışarıda kalan açık bulgu sayısını gösterir. Secret ve host anahtarı olayları her iki kapsamda da bildirilir.") }}</p>
   {% endif %}
   {% if not channels.email.on or not channels.teams.on %}
   <p class="hint">{{ _("Kapalı kanallardan bildirim gitmez.") }} <a href="#channels">{{ _("Kanallar") }}</a></p>
@@ -298,5 +301,24 @@
     <p><a class="btn" href="/notifications/digest-list.xlsx">{{ _("Açık listesini indir (Excel)") }}</a></p>
     {% endif %}
   </details>
+
+  {% if is_admin %}
+  <div class="inline-disclosure" id="digest-html-preview">
+    <p class="hint">{{ _("Gidecek e-postanın HTML örneği") }}</p>
+    <p class="muted">{{ _("Şu anki ayarlar, kapsam ve verilerle, e-posta gerçekten gönderilse nasıl görünecekse öyle. Kullanıcı seçerseniz o kişiye gidecek hali (yalnız kendi kaynakları) indirilir.") }}</p>
+    <form method="get" action="/notifications/digest-preview.html" class="inline-fields">
+      <div class="field">
+        <label for="digest_preview_user">{{ _("Kime göre") }}</label>
+        <select id="digest_preview_user" name="user_id" class="input-sm">
+          <option value="">{{ _("Yönetici özeti (tüm kaynaklar)") }}</option>
+          {% for row in owner_rows %}
+          <option value="{{ row.user.id }}">{{ row.user.full_name or row.user.username }}{% if row.user.full_name %} ({{ row.user.username }}){% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field field-action"><button class="btn" type="submit">{{ _("HTML örneğini indir") }}</button></div>
+    </form>
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

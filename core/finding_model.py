@@ -7,8 +7,10 @@ testli. DB'ye yazma islemi orchestrator/matching.py'de (Hat B) yapilir.
 ONEMLI (kural 3): Surum ARALIK eslestirmesini (affected mi degil mi) BIZ
 YAPMAYIZ -- OSV-Scanner zaten bu kararı verip bize sadece "bu paket@surum
 icin BU ID'li zafiyet var" olarak bildirir, guveniriz. Burada SADECE
-"bunlari kapatan en kucuk surum nedir" (fix_version) hesaplamasi icin
-univers (olgun kutuphane) ile SIRALAMA yapilir -- aralik YORUMLAMASI yok.
+"bunu kapatan en kucuk surum nedir" (fix_version) hesaplamasi icin
+univers (olgun kutuphane) ile siralama yapilir; OSV araliklari yalniz
+ONERILEN surumun etkilenmedigini dogrulamak icin okunur, kurulu surumun
+zafiyetli olup olmadigina buradan karar verilmez.
 """
 
 from __future__ import annotations
@@ -167,14 +169,70 @@ class FixRecommendation:
     is_major_bump: bool = False
 
 
+_GO_PSEUDO_VERSION_RE = re.compile(r"\d{14}-[0-9a-f]{12}")
+_PRERELEASE_WORD_RE = re.compile(
+    r"(?:^|(?<=[-._+\d]))(?:alpha|beta|milestone|preview|pre|snapshot|nightly|canary|next|dev|rc|cr|a|b|m)(?=[-._+\d]|$)", re.I)
+
+
+def _prerelease_base(ecosystem: str, version: Any) -> Optional[str]:
+    """Return the corresponding stable release of a prerelease, if any."""
+    value = version.value
+    if ecosystem == ECOSYSTEM_PYPI:
+        return value.base_version if value.is_prerelease else None
+    if ecosystem == ECOSYSTEM_RUBYGEMS:
+        return str(value.release()) if value.prerelease() else None
+    if ecosystem == ECOSYSTEM_NUGET:
+        return value.base_version if value.prerelease else None
+    if ecosystem == ECOSYSTEM_MAVEN:
+        raw = str(version)
+        marker = _PRERELEASE_WORD_RE.search(raw)
+        return raw[:marker.start()].rstrip("-._+") if marker else None
+    if ecosystem == ECOSYSTEM_GO and _GO_PSEUDO_VERSION_RE.search(str(version)):
+        return None
+    return f"{value.major}.{value.minor}.{value.patch}" if value.prerelease else None
+
+
+def _parse_ranges(version_cls: Any, affected: List[Dict[str, Any]]) -> List[List[Tuple[Any, str]]]:
+    """Her aralik icin sirali [(surum | None = en bastan, olay turu)]. Okunamayan sinirin hatasi cagirana birakilir."""
+    out = []
+    for entry in affected:
+        events = []
+        for event in entry.get("events") or []:
+            for kind in ("introduced", "fixed", "last_affected", "limit"):
+                raw = event.get(kind)
+                if raw is None:
+                    continue
+                events.append((None if kind == "introduced" and raw == "0" else version_cls(raw), kind))
+        start = [e for e in events if e[0] is None]
+        out.append(start + sorted((e for e in events if e[0] is not None), key=lambda e: e[0]))
+    return out
+
+
+def _is_affected(version: Any, ranges: List[List[Tuple[Any, str]]]) -> bool:
+    for events in ranges:
+        vulnerable = False
+        for at, kind in events:
+            if kind == "introduced":
+                vulnerable = vulnerable or at is None or version >= at
+            elif (kind in ("fixed", "limit") and version >= at) or (kind == "last_affected" and version > at):
+                vulnerable = False
+        if vulnerable:
+            return True
+    return False
+
+
 def compute_fix_recommendation(
-    ecosystem: str, current_version: str, fixed_version_candidates: List[str]
+    ecosystem: str, current_version: str, fixed_version_candidates: List[str],
+    affected: Optional[List[Dict[str, Any]]] = None,
 ) -> FixRecommendation:
-    """master_prompt.md 4.1: birden fazla zafiyet varsa onerilen surum,
-    HEPSINI kapatan EN KUCUK surumdur = tum 'fixed' esiklerinin EN
-    BUYUGU (cunku her esigin altinda kalan, o zafiyeti acik birakir).
-    Guvenilir hesaplanamiyorsa (ekosistem desteklenmiyor, parse hatasi)
-    FIX_UNKNOWN doner, oneri uretilmez."""
+    """Bu bulguyu kapatan EN KUCUK surum: kurulu surumden buyuk olan ve ilaninin hicbir etkilenen araligina
+    (`affected`, bkz. adapters/osv_scanner.py) girmeyen en kucuk "fixed" surumu. Bakimi suren her dal kendi
+    duzeltmesini alir (11.1.1 / 12.0.1 / 13.0.1): 10.0.0 icin cevap 11.1.1'dir, en yuksegi degil. Kararli surum
+    on surume tercih edilir; kurulu surum ayni surumun on surumuyse o dalda kalinabilir.
+
+    `affected` yoksa kucuk bir esigin yeterli oldugu dogrulanamaz: tercih edilen en BUYUK esik onerilir. Kurulu surum ya da
+    aralik okunamiyorsa, ekosistem desteklenmiyorsa FIX_UNKNOWN doner, oneri uretilmez. Duzeltme yalniz kurulu
+    surumun altindaki dallarda varsa NO_FIX_YET."""
     if not fixed_version_candidates:
         return FixRecommendation(FIX_NO_FIX_YET)
 
@@ -187,21 +245,40 @@ def compute_fix_recommendation(
     except Exception:
         return FixRecommendation(FIX_UNKNOWN)
 
-    parsed_candidates = []
+    candidates = []
+    unreadable = False
     for raw in fixed_version_candidates:
         try:
-            parsed_candidates.append(version_cls(raw))
+            candidates.append(version_cls(raw))
         except Exception:
-            continue
-    if not parsed_candidates:
+            unreadable = True
+    newer = [c for c in candidates if c > current]
+
+    if affected:
+        try:
+            ranges = _parse_ranges(version_cls, affected)
+            # Some univers comparators equate versions that have different hashes.
+            listed = [version_cls(v) for entry in affected for v in entry.get("versions") or []]
+        except Exception:
+            return FixRecommendation(FIX_UNKNOWN)
+        closing = [c for c in newer if c not in listed and not _is_affected(c, ranges)]
+        if not closing:
+            return FixRecommendation(FIX_UNKNOWN if unreadable else FIX_NO_FIX_YET)
+    elif newer:
+        closing = newer
+    else:
         return FixRecommendation(FIX_UNKNOWN)
 
-    best = max(parsed_candidates)
-    best_str = str(best)
-    if best <= current:
-        # Nadir durum: OSV verisi mevcut surumun zaten fix icerdigini soyluyor.
-        return FixRecommendation(FIX_PATCH_AVAILABLE, best_str, False)
+    installed_base = _prerelease_base(ecosystem, current)
+    preferred = []
+    for candidate in closing:
+        base = _prerelease_base(ecosystem, candidate)
+        # Prefer stable fixes, except when upgrading within the installed prerelease's own release.
+        if base is None or (base and installed_base and version_cls(base) == version_cls(installed_base)):
+            preferred.append(candidate)
+    best = (min if affected else max)(preferred or closing)
 
+    best_str = str(best)
     is_major_bump = _major_component(best_str) != _major_component(current_version)
     return FixRecommendation(FIX_PATCH_AVAILABLE, best_str, is_major_bump)
 
@@ -405,7 +482,7 @@ def build_findings_for_component(
     for vuln in match.vulnerabilities:
         severity = compute_severity(vuln)
         verification_status, reason = determine_verification(severity)
-        fix = compute_fix_recommendation(component.ecosystem, component.version, vuln.fixed_versions)
+        fix = compute_fix_recommendation(component.ecosystem, component.version, vuln.fixed_versions, vuln.affected)
         built.append(
             BuiltFinding(
                 repo_id=repo_id,

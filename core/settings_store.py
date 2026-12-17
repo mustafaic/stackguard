@@ -5,8 +5,10 @@ _write_heartbeat() ile AYNI (pg_insert ... on_conflict_do_update)."""
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any, Optional
 
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -16,6 +18,7 @@ SLA_DAYS_KEY = "sla_days"
 NOTIFICATIONS_KEY = "notifications"
 VIEWER_TRIGGER_KEY = "viewer_manual_trigger"
 TEAMS_KEY = "teams"
+KEV_ALERT_CUTOFF_KEY = "kev_instant_alert_cutoff"
 # Panelden girilen e-posta sunucusu (Bildirimler > E-posta > Kanal ayarlari). Dolu ise env'deki SMTP_* ayarlarinin
 # yerine gecer; bos ise env kullanilir. security: "starttls" (587/25) | "ssl" (bastan TLS, 465) | "none" (sifresiz,
 # yalniz kimliksiz ic relay). password_encrypted: Fernet token -- DUZ METIN PAROLA BURADA ASLA TUTULMAZ.
@@ -75,7 +78,7 @@ DEFAULT_TEAMS: dict[str, Any] = {
 }
 # Bildirim kurallari (2026-12-06, Bildirimler sayfasi): iki kanal icin ORTAK.
 #   scope        : "all" = tum kritik bulgular | "patchable" = yalniz yamasi yayimlanmis (fix_status=PATCH_AVAILABLE)
-#                  olanlar. Yamasi SONRADAN cikan bulgu, yama ciktigi turda bildirilir (FIX_AVAILABLE olayi).
+#                  olanlar + aktif istismar edilenler (KEV, yamasi olmasa da). Yamasi SONRADAN cikan bulgu, yama ciktigi turda bildirilir (FIX_AVAILABLE olayi).
 #                  Gunluk ozetteki acik/kapanan sayilari da ayni kapsamla sayilir. Secret ve host anahtari
 #                  olaylarinda yama kavrami yok: her zaman gonderilir.
 #   email_format : "text" = yalniz ozet metni | "both" = ozet metni + ayrinti listesi eki (tek .md dosyasi,
@@ -148,3 +151,17 @@ def set_setting(session: Session, key: str, value: Any, updated_by_user_id: Opti
         .on_conflict_do_update(index_elements=["key"], set_={"value": value, "updated_by_user_id": updated_by_user_id})
     )
     session.execute(stmt)
+
+
+def kev_alert_cutoff(session: Session) -> dt.datetime:
+    """Persist the database time of activation once, including across concurrent starts."""
+    value = get_setting(session, KEV_ALERT_CUTOFF_KEY)
+    if value is None:
+        now = session.scalar(select(func.now()))
+        value = session.scalar(
+            pg_insert(Setting).values(key=KEV_ALERT_CUTOFF_KEY, value=now.isoformat())
+            .on_conflict_do_nothing(index_elements=[Setting.key]).returning(Setting.value)
+        )
+        if value is None:
+            value = session.scalar(select(Setting.value).where(Setting.key == KEV_ALERT_CUTOFF_KEY))
+    return dt.datetime.fromisoformat(value)

@@ -23,7 +23,7 @@ from core.models import User  # noqa: E402
 
 PASSWORD = "Sifre-123456!"
 KEYS = ("scan_schedule", "host_schedule", "digest_schedule", "notifications", "teams", "viewer_manual_trigger",
-        "repo_scan_policy")
+        "repo_scan_policy", "notification_rules")
 
 
 @pytest.fixture()
@@ -107,6 +107,20 @@ def test_viewer_sees_current_plan_but_no_forms(session):
     for path in ("/settings/asset-plan", "/settings/scan-schedule", "/settings/host-schedule", "/settings/digest-schedule", "/settings/teams",
                  "/settings/repo-scan-policy"):
         assert viewer.post(path, data={"csrf_token": token}).status_code == 403, path
+
+
+def test_patch_scope_screen_explains_kev_exception_in_english(session):
+    from core.settings_store import NOTIFICATION_RULES_KEY, set_setting
+
+    set_setting(session, NOTIFICATION_RULES_KEY, {"scope": "patchable"})
+    session.commit()
+    admin = _client(session, "admin")
+    admin.cookies.set("lang", "en")
+    response = admin.get("/notifications")
+    assert response.status_code == 200
+    assert 'aria-describedby="scope-help"' in response.text
+    assert 'id="scope-help">In patch-only scope, known exploited vulnerabilities (KEV) qualify even without a patch.' in response.text
+    assert "published patches or KEV only" in response.text
 
 
 def test_admin_scan_schedule_cards_merge_and_validate(session):

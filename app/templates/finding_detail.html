@@ -39,7 +39,7 @@
 {% if user.role == "admin" %}
 <div class="card">
   <h2>{{ _("Durumu değiştir") }}</h2>
-  <form method="post" action="/findings/{{ finding.id }}/status" data-confirm="{{ _('Bulgunun durumu değiştirilsin mi?') }}" data-confirm-body="{{ _('Durum değişikliği listeleri, bildirimleri ve SLA göstergelerini etkiler; gerekçe denetim kaydına yazılır.') }}" data-confirm-label="{{ _('Durumu değiştir') }}">
+  <form method="post" action="/findings/{{ finding.id }}/status" data-confirm="{{ _('Bulgunun durumu değiştirilsin mi?') }}" data-confirm-body="{{ _('Bu işlem aynı bulgunun bu kaynaktaki açık kayıtlarına uygulanır. Değişen her kayıt için gerekçe denetim kaydına yazılır.') }}" data-confirm-label="{{ _('Durumu değiştir') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="return_to" value="{{ request.query_params.get('return_to', '') }}">
     {% from "_macros.html" import decision_fields %}

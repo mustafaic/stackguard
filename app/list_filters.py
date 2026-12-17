@@ -24,17 +24,17 @@ genellemesi). Eski `?show=all` linkleri `view=all` sayilir."""
 
 from __future__ import annotations
 
-import datetime as dt
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import String, case, cast, func
+from sqlalchemy import String, case, cast, func, or_, true
 from sqlalchemy.orm import Session as DbSession
 
-from app.category_stats import OPEN_STATUSES, overdue_clause
+from app.category_stats import DISPLAY_TZ, OPEN_STATUSES, overdue_clause
 from app.i18n import N_
+from core.finding_dedupe import distinct_only, excluding_ids, panel_clusters, repeats, shared_id_rows
 from core.settings_store import SLA_DAYS_KEY, get_setting
-from core.sla import merged_sla_days
+from core.sla import local_date, merged_sla_days
 from core.view_policy import actionable_clause, risk_view_clause
 
 VIEWS = ("actionable", "risk", "all")
@@ -285,21 +285,30 @@ def _explicit_where(model: Any, state: FilterState) -> list:
 
 def apply_filters(db: DbSession, query: Any, model: Any, state: FilterState, *, count_views: bool = True) -> Any:
     """`query` (durum/sunucu/imaj kapsami ve KAYNAK secimi zaten uygulanmis) uzerine acik filtreleri ve
-    gorunumu uygular; her gorunum sekmesi icin (acik filtreler dahil) sayilari doldurur."""
+    gorunumu uygular; her gorunum sekmesi icin (acik filtreler dahil) sayilari doldurur. Ayni zafiyetin farkli
+    kimlikli kayitlari tek satirdir (core/finding_dedupe.py); Ozet sayilariyla ayni kural."""
     query = query.where(*_explicit_where(model, state)) if state.has_explicit else query
     if state.sla:
-        today = dt.datetime.now(dt.timezone.utc).date()
+        today = local_date(tz_name=DISPLAY_TZ)
         sla_days = merged_sla_days(get_setting(db, SLA_DAYS_KEY))
-        query = query.where(model.lifecycle_status.in_(OPEN_STATUSES), overdue_clause(model, sla_days, today))
+        late = overdue_clause(model, sla_days, today)
+        query = query.where(model.lifecycle_status.in_(OPEN_STATUSES))
+        # Keep every member of a group that has an overdue member: an on-time alias can link two overdue rows.
+        scoped = () if query.whereclause is None else (query.whereclause,)
+        group_ids = [f.id for group in panel_clusters(model, shared_id_rows(db, model, *scoped, late=late))
+                     if any(f.late for f in group) for f in group]
+        query = query.where(or_(late, model.id.in_(group_ids)))
+    clauses = {view: view_clause(model, view) for view in VIEWS}
+    clauses = {view: clause if clause is not None else true() for view, clause in clauses.items()}
     if not count_views:
-        clause = view_clause(model, state.view)
-        return query.where(clause) if clause is not None else query
+        query = query.where(clauses[state.view])
+        return query.where(distinct_only(db, model, query.whereclause))
+    where = () if query.whereclause is None else (query.whereclause,)
+    rows = shared_id_rows(db, model, *where, **clauses)
+    hidden = {view: [r.id for r in repeats(model, [r for r in rows if getattr(r, view)])] for view in VIEWS}
+    chosen = query.where(clauses[state.view], excluding_ids(model, hidden[state.view]))
     # Ayni kapsam ve arama kosullarini her sekme icin yeniden tarama.
-    counts = []
-    for view in VIEWS:
-        clause = view_clause(model, view)
-        counts.append(func.count().filter(clause) if clause is not None else func.count())
+    counts = [func.count().filter(clause) for clause in clauses.values()]
     row = db.execute(query.with_only_columns(*counts, maintain_column_froms=True).order_by(None)).one()
-    state.counts = dict(zip(VIEWS, row))
-    clause = view_clause(model, state.view)
-    return query.where(clause) if clause is not None else query
+    state.counts = {view: n - len(hidden[view]) for view, n in zip(VIEWS, row)}
+    return chosen

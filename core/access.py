@@ -288,6 +288,17 @@ class SourceOwner:
         return (self.full_name or "").strip() or self.username
 
 
+_OWNER_FIELDS = (User.id, User.username, User.full_name, User.email, User.is_active)
+
+
+def _direct_owners(session: Session, kind: str, keys: Iterable[str]) -> List[tuple[str, SourceOwner]]:
+    """[(kaynak anahtari, sorumlu)] -- panel listeleri ve gunluk ozet ayni atamayi okur."""
+    return [(key, SourceOwner(*fields)) for key, *fields in session.execute(
+        select(ResourceOwner.resource_key, *_OWNER_FIELDS).join(User, User.id == ResourceOwner.user_id)
+        .where(ResourceOwner.resource_type == kind, ResourceOwner.resource_key.in_(sorted(keys)))
+        .order_by(User.username)).all()]
+
+
 def source_owners(session: Session, kind: str, sources: Iterable[Any]) -> Dict[Any, List[SourceOwner]]:
     """{kaynak: [sorumlular]} -- `sources` ogelerinin kendi turundeki anahtari: repo = github_repo_id, host = hosts.id,
     imaj = DIGEST. Sorumlusu olmayan kaynak sozlukte YOKTUR. Imaj sorumlusu `scope_for_user` ile ayni kuraldir
@@ -297,31 +308,27 @@ def source_owners(session: Session, kind: str, sources: Iterable[Any]) -> Dict[A
         return {}
     out: Dict[Any, List[SourceOwner]] = {}
 
-    def add(source: Any, user: User) -> None:
-        owner = SourceOwner(user.id, user.username, user.full_name, user.email, bool(user.is_active))
+    def add(source: Any, owner: SourceOwner) -> None:
         bucket = out.setdefault(source, [])
         if owner not in bucket:
             bucket.append(owner)
 
     if kind in (KIND_REPO, KIND_HOST):
         by_key = {str(s): s for s in wanted}
-        rows = session.execute(
-            select(ResourceOwner.resource_key, User).join(User, User.id == ResourceOwner.user_id)
-            .where(ResourceOwner.resource_type == kind, ResourceOwner.resource_key.in_(sorted(by_key)))
-            .order_by(User.username)
-        ).all()
-        for key, user in rows:
-            add(by_key[key], user)
+        for key, owner in _direct_owners(session, kind, by_key):
+            add(by_key[key], owner)
         return out
     if kind != KIND_IMAGE:
         raise ValueError(kind)
-    users: Dict[int, User] = {}
+    users: Dict[int, SourceOwner] = {}
     keys: Dict[int, Dict[str, Set[str]]] = {}
-    for owned, user in session.execute(
-        select(ResourceOwner, User).join(User, User.id == ResourceOwner.user_id).order_by(User.username)
+    for kind, key, *fields in session.execute(
+        select(ResourceOwner.resource_type, ResourceOwner.resource_key, *_OWNER_FIELDS)
+        .join(User, User.id == ResourceOwner.user_id).order_by(User.username)
     ).all():
-        users[user.id] = user
-        keys.setdefault(user.id, {k: set() for k in KINDS})[owned.resource_type].add(owned.resource_key)
+        owner = SourceOwner(*fields)
+        users[owner.user_id] = owner
+        keys.setdefault(owner.user_id, {k: set() for k in KINDS})[kind].add(key)
     for user_id, owned_keys_ in keys.items():
         digests = image_digests_for(session, owned_keys_[KIND_IMAGE], _int_keys(owned_keys_[KIND_REPO]),
                                     _int_keys(owned_keys_[KIND_HOST]))
@@ -335,11 +342,8 @@ def owner_names_by_key(session: Session, kind: str, keys: Iterable[Any]) -> Dict
     if not wanted:
         return {}
     names: Dict[str, List[str]] = {}
-    rows = session.execute(select(ResourceOwner.resource_key, User.username).join(User, User.id == ResourceOwner.user_id)
-                           .where(ResourceOwner.resource_type == kind, ResourceOwner.resource_key.in_(wanted))
-                           .order_by(User.username))
-    for key, username in rows:
-        names.setdefault(key, []).append(username)
+    for key, owner in _direct_owners(session, kind, wanted):
+        names.setdefault(key, []).append(owner.username)
     return names
 
 

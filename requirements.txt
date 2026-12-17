@@ -20,3 +20,4 @@ Pillow==13.0.0
 pillow-heif==1.9.0
 # Gunluk ozetin Excel eki (core/digest_report.py). Saf Python; et-xmlfile disinda bagimliligi yok.
 openpyxl==3.1.5
+et-xmlfile==2.0.0

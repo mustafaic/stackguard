@@ -20,6 +20,7 @@ from app.scan_history import last_run, list_runs
 from core.access import AccessScope, FULL_ACCESS, scope_for_user
 from core.config import load_settings
 from core.eol import eol_status
+from core.finding_dedupe import distinct_only
 from core.models import Finding, Host, HostFinding, Image, ImageFinding, RepoImageRef, Repository, SecretFinding, User
 from core.settings_store import SLA_DAYS_KEY, get_setting
 from core.sla import merged_sla_days
@@ -50,14 +51,14 @@ def repo_summary(db: DbSession, sla_days: dict, scope: AccessScope = FULL_ACCESS
     # Rotate edilen secret de kapatilmis bulgudur (koddan silinmesi degil, yalniz admin onayiyla kapanir).
     secret_closed = closed_totals(db, SecretFinding, scope.clause(SecretFinding),
                                   status="ROTATED", closed_at=SecretFinding.rotated_at)
+    review = (Finding.verification_status == "NEEDS_REVIEW",
+              Finding.lifecycle_status.in_(("OPEN", "IN_PROGRESS", "REOPENED")), scope.clause(Finding))
     summary = {
         "active": db.execute(select(func.count()).select_from(Repository).where(
             Repository.is_active.is_(True), scope.clause(Repository))).scalar_one(),
         "secrets": secrets,
         "needs_review": db.execute(
-            select(func.count()).select_from(Finding).where(
-                Finding.verification_status == "NEEDS_REVIEW",
-                Finding.lifecycle_status.in_(("OPEN", "IN_PROGRESS", "REOPENED")), scope.clause(Finding))).scalar_one(),
+            select(func.count()).select_from(Finding).where(*review, distinct_only(db, Finding, *review))).scalar_one(),
         "findings": totals(db, Finding, sla_days, scope.clause(Finding)), "last_run": _last_run_info(db, "repo", scope),
     }
     return _with_closed(summary, {k: sca_closed[k] + secret_closed[k] for k in sca_closed}, open_extra=secrets)

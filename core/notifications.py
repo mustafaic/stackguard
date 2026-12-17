@@ -74,8 +74,8 @@ class SmtpSettings:
     def wants(self, event_type: str) -> bool:
         return self.events is None or bool(self.events.get(event_type, True))
 
-    def wants_fix(self, fix_status: Optional[str]) -> bool:
-        return wants_fix(self.scope, fix_status)
+    def wants_fix(self, fix_status: Optional[str], kev: bool = False) -> bool:
+        return wants_fix(self.scope, fix_status, kev)
 
 
 _ADDRESS_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@([A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*)$")
@@ -167,13 +167,14 @@ class TeamsSettings:
     events: Dict[str, bool]
     scope: str = "all"
 
-    def wants_fix(self, fix_status: Optional[str]) -> bool:
-        return wants_fix(self.scope, fix_status)
+    def wants_fix(self, fix_status: Optional[str], kev: bool = False) -> bool:
+        return wants_fix(self.scope, fix_status, kev)
 
 
-def wants_fix(scope: str, fix_status: Optional[str]) -> bool:
-    """"Yalniz yamasi yayimlanmislar" kapsaminda yamasiz bulgu bildirilmez (yama cikinca FIX_AVAILABLE ile gelir)."""
-    return scope != "patchable" or fix_status == PATCH_AVAILABLE
+def wants_fix(scope: str, fix_status: Optional[str], kev: bool = False) -> bool:
+    """"Yalniz yamasi yayimlanmislar" kapsaminda yamasiz bulgu bildirilmez (yama cikinca FIX_AVAILABLE ile gelir).
+    Aktif istismar edilen (KEV) bulgu yamasi olmasa da bildirilir."""
+    return scope != "patchable" or kev or fix_status == PATCH_AVAILABLE
 
 
 def should_notify_new_secret(is_baseline: bool) -> bool:
