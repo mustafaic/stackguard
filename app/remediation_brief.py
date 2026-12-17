@@ -36,9 +36,11 @@ from univers.versions import (
     RpmVersion, RubygemsVersion, SemverVersion,
 )
 
+from app.category_stats import DISPLAY_TZ
 from app.infra_queries import referenced_by_digest, running_by_digest
 from core.access import AccessScope, FULL_ACCESS, image_owner_name
 from core.branding import APP_NAME, FILE_PREFIX
+from core.finding_dedupe import distinct_only
 from core.finding_model import ECOSYSTEM_VERSION_CLASS
 from core.models import (
     EpssScore, Finding, Host, HostFinding, Image, ImageFinding, ImageInstance, KevEntry, Repository, ScanRun,
@@ -46,7 +48,7 @@ from core.models import (
 )
 from core.settings_store import SLA_DAYS_KEY, get_setting
 from core.scan_plan import host_interval, host_plan
-from core.sla import compute_due_date, merged_sla_days
+from core.sla import compute_due_date, local_date, merged_sla_days
 
 SOURCES = ("repo", "image", "host")
 OPEN_STATUSES = ("OPEN", "IN_PROGRESS", "REOPENED")
@@ -345,14 +347,15 @@ def _add(actions: Dict[Tuple, Action], key: Tuple, finding: Any, *, source: str,
     epss = float(finding.epss_score) if finding.epss_score is not None else None
     if epss is not None and (action.max_epss is None or epss > action.max_epss):
         action.max_epss = epss
-    due = compute_due_date(kev=bool(finding.kev), cvss_score=cvss, first_seen_at=finding.first_seen_at, sla_days=sla_days)
+    due = compute_due_date(kev=bool(finding.kev), cvss_score=cvss, first_seen_at=finding.first_seen_at, sla_days=sla_days,
+                           tz_name=DISPLAY_TZ)
     if action.due is None or due < action.due:
         action.due = due
 
 
-def _open(model: Any, scope: AccessScope, *where: Any):
-    return (select(model).where(scope.clause(model), model.lifecycle_status.in_(OPEN_STATUSES), *where)
-            .order_by(model.id).limit(ROW_LIMIT))
+def _open(db: Session, model: Any, scope: AccessScope, *where: Any):
+    clauses = (scope.clause(model), model.lifecycle_status.in_(OPEN_STATUSES), *where)
+    return select(model).where(*clauses, distinct_only(db, model, *clauses)).order_by(model.id).limit(ROW_LIMIT)
 
 
 # ---- veri toplama ----------------------------------------------------------------------------------------------
@@ -396,7 +399,7 @@ def collect(db: Session, source: str, scope: AccessScope = FULL_ACCESS, *, repo_
     actions: Dict[Tuple, Action] = {}
     if source == "repo":
         where = [Finding.repo_id == repo_id] if repo_id is not None else []
-        findings = db.execute(_open(Finding, scope, *where)).scalars().all()
+        findings = db.execute(_open(db, Finding, scope, *where)).scalars().all()
         for f in findings:
             _add(actions, (f.repo_id, f.lockfile_path, f.ecosystem, f.package_name, f.version), f,
                  source=source, asset_key=f.repo_id, location=f.lockfile_path, sla_days=sla_days)
@@ -420,7 +423,7 @@ def collect(db: Session, source: str, scope: AccessScope = FULL_ACCESS, *, repo_
                     brief.stale_assets.append(("repo", rid, "başarılı bir kilit dosyası taraması kaydı yok"))
     elif source == "image":
         where = [ImageFinding.image_digest == digest] if digest else []
-        findings = db.execute(_open(ImageFinding, scope, *where)).scalars().all()
+        findings = db.execute(_open(db, ImageFinding, scope, *where)).scalars().all()
         for f in findings:
             _add(actions, (f.image_digest, f.pkg_type, f.package_name, f.version), f,
                  source=source, asset_key=f.image_digest, location=f.pkg_type, sla_days=sla_days)
@@ -449,7 +452,7 @@ def collect(db: Session, source: str, scope: AccessScope = FULL_ACCESS, *, repo_
             }
     elif source == "host":
         where = [HostFinding.host_id == host_id] if host_id is not None else []
-        findings = db.execute(_open(HostFinding, scope, *where)).scalars().all()
+        findings = db.execute(_open(db, HostFinding, scope, *where)).scalars().all()
         for f in findings:
             _add(actions, (f.host_id, f.source_package or f.package_name, f.version), f,
                  source=source, asset_key=f.host_id, location=f.source_package or f.package_name, sla_days=sla_days)
@@ -479,7 +482,7 @@ def collect(db: Session, source: str, scope: AccessScope = FULL_ACCESS, *, repo_
     brief.truncated = len(findings) >= ROW_LIMIT
     brief.kev_synced_at = db.execute(select(func.max(KevEntry.synced_at))).scalar()
     brief.epss_as_of = db.execute(select(func.max(EpssScore.as_of_date))).scalar()
-    today = now.date()
+    today = local_date(now, DISPLAY_TZ)
     brief.actions = sorted(actions.values(), key=lambda a: (a.sort_key(today), str(a.asset_key), a.location, a.package))
     _link_counterparts(brief.actions)
     return brief
@@ -785,7 +788,7 @@ def _verification(source: str) -> str:
 def render(brief: Brief, *, scope_label: str, mask: bool, generated_by: str,
            now: Optional[dt.datetime] = None) -> str:
     now = now or dt.datetime.now(dt.timezone.utc)
-    today = now.date()
+    today = local_date(now, DISPLAY_TZ)
     namer = Namer(mask)
     fixable = [a for a in brief.actions if a.fixable]
     no_fix = [a for a in brief.actions if not a.fixable]

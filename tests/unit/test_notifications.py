@@ -59,6 +59,143 @@ def test_no_severity_data_does_not_notify():
     assert should_notify_critical_sca(kev=False, cvss_score=None, is_baseline=False) is False
 
 
+def test_infra_kev_flag_reaches_both_patch_only_channels(monkeypatch):
+    import datetime as dt
+
+    from core import infra_notifications as infra
+    from core.models import HostFinding, ImageFinding
+    from core.notifications import TeamsSettings
+
+    host = HostFinding(id=1, host_id=1, canonical_vulnerability_id="CVE-2099-9001", source_package="sample-host",
+                       version="1", kev=True, fix_status="FIX_UNKNOWN")
+    image = ImageFinding(id=2, image_digest="sha256:example", canonical_vulnerability_id="CVE-2099-9002",
+                         package_name="sample-image", version="1", kev=True, fix_status="NO_FIX_YET")
+    ordinary = ImageFinding(id=3, image_digest="sha256:example", canonical_vulnerability_id="CVE-2099-9003",
+                            package_name="other", version="1", kev=False, fix_status="NO_FIX_YET")
+    rows = {HostFinding: [(host, True)], ImageFinding: [(image, True), (ordinary, False)]}
+    monkeypatch.setattr(infra, "_critical_rows", lambda session, model, events, since, cutoff: rows[model])
+    monkeypatch.setattr(infra, "kev_alert_cutoff", lambda _: dt.datetime(2025, 12, 31, tzinfo=dt.timezone.utc))
+    items = infra.critical_items(MagicMock(), dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc))
+    smtp = SmtpSettings("smtp.example.test", 25, False, "scanner@example.test", scope="patchable")
+    teams = TeamsSettings("https://teams.example.test/hook", {}, scope="patchable")
+    for channel in (smtp, teams):
+        assert [item.key for item in infra._for_channel(items, channel)] == ["infra:host:1", "infra:image:2"]
+
+
+def test_patch_only_image_alert_shows_deployments_only_with_host_access(monkeypatch):
+    import datetime as dt
+
+    from core import infra_notifications as infra
+    from core.access import AccessScope, Audience, OwnerRecipient
+    from core.models import ImageFinding
+
+    digest = "sha256:example"
+    image = ImageFinding(id=2, image_digest=digest, canonical_vulnerability_id="CVE-2099-9002",
+                         package_name="example-image", version="1", kev=True, fix_status="NO_FIX_YET")
+    monkeypatch.setattr(infra, "_critical_rows", lambda session, model, events, since, cutoff:
+                        [(image, True)] if model is ImageFinding else [])
+    monkeypatch.setattr(infra, "kev_alert_cutoff", lambda _: dt.datetime(2025, 12, 31, tzinfo=dt.timezone.utc))
+    session = MagicMock()
+
+    def execute(statement):
+        values = {"platform_digest": digest, "host_id": 40, "hostname": "private-host", "container_name": "private-container"}
+        result = MagicMock()
+        result.all.return_value = [tuple(values[column.key] for column in statement.selected_columns)]
+        return result
+
+    session.execute.side_effect = execute
+    monkeypatch.setattr(infra, "_claim", lambda session, event, items, channel, recipient, subject: items)
+    sent = {}
+    monkeypatch.setattr(infra, "send_email", lambda smtp, to, subject, body, html: sent.update({to: (body, html)}))
+    recipients = Audience(["general@example.test"], [
+        OwnerRecipient(1, "image", "image@example.test", AccessScope(False, image_digests=frozenset({digest}))),
+        OwnerRecipient(2, "host", "host@example.test", AccessScope(False, host_ids=frozenset({40}),
+                                                                  image_digests=frozenset({digest}))),
+    ])
+    now = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+    smtp = SmtpSettings("smtp.example.test", 25, False, "scanner@example.test", scope="patchable")
+    infra.send_batch(session, infra.EVENT_CRITICAL_INFRA_FINDING, infra.critical_items(session, now), smtp, recipients, None)
+    assert set(sent) == {"general@example.test", "image@example.test", "host@example.test"}
+    for part in sent["image@example.test"]:
+        assert "CVE-2099-9002" in part and "private-host" not in part and "private-container" not in part
+    for recipient in ("general@example.test", "host@example.test"):
+        assert all("private-host/private-container" in part for part in sent[recipient])
+
+
+def test_digest_uses_earliest_real_alias_deadline():
+    import datetime as dt
+
+    from core.digest import dedupe_items
+    from core.models import Finding
+    from core.sla import DEFAULT_SLA_DAYS
+
+    now = dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc)
+    common = dict(repo_id=1, lockfile_path="sample.lock", ecosystem="npm", package_name="sample", version="1",
+                  purl="pkg:npm/sample@1", kev=False, fix_status="FIX_UNKNOWN", aliases=["CVE-2099-1234"])
+    older = Finding(id=1, canonical_vulnerability_id="GHSA-example-a", severity_cvss_score=7.0,
+                    first_seen_at=now - dt.timedelta(days=6), **common)
+    newer = Finding(id=2, canonical_vulnerability_id="GHSA-example-b", severity_cvss_score=9.2, first_seen_at=now, **common)
+    only, = dedupe_items("repos", [older, newer], now - dt.timedelta(days=1), set(), dict(DEFAULT_SLA_DAYS), now.date())
+    assert only.due == dt.date(2026, 12, 19) and only.days_left == 3 and not only.overdue
+
+
+def test_digest_patch_scope_partitions_shared_finding_clusters():
+    import datetime as dt
+
+    from core.digest import category_items
+    from core.models import Finding
+    from core.sla import DEFAULT_SLA_DAYS
+
+    now = dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc)
+    common = dict(repo_id=1, lockfile_path="sample.lock", ecosystem="npm", package_name="sample", version="1",
+                  purl="pkg:npm/sample@1", kev=False, severity_cvss_score=8.2)
+    a, b = "CVE-2099-1234", "CVE-2099-1235"
+    rows = [Finding(id=1, canonical_vulnerability_id=a, aliases=[], fix_status="PATCH_AVAILABLE", first_seen_at=now, **common),
+            Finding(id=2, canonical_vulnerability_id=b, aliases=[], fix_status="PATCH_AVAILABLE", first_seen_at=now, **common),
+            Finding(id=3, canonical_vulnerability_id="GHSA-multi", aliases=[a, b], fix_status="FIX_UNKNOWN",
+                    first_seen_at=now, **common),
+            Finding(id=4, canonical_vulnerability_id="GHSA-one", aliases=[a], fix_status="FIX_UNKNOWN",
+                    first_seen_at=now - dt.timedelta(days=10), **common)]
+
+    def items_for(patchable):
+        session = MagicMock()
+        opened = MagicMock()
+        opened.scalars.return_value.all.return_value = rows
+        session.execute.side_effect = [opened, MagicMock(), MagicMock(), MagicMock()]
+        return category_items(session, "repos", now - dt.timedelta(days=1), patchable,
+                              sla_days=dict(DEFAULT_SLA_DAYS), today=now.date())
+
+    every, patched = items_for(False), items_for(True)
+    assert len(every["open"]) == len(patched["open"]) + len(patched["hidden"]) == 3
+    assert len(patched["open"]) == 2 and patched["hidden"][0].ids[0] == "GHSA-multi"
+    assert {item.ids[0]: item.days_left for item in patched["open"]} == {a: 4, b: 14}
+
+
+@pytest.mark.parametrize("channel", ["infra", "repo"])
+def test_instant_alert_queries_consume_only_post_rollout_kev_events(monkeypatch, channel):
+    import datetime as dt
+
+    from core import infra_notifications as infra
+    from core.models import HostFinding, HostFindingEvent
+
+    now = dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc)
+    cutoff = now - dt.timedelta(hours=1)
+    monkeypatch.setattr(infra, "notification_rules", lambda _: {"critical_min_cvss": 9.0, "kev_always": True})
+    monkeypatch.setattr(infra, "kev_alert_cutoff", lambda _: cutoff, raising=False)
+    session = MagicMock()
+    session.execute.return_value.all.return_value = []
+    smtp = SmtpSettings("smtp.example.test", 25, False, "scanner@example.test", scope="patchable")
+
+    if channel == "infra":
+        infra._critical_rows(session, HostFinding, HostFindingEvent, now - dt.timedelta(hours=48))
+    else:
+        infra.notify_sca_fix_published(session, smtp, ["one@example.test"], None, now=now)
+    query = session.execute.call_args.args[0].compile()
+    assert any(value == "KEV_ADDED" or isinstance(value, list) and "KEV_ADDED" in value for value in query.params.values())
+    cutoff_params = [name for name, value in query.params.items() if name.startswith("created_at_") and value == cutoff]
+    assert cutoff_params and any(f"created_at >= :{name}" in str(query) for name in cutoff_params)
+
+
 def test_send_email_uses_starttls_and_login_when_credentials_present():
     # NOT: parola degerleri her testte benzersiz/uzun secilir -- register_secret
     # SURECIN TAMAMI icin GLOBAL bir maskeleme listesi tutar (core/logging_setup.py),
@@ -319,7 +456,7 @@ def test_daily_digest_is_one_simple_message_with_counts_period_and_scanned_sourc
     assert result["teams"].splitlines() == [
         "Rapor zamanı: 01.01.2026 09:00 (Türkiye saati)",
         "Kapsanan dönem: 31.12.2025 09:00 – 01.01.2026 09:00",
-        "Kapsam: CVSS 7 ve üzeri, yaması yayımlanmış açıklar.",
+        "Kapsam: CVSS 7 ve üzeri, yaması yayımlanmış ya da KEV açıklar.",
         "", "DİKKAT GEREKTİRENLER",
         "  Hedef kapanma süresini aşan açık yok.",
         "  Kritik açık (CVSS 9+ ya da aktif istismar edilen): 0",
@@ -339,7 +476,7 @@ def test_digest_email_lists_critical_findings_then_every_scanned_source_per_cate
     Repolar / Sunucular / Docker basliklarinda taranan HER kaynak bir satir (hala acik / yeni / kapanan) -> panel."""
     import datetime as dt
 
-    from core.digest import CRITICAL_LIST_MAX, DigestItem, _high_counts, build_digest
+    from core.digest import DigestItem, _high_counts, build_digest
 
     now = dt.datetime(2026, 1, 10, 6, 0, tzinfo=dt.timezone.utc)
 
@@ -367,17 +504,19 @@ def test_digest_email_lists_critical_findings_then_every_scanned_source_per_cate
     assert result["body"].splitlines() == [
         "StackGuard · Günlük güvenlik özeti",
         "10.01.2026 09:00 (Türkiye saati) · son 24 saat",
-        "Kapsam: CVSS 7 ve üzeri, yaması yayımlanmış açıklar",
+        "Kapsam: CVSS 7 ve üzeri, yaması yayımlanmış ya da KEV açıklar",
         "", "DURUM",
         "2 açık (1 kritik) hedef kapanma süresini geçti; en uzun gecikme 12 gün.",
         "2 açığın süresi 2 gün içinde doluyor.",
         "Açıkların hepsinin yaması var.",
         "Açık: 5 · Yeni: 1 · Kapanan: 1",
         "", "ACİL KAPATILMASI GEREKENLER",
-        "CVE-2026-1 · acme/pay · CVSS 9.8, aktif istismar · 5 gün gecikti · yama var",
-        "CVE-2026-4 · db-01 · CVSS 8.8 · 12 gün gecikti · yama var",
-        "CVE-2026-3 · db-01 · CVSS 9.1 · 2 gün kaldı · yama var",
-        "CVE-2026-2 · acme/web · CVSS 7.2 · 1 gün kaldı · yama var",
+        "CVE-2026-1 · acme/pay · CVSS 9.8, aktif istismar · yama: Var · 5 gün gecikti",
+        "CVE-2026-4 · db-01 · CVSS 8.8 · yama: Var · 12 gün gecikti",
+        "CVE-2026-3 · db-01 · CVSS 9.1 · yama: Var · 2 gün kaldı",
+        "CVE-2026-2 · acme/web · CVSS 7.2 · yama: Var · 1 gün kaldı",
+        "", "DİĞER AÇIKLAR",
+        "GHSA-y · acme/pay · CVSS 7.5 · yama: Var · 9 gün kaldı",
         "", "REPOLAR · 2/3 kontrol edildi · son tarama 10.01.2026 09:00",
         "acme/pay: açık 2 (1 gecikmiş), yeni 1, kapanan 0",
         "acme/web: açık 1, yeni 0, kapanan 1",
@@ -393,23 +532,18 @@ def test_digest_email_lists_critical_findings_then_every_scanned_source_per_cate
     assert 'href="https://secscan.corp.example/"' in page and "Panelde aç" in page
     assert page.index("Acil kapatılması gerekenler") < page.index("Repolar") < page.index("Sunucular") < page.index(
         "Docker imajları")
-    assert "5 gün gecikti" in page and "aktif istismar" in page and "GHSA-y" not in page
+    assert "5 gün gecikti" in page and "aktif istismar" in page
+    assert page.index("Acil kapatılması") < page.index("Diğer açıklar") < page.index("GHSA-y")
     from tests.unit.test_email_html import assert_outlook_safe  # Word motoru (masaustu Outlook) kurallari
 
     assert_outlook_safe(page)
-    assert "GHSA-y" not in result["body"], "suresi icindeki yuksek (kritik olmayan) acik listede yok: Excel'de"
     assert "acme/pay" not in result["teams"] and "CVE-" not in result["teams"], "Teams metni isim icermez"
 
-    many = {"open": [item(1, [f"CVE-2026-{n}"], 9.0, -1) for n in range(CRITICAL_LIST_MAX + 5)], "closed": [], "stale": []}
-    counts.update(repos=_high_counts(many), items={"repos": many})
     body = build_digest(counts)["body"]
-    assert "… ve 5 açık daha (tamamı ekte ve panelde)." in body
     assert "Panel linki ayarlanmadı (panel → Bildirim ayarları → Panel adresi)." in body
 
 
-def test_digest_email_shows_one_line_for_one_cve_in_several_packages_of_the_same_source():
-    """Lab verisi (2026-12-09): nginx imajinda CVE-2024-37371 krb5'in 4 kutuphanesinde -> listede 4 ayni satir
-    yerine tek satir + paket sayisi. Sayilar paket basina kalir (panel / Excel ile ayni)."""
+def test_digest_email_joins_equal_packages_with_the_same_cve_and_counts_each():
     import datetime as dt
 
     from core.digest import DigestItem, _high_counts, build_digest
@@ -424,7 +558,7 @@ def test_digest_email_shows_one_line_for_one_cve_in_several_packages_of_the_same
               "since": now - dt.timedelta(hours=24), "scope": "all"}
     lines = build_digest(counts)["body"].splitlines()
     assert [line for line in lines if "CVE-2024-37371" in line] == [
-        "CVE-2024-37371 · nginx:1.24 (abc) (4 paket) · CVSS 9.1 · 4 gün gecikti · yama var"]
+        "CVE-2024-37371 · nginx:1.24 (abc) (4 paket) · CVSS 9.1 · yama: Var · 4 gün gecikti"]
     assert counts["images"]["overdue"] == 4
 
 
@@ -547,6 +681,9 @@ def test_patchable_scope_filters_only_findings_without_a_patch():
     assert not wants_fix("patchable", "NO_FIX_YET") and not wants_fix("patchable", None)
     smtp = SmtpSettings(host="h", port=25, use_tls=False, from_address="a@b", scope="patchable")
     assert not smtp.wants_fix("FIX_UNKNOWN")
+    # Aktif istismar edilen bulgu yamasi bilinmese de iki kanaldan da gecer.
+    assert wants_fix("patchable", None, kev=True) and smtp.wants_fix("NO_FIX_YET", kev=True)
+    assert TeamsSettings(webhook_url="u", events={}, scope="patchable").wants_fix("FIX_UNKNOWN", kev=True)
     assert TeamsSettings(webhook_url="u", events={}).wants_fix("NO_FIX_YET")
 
 
@@ -568,16 +705,45 @@ def test_digest_email_says_which_findings_have_a_patch():
 
     mixed = mail(("CVE-2026-1", "PATCH_AVAILABLE"), ("CVE-2026-2", "NO_FIX_YET"), ("CVE-2026-3", "WONT_FIX"),
                  ("CVE-2026-4", "FIX_UNKNOWN"), ("CVE-2026-5", "NO_FIX_YET"), ("CVE-2026-5", "PATCH_AVAILABLE"))
-    ends = {line.split(" ")[0]: line.rsplit(" · ", 1)[1] for line in mixed["body"].splitlines() if line.startswith("CVE-")}
-    assert ends == {"CVE-2026-1": "yama var", "CVE-2026-2": "henüz yama yok", "CVE-2026-3": "düzeltilmeyecek",
-                    "CVE-2026-4": "yama bilgisi yok", "CVE-2026-5": "yama var (1/2 paket)"}
-    assert all(f">{text}</span>" in mixed["html"] for text in ends.values())
+    words = [(line.split(" · ")[0], line.split(" · ")[3]) for line in mixed["body"].splitlines() if line.startswith("CVE-")]
+    assert sorted(words) == [("CVE-2026-1", "yama: Var"), ("CVE-2026-2", "yama: Yok"), ("CVE-2026-3", "yama: Yok"),
+                             ("CVE-2026-4", "yama: Belirsiz"), ("CVE-2026-5", "yama: Var"), ("CVE-2026-5", "yama: Yok")]
     assert "2 açığın yaması var, 4 açık için bilinen yama yok." in mixed["body"] and "2 açığın yaması var" in mixed["html"]
     assert "Açıkların hiçbiri için bilinen yama yok." in mail(("CVE-2026-2", "NO_FIX_YET"))["body"]
     blocked = mail(("CVE-2026-6", "CONSTRAINT_BLOCKED"), ("CVE-2026-7", "WORKAROUND"))["body"]
-    assert "sürüm kısıtı engelliyor" in blocked and "geçici önlem var" in blocked
+    assert blocked.count("yama: Yok") == 1 and blocked.count("yama: Var") == 1
     assert "1 açığın yaması var, 1 açık için bilinen yama yok." in blocked
     assert "yaması var" not in mail()["body"], "acik yoksa yama cumlesi de yok"
+
+
+def test_patch_blocked_by_a_version_constraint_is_var_in_rows_summary_and_alerts():
+    """A published patch is never "Yok": the rows of both tables, the summary line and the alerts agree."""
+    import datetime as dt
+
+    from core.digest import DigestItem, _high_counts, build_digest
+    from core.infra_notifications import _severity, sca_email_html, sca_email_text
+    from core.models import Finding
+
+    now = dt.datetime(2026, 1, 10, 6, 0, tzinfo=dt.timezone.utc)
+    items = [DigestItem(source=1, ids=[f"CVE-2026-{n}"], package="p", version="1", where="-", fix_status=fix, fix_version=None,
+                        cvss=8.1, kev=False, first_seen=now, days_left=days)
+             for n, (fix, days) in enumerate((("CONSTRAINT_BLOCKED", 1), ("CONSTRAINT_BLOCKED", 9), ("NO_FIX_YET", 9)))]
+    repos = {"open": items, "closed": [], "stale": []}
+    mail = build_digest({"repos": _high_counts(repos), "images": None, "servers": None, "items": {"repos": repos},
+                         "names": {"repos": {1: "acme/pay"}}, "not_scanned": {}, "now": now,
+                         "since": now - dt.timedelta(hours=24), "scope": "all"})
+    assert "DİĞER AÇIKLAR" in mail["body"], "one blocked item in each table"
+    assert mail["body"].count("yama: Var") == 2 and mail["body"].count("yama: Yok") == 1
+    assert mail["html"].count(">Var</b>") == 2 and mail["html"].count(">Yok</b>") == 1
+    for part in ("body", "html"):
+        assert "2 açığın yaması var, 1 açık için bilinen yama yok." in mail[part]
+
+    finding = Finding(id=7, repo_id=1, lockfile_path="package-lock.json", ecosystem="npm", purl="pkg:npm/x@1", package_name="x",
+                      version="1", canonical_vulnerability_id="CVE-2026-9", aliases=[], severity_cvss_score=9.8, kev=False,
+                      fix_status="CONSTRAINT_BLOCKED", first_seen_at=now)
+    assert "Yama: Var" in sca_email_text(finding, "acme/pay", None)[1]
+    assert ">Var</b>" in sca_email_html(finding, "acme/pay", None)
+    assert _severity(finding).endswith("yama: Var")
 
 
 def test_overdue_card_is_red_above_zero_and_neutral_at_zero():
@@ -600,3 +766,11 @@ def test_overdue_card_is_red_above_zero_and_neutral_at_zero():
     assert card(2, "Süresi geçmiş") == (c["red_bg"], c["red"])
     assert card(0, "Süresi geçmiş") == (c["head"], c["text"]) == card(0, "Yeni")
     assert card(2, "Kapanan") == card(0, "Kapanan") == (c["green_bg"], c["green"])
+
+
+def test_a_package_name_cut_for_length_ends_with_an_ellipsis_and_stays_within_the_limit():
+    from core.digest import plain
+
+    cut = plain("x" * 200, 80)
+    assert len(cut) == 80 and cut.endswith("…")
+    assert plain("short", 80) == "short" and plain(None) == "-"

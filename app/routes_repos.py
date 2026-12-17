@@ -40,6 +40,7 @@ from app.time_display import utc_hour_to_local
 from core.backup_crypto import encrypt_bytes, load_fernet_key
 from core.access import KIND_REPO, owner_names_by_key, scope_for_user
 from core.config import load_settings
+from core.finding_dedupe import grouped_counts
 from core.github_connections import STATE_NOT_FOUND, STATE_VISIBLE, connection_busy, expires_soon
 from core.image_usage import repo_digest_expr
 from core.models import (
@@ -107,12 +108,9 @@ def _trigger_status_by_repo(db: DbSession, repo_ids: list[int]) -> dict[int, dic
         entry["last_run"] = run
         trig_at = entry.get("last_trigger_at")
         entry["rescanned"] = bool(trig_at and run.started_at and run.started_at >= trig_at)
-    for repo_id, count in db.execute(
-        select(Finding.repo_id, func.count()).where(
-            Finding.repo_id.in_(repo_ids), Finding.lifecycle_status.in_(_OPEN))
-        .group_by(Finding.repo_id)
-    ).all():
-        status.setdefault(repo_id, {})["open_findings"] = count
+    for repo_id, count in grouped_counts(db, Finding, Finding.repo_id, {"open": None}, Finding.repo_id.in_(repo_ids),
+                                         Finding.lifecycle_status.in_(_OPEN)).items():
+        status.setdefault(repo_id, {})["open_findings"] = count["open"]
     return status
 
 

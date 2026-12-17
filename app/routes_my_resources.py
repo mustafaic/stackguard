@@ -22,6 +22,7 @@ from starlette.requests import Request
 from app.deps import get_db, render_page, require_user
 from app.finding_sources import image_names_in_scope
 from core.access import FULL_ACCESS, KIND_HOST, KIND_IMAGE, KIND_REPO, AccessScope, image_digests_for, owned_keys
+from core.finding_dedupe import grouped_counts
 from core.models import Finding, Host, HostFinding, ImageFinding, Repository, SecretFinding, User
 
 router = APIRouter()
@@ -33,24 +34,15 @@ _EMPTY = {"open": 0, "critical": 0, "high": 0, "kev": 0, "patch": 0}
 def _open_counts(db: DbSession, model: Any, key_col: Any, keys: Optional[Iterable[Any]]) -> Dict[Any, Dict[str, int]]:
     """Kaynak anahtari -> acik bulgu sayilari. `keys` None ise tum kaynaklar."""
     score = model.severity_cvss_score
-    stmt = select(
-        key_col,
-        func.count(),
-        func.sum(case((score >= 9.0, 1), else_=0)),
-        func.sum(case(((score >= 7.0) & (score < 9.0), 1), else_=0)),
-        func.sum(case((model.kev.is_(True), 1), else_=0)),
-        func.sum(case((model.fix_status == "PATCH_AVAILABLE", 1), else_=0)),
-    ).where(model.lifecycle_status.in_(OPEN_STATUSES)).group_by(key_col)
+    where = [model.lifecycle_status.in_(OPEN_STATUSES)]
     if keys is not None:
         keys = list(keys)
         if not keys:
             return {}
-        stmt = stmt.where(key_col.in_(keys))
-    return {
-        key: {"open": int(total or 0), "critical": int(crit or 0), "high": int(high or 0), "kev": int(kev or 0),
-              "patch": int(patch or 0)}
-        for key, total, crit, high, kev, patch in db.execute(stmt).all()
-    }
+        where.append(key_col.in_(keys))
+    return grouped_counts(db, model, key_col, {
+        "open": None, "critical": score >= 9.0, "high": (score >= 7.0) & (score < 9.0), "kev": model.kev.is_(True),
+        "patch": model.fix_status == "PATCH_AVAILABLE"}, *where)
 
 
 def _int_keys(keys: Iterable[str]) -> List[int]:

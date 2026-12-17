@@ -24,6 +24,9 @@ venv/
 # Tool outputs (may contain company data)
 /docs/INVENTORY_REPORT.md
 /graphify-out/
+/mailler/
+/output/
+Ekran*.png
 inventory.csv
 inventory_summary.json
 *.inventory.json

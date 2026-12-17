@@ -17,6 +17,7 @@ from core.image_usage import digests_in_use_query, repo_digest_expr
 from core.scan_plan import host_interval, host_plan
 from core.rhel_gate import rhel_blocked, rhel_unverified
 from core.models import Host, HostFinding, HostScan, Image, ImageFinding, ImageInstance, RepoImageRef, SystemHeartbeat
+from core.finding_dedupe import grouped_counts
 from core.view_policy import actionable_clause
 
 DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
@@ -143,14 +144,10 @@ def open_counts_by_digest(db: DbSession, digests: Optional[List[str]] = None) ->
         if not digests:
             return {}
         where.append(ImageFinding.image_digest.in_(digests))
-    rows = db.execute(
-        select(
-            ImageFinding.image_digest, func.count(), func.count().filter(ImageFinding.fix_status == "PATCH_AVAILABLE"),
-            func.count().filter(ImageFinding.fix_status.in_(["NO_FIX_YET", "WONT_FIX", "FIX_UNKNOWN"])),
-            func.count().filter(ImageFinding.kev.is_(True)), func.count().filter(actionable_clause(ImageFinding)),
-        ).where(*where).group_by(ImageFinding.image_digest)
-    ).all()
-    return {d: {"open": o, "patch": p, "no_fix": n, "kev": k, "actionable": a} for d, o, p, n, k, a in rows}
+    return grouped_counts(db, ImageFinding, ImageFinding.image_digest, {
+        "open": None, "patch": ImageFinding.fix_status == "PATCH_AVAILABLE",
+        "no_fix": ImageFinding.fix_status.in_(["NO_FIX_YET", "WONT_FIX", "FIX_UNKNOWN"]),
+        "kev": ImageFinding.kev.is_(True), "actionable": actionable_clause(ImageFinding)}, *where)
 
 
 def images_in_use(scope: AccessScope):

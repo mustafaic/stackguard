@@ -31,7 +31,8 @@ from app.infra_queries import container_assessments, open_counts_by_digest
 from core.access import KIND_HOST, owner_names_by_key, scope_for_user
 from core.config import load_settings
 from core.eol import eol_status
-from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
+from app.finding_status import change_finding_status
+from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError
 from core.host_collector import CURRENT_COLLECTOR_VERSION
 from core.host_schedule import limit_remaining
 from core.scan_plan import host_plan
@@ -43,6 +44,7 @@ from core.models import (
 )
 from core.settings_store import DEFAULT_HOST_SCHEDULE, HOST_KILL_SWITCH_KEY, HOST_SCHEDULE_KEY, get_setting, set_setting
 from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
+from core.finding_dedupe import grouped_counts
 from core.view_policy import actionable_clause
 
 LOG = logging.getLogger(__name__)
@@ -95,13 +97,10 @@ def servers(request: Request, db: DbSession = Depends(get_db), user: User = Depe
         query = query.where(Host.enabled.is_(True), Host.last_success_scan_at.is_(None))
     page = Page.from_params(request.query_params, "host_page", db.scalar(select(func.count()).select_from(query.subquery())))
     hosts = db.scalars(page.apply(query.order_by(Host.environment.desc(), Host.hostname, Host.id))).all()
-    counts: Dict[int, Dict[str, int]] = {}
-    for hid, total, patch, kev, actionable in db.execute(
-        select(HostFinding.host_id, func.count(), func.count().filter(HostFinding.fix_status == "PATCH_AVAILABLE"),
-               func.count().filter(HostFinding.kev.is_(True)), func.count().filter(actionable_clause(HostFinding)))
-        .where(HostFinding.lifecycle_status.in_(OPEN), scope.clause(HostFinding)).group_by(HostFinding.host_id)
-    ).all():
-        counts[hid] = {"open": total, "patch": patch, "kev": kev, "actionable": actionable}
+    counts = grouped_counts(db, HostFinding, HostFinding.host_id, {
+        "open": None, "patch": HostFinding.fix_status == "PATCH_AVAILABLE", "kev": HostFinding.kev.is_(True),
+        "actionable": actionable_clause(HostFinding)},
+        HostFinding.lifecycle_status.in_(OPEN), HostFinding.host_id.in_([h.id for h in hosts]), scope.clause(HostFinding))
     return render_page(
         request, "infra_servers.html",
         {"flash_error": _("Tarama sürüyor. Silmek için taramanın bitmesini bekleyin.")
@@ -260,7 +259,8 @@ def server_detail(
     page = clamp_page(page, FINDINGS_PAGE_SIZE, total)
     sort, dir, order_expr = resolve_sort(_DETAIL_SORT_COLUMNS, sort, dir)
     order_by = (order_expr, HostFinding.id) if order_expr is not None else (
-        HostFinding.kev.desc(), HostFinding.severity_cvss_score.desc().nullslast(), HostFinding.canonical_vulnerability_id)
+        HostFinding.kev.desc(), HostFinding.severity_cvss_score.desc().nullslast(), HostFinding.canonical_vulnerability_id,
+        HostFinding.id)
     findings = db.execute(
         base.order_by(*order_by).offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
     ).scalars().all()
@@ -460,13 +460,9 @@ def update_host_finding_status(
     user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
     return_to: str = Form(""),
 ):
-    finding = db.get(HostFinding, finding_id, with_for_update=True)
-    if finding is None:
-        raise HTTPException(status_code=404, detail="bulgu bulunamadi")
-    if new_status == finding.lifecycle_status:
-        return RedirectResponse(status_redirect(f"/infra/host-findings/{finding_id}", return_to), status_code=303)
     try:
-        old, new, cleaned = apply_manual_status(db, finding, HostFindingEvent, new_status, user.username, reason)
+        found = change_finding_status(db, HostFinding, HostFindingEvent, "host_finding", finding_id,
+                                      new_status, reason, user)
     except StatusError as exc:
         if new_status in MANUAL_ALLOWED_STATUSES and "text/html" in request.headers.get("accept", ""):
             request.state.decision = {"status": new_status}
@@ -475,8 +471,8 @@ def update_host_finding_status(
             response.status_code = 400
             return response
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    record_audit(db, user, "finding_status_changed", "host_finding", str(finding.id),
-                 {"from": old, "to": new, "reason": cleaned})
+    if not found:
+        raise HTTPException(status_code=404, detail="bulgu bulunamadi")
     return RedirectResponse(status_redirect(f"/infra/host-findings/{finding_id}", return_to), status_code=303)
 
 

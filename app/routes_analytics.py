@@ -30,6 +30,7 @@ from core.config import load_settings
 from core.eol import eol_status
 from core.models import Finding, Host, HostFinding, Image, ImageFinding, SecretFinding, User
 from core.settings_store import SLA_DAYS_KEY, get_setting
+from core.finding_dedupe import distinct_only, grouped_counts
 from core.sla import merged_sla_days
 
 router = APIRouter()
@@ -57,10 +58,9 @@ def repo_analytics(request: Request, db: DbSession = Depends(get_db), user: User
     open_secrets = db.execute(
         select(func.count()).select_from(SecretFinding).where(SecretFinding.lifecycle_status == "OPEN", *secret_where)
     ).scalar_one()
+    review = (Finding.verification_status == "NEEDS_REVIEW", Finding.lifecycle_status.in_(OPEN_STATUSES), *where)
     needs_review = db.execute(
-        select(func.count()).select_from(Finding).where(
-            Finding.verification_status == "NEEDS_REVIEW", Finding.lifecycle_status.in_(OPEN_STATUSES), *where)
-    ).scalar_one()
+        select(func.count()).select_from(Finding).where(*review, distinct_only(db, Finding, *review))).scalar_one()
     trend = trend_chart([
         {"label": N_("SCA bulguları"), "css": "trend-sca", "color": "var(--chart-sca)",
          "data": open_series(db, Finding, Finding.resolved_at, *where)},
@@ -68,9 +68,9 @@ def repo_analytics(request: Request, db: DbSession = Depends(get_db), user: User
          "data": open_series(db, SecretFinding, SecretFinding.rotated_at, *secret_where)},
     ])
 
+    risky = (Finding.lifecycle_status.in_(OPEN_STATUSES), or_(Finding.kev.is_(True), Finding.severity_cvss_score >= 7), *where)
     risk = db.execute(
-        select(Finding.repo_id, func.count())
-        .where(Finding.lifecycle_status.in_(OPEN_STATUSES), or_(Finding.kev.is_(True), Finding.severity_cvss_score >= 7), *where)
+        select(Finding.repo_id, func.count()).where(*risky, distinct_only(db, Finding, *risky))
         .group_by(Finding.repo_id).order_by(func.count().desc()).limit(_TOP)
     ).all()
     names = get_repo_names(db, [r[0] for r in risk])
@@ -128,22 +128,17 @@ def image_analytics(request: Request, db: DbSession = Depends(get_db), user: Use
     ) if missing else []
     trend = trend_chart([{"label": N_("İmaj bulguları"), "css": "trend-sca", "color": "var(--chart-sca)",
                           "data": open_series(db, ImageFinding, ImageFinding.resolved_at, in_scope)}])
-    risky = db.execute(
-        select(
-            ImageFinding.image_digest,
-            func.count().filter(or_(ImageFinding.kev.is_(True), ImageFinding.severity_cvss_score >= 7)),
-            func.count(), func.count().filter(ImageFinding.fix_status == "PATCH_AVAILABLE"),
-            func.count().filter(ImageFinding.kev.is_(True)),
-        ).where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES), in_scope).group_by(ImageFinding.image_digest)
-        .order_by(func.count().filter(or_(ImageFinding.kev.is_(True), ImageFinding.severity_cvss_score >= 7)).desc(),
-                  func.count().desc()).limit(_TOP)
-    ).all()
+    per_image = grouped_counts(db, ImageFinding, ImageFinding.image_digest, {
+        "high": or_(ImageFinding.kev.is_(True), ImageFinding.severity_cvss_score >= 7), "open": None,
+        "patch": ImageFinding.fix_status == "PATCH_AVAILABLE", "kev": ImageFinding.kev.is_(True),
+    }, ImageFinding.lifecycle_status.in_(OPEN_STATUSES), in_scope)
+    risky = sorted(per_image.items(), key=lambda row: (-row[1]["high"], -row[1]["open"], row[0]))[:_TOP]
     running = running_counts(db, [r[0] for r in risky], scope)
     labels = _image_labels(db, [r[0] for r in risky])
     image_rows = [
-        {"digest": digest, "label": labels.get(digest, digest[:19]), "high": high, "open": total, "patch": patch, "kev": kev,
+        {"digest": digest, "label": labels.get(digest, digest[:19]), **counts,
          **running.get(digest, {"containers": 0, "hosts": 0})}
-        for digest, high, total, patch, kev in risky
+        for digest, counts in risky
     ]
     os_counts = Counter(f"{i.os_family or '?'} {i.os_name or ''}".strip() + (" (EOL)" if i.eosl else "") for i in images)
     reasons = Counter(c["reason"] for c in not_assessed)
@@ -168,31 +163,26 @@ def server_analytics(request: Request, db: DbSession = Depends(get_db), user: Us
     in_scope = scope.clause(HostFinding)
     data = totals(db, HostFinding, _sla_days(db), in_scope)
     hosts = db.execute(select(Host).where(scope.clause(Host)).order_by(Host.hostname)).scalars().all()
-    per_host = {
-        row[0]: row[1:] for row in db.execute(
-            select(
-                HostFinding.host_id, func.count(),
-                func.count().filter(HostFinding.severity_cvss_score >= 9.0),
-                func.count().filter(HostFinding.severity_cvss_score >= 7.0, HostFinding.severity_cvss_score < 9.0),
-                func.count().filter(HostFinding.kev.is_(True)),
-                func.count().filter(HostFinding.fix_status == "PATCH_AVAILABLE"),
-            ).where(HostFinding.lifecycle_status.in_(OPEN_STATUSES), in_scope).group_by(HostFinding.host_id)
-        ).all()
-    }
+    score = HostFinding.severity_cvss_score
+    open_in_scope = (HostFinding.lifecycle_status.in_(OPEN_STATUSES), in_scope)
+    per_host = grouped_counts(db, HostFinding, HostFinding.host_id, {
+        "open": None, "critical": score >= 9.0, "high": (score >= 7.0) & (score < 9.0), "kev": HostFinding.kev.is_(True),
+        "ge7": score >= 7.0, "patch": HostFinding.fix_status == "PATCH_AVAILABLE"}, *open_in_scope)
     host_rows = []
     for h in hosts:
-        total, critical, high, kev, patch = per_host.get(h.id, (0, 0, 0, 0, 0))
+        counts = per_host.get(h.id) or dict.fromkeys(("open", "critical", "high", "kev", "ge7", "patch"), 0)
         eol = bool(h.eosl or (h.os_id and eol_status(h.os_id, h.os_version_id)[0] == "eol"))
-        host_rows.append({"host": h, "open": total, "critical": critical, "high": high, "kev": kev, "patch": patch, "eol": eol})
+        host_rows.append({"host": h, **counts, "eol": eol})
     host_rows.sort(key=lambda r: (-r["kev"], -r["critical"], -r["high"], -r["open"], r["host"].hostname))
     top_hosts = bars([
-        {"label": r["host"].hostname, "count": r["critical"] + r["high"], "href": f"/infra/servers/{r['host'].id}"}
-        for r in sorted(host_rows, key=lambda r: -(r["critical"] + r["high"]))[:_TOP] if r["critical"] + r["high"]
+        {"label": r["host"].hostname, "count": r["ge7"],
+         "href": f"/infra/host-findings?view=all&sev=ge7&host={r['host'].id}"}
+        for r in sorted(host_rows, key=lambda r: -r["ge7"])[:_TOP] if r["ge7"]
     ])
     kernel_clause = or_(HostFinding.source_package == "linux", HostFinding.source_package.like("linux-%"))
     kernel = db.execute(
         select(func.count().filter(kernel_clause), func.count().filter(not_(func.coalesce(kernel_clause, False))))
-        .select_from(HostFinding).where(HostFinding.lifecycle_status.in_(OPEN_STATUSES), in_scope)
+        .select_from(HostFinding).where(*open_in_scope, distinct_only(db, HostFinding, *open_in_scope))
     ).one()
     os_counts = Counter(
         (f"{h.os_id} {h.os_version_id or ''}".strip() if h.os_id else N_("bilinmiyor")) for h in hosts)

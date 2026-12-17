@@ -17,7 +17,7 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 SCANNER_NAME = "osv-scanner"
 
@@ -77,6 +77,9 @@ class NormalizedVulnerability:
     # siralanmamis). Hangisinin "onerilen yukseltme" oldugunu secmek
     # core/finding_model.py'nin isi (univers ile, ekosistem-farkli siralama).
     fixed_versions: List[str] = field(default_factory=list)
+    # Ayni paket+ekosistem icin etkilenen surumler: [{"events": [...], "versions": [...]}] (aralik basina bir
+    # kayit). Onerilen surumun gercekten etkilenmedigini dogrulamak icin; None = bilinmiyor.
+    affected: Optional[List[Dict[str, Any]]] = None
     raw: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -117,6 +120,7 @@ def parse(raw_stdout: bytes) -> List[NormalizedPackageMatch]:
                         severity_cvss_vector=severity_vector,
                         database_specific_severity=db_specific.get("severity"),
                         fixed_versions=_extract_fixed_versions(v, ecosystem, name),
+                        affected=_extract_affected(v, ecosystem, name),
                         raw=v,
                     )
                 )
@@ -129,17 +133,28 @@ def parse(raw_stdout: bytes) -> List[NormalizedPackageMatch]:
     return matches
 
 
-def _extract_fixed_versions(vuln: Dict[str, Any], ecosystem: str, name: str) -> List[str]:
-    fixed: List[str] = []
+def _package_ranges(vuln: Dict[str, Any], ecosystem: str, name: str) -> Iterator[Tuple[List[str], List[Dict[str, Any]]]]:
+    """Bu paketin her `affected` kaydi icin (surum listesi, surum araliklari). GIT araliklari commit kimligi
+    tasir, surum degildir: atlanir."""
     for affected in vuln.get("affected", []) or []:
         pkg = affected.get("package", {}) or {}
         if ecosystem and pkg.get("ecosystem") != ecosystem:
             continue
         if name and pkg.get("name") != name:
             continue
-        for rng in affected.get("ranges", []) or []:
-            for event in rng.get("events", []) or []:
-                fixed_version = event.get("fixed")
-                if fixed_version:
-                    fixed.append(fixed_version)
-    return fixed
+        yield (list(affected.get("versions") or []),
+               [rng for rng in affected.get("ranges", []) or [] if rng.get("type") != "GIT"])
+
+
+def _extract_fixed_versions(vuln: Dict[str, Any], ecosystem: str, name: str) -> List[str]:
+    return [event["fixed"] for _versions, ranges in _package_ranges(vuln, ecosystem, name)
+            for rng in ranges for event in rng.get("events", []) or [] if event.get("fixed")]
+
+
+def _extract_affected(vuln: Dict[str, Any], ecosystem: str, name: str) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for versions, ranges in _package_ranges(vuln, ecosystem, name):
+        if versions:
+            out.append({"events": [], "versions": versions})
+        out += [{"events": list(rng.get("events") or []), "versions": []} for rng in ranges]
+    return out

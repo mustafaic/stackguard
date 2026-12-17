@@ -11,6 +11,7 @@ from core.sla import (  # noqa: E402
     compute_due_date,
     days_remaining,
     is_overdue,
+    local_date,
     merged_sla_days,
 )
 
@@ -71,3 +72,16 @@ def test_merged_sla_days_ignores_invalid_values():
 
 def test_merged_sla_days_with_none_returns_defaults():
     assert merged_sla_days(None) == dict(DEFAULT_SLA_DAYS)
+
+
+def test_local_sla_rolls_over_at_midnight_in_istanbul():
+    first = dt.datetime(2026, 1, 1, 22, tzinfo=dt.timezone.utc)
+    due = compute_due_date(kev=True, cvss_score=None, first_seen_at=first, sla_days=DEFAULT_SLA_DAYS,
+                           tz_name="Europe/Istanbul")
+    assert due == dt.date(2026, 1, 3)
+    before = dt.datetime(2026, 1, 3, 20, 59, tzinfo=dt.timezone.utc)
+    after = before + dt.timedelta(minutes=1)
+    assert days_remaining(due, local_date(before, "Europe/Istanbul")) == 0
+    assert days_remaining(due, local_date(after, "Europe/Istanbul")) == -1
+    assert local_date(first.replace(tzinfo=None), "Europe/Istanbul") == dt.date(2026, 1, 2)
+    assert local_date(first, "Unknown/Timezone") == first.date()

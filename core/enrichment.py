@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.models import EpssScore, Finding, FindingEvent, KevEntry
+from core.settings_store import kev_alert_cutoff
 
 _CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 _CHUNK = 1000
@@ -85,6 +86,8 @@ def enrich_findings(session: Session, finding_ids: Optional[List[int]] = None) -
         if (f.kev, f.kev_added_date, cur_epss, cur_pct) == (is_kev, kev_date, new_epss, new_pct):
             continue
         if is_kev and not f.kev:
+            if flipped == 0:
+                kev_alert_cutoff(session)
             flipped += 1
             session.add(FindingEvent(finding_id=f.id, event_type="KEV_ADDED", reason="cisa_kev_catalog"))
         f.kev, f.kev_added_date, f.epss_score, f.epss_percentile = is_kev, kev_date, new_epss, new_pct

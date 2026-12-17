@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from app.infra_queries import referenced_by_digest, running_by_digest
 from app.deps import get_repo_names
 from core.access import AccessScope, FULL_ACCESS
-from core.models import Host, HostFinding, ImageFinding
+from core.finding_dedupe import repeats, shared_id_rows
+from core.models import Finding, Host, HostFinding, ImageFinding
 
 OPEN_STATUSES = ("OPEN", "IN_PROGRESS", "REOPENED")
 ALL_STATUSES = (*OPEN_STATUSES, "RESOLVED", "FALSE_POSITIVE", "NOT_AFFECTED", "ACCEPTED_RISK")
@@ -106,9 +107,9 @@ _SCOPED_SQL = (
 
 
 def unified_rows(db: Session, status: str = "", source_type: str = "", limit: int = EXPORT_LIMIT,
-                 scope: AccessScope = FULL_ACCESS) -> List[Dict[str, Any]]:
-    """`all_findings` gorunumu; suzgec degerleri beyaz listeden, sorgu parametreli."""
-    statuses = [status] if status in ALL_STATUSES else list(OPEN_STATUSES)
+                 scope: AccessScope = FULL_ACCESS, *, dedupe: bool = False) -> List[Dict[str, Any]]:
+    """Read the unified view. The machine API uses the original stored rows."""
+    statuses = [status] if status in ALL_STATUSES else list(ALL_STATUSES if dedupe and status == "all" else OPEN_STATUSES)
     sources = [source_type] if source_type in SOURCE_TYPES else list(SOURCE_TYPES)
     params: Dict[str, Any] = {"statuses": statuses, "sources": sources, "limit": limit}
     scoped = ""
@@ -116,6 +117,15 @@ def unified_rows(db: Session, status: str = "", source_type: str = "", limit: in
         scoped = _SCOPED_SQL
         params.update(repo_ids=sorted(scope.repo_ids), digests=sorted(scope.image_digests),
                       host_ids=sorted(scope.host_ids))
+    if dedupe:
+        models = {"repo": Finding, "image": ImageFinding, "host": HostFinding}
+        for index, source in enumerate(sources):
+            model = models[source]
+            candidates = shared_id_rows(db, model, scope.clause(model), model.lifecycle_status.in_(statuses))
+            hidden = [r.id for r in repeats(model, candidates)]
+            if hidden:
+                scoped += f" AND (source_type <> :kind_{index} OR finding_id <> ALL(CAST(:hidden_{index} AS bigint[])))"
+                params.update({f"kind_{index}": source, f"hidden_{index}": hidden})
     rows = db.execute(text(
         "SELECT * FROM all_findings WHERE lifecycle_status = ANY(:statuses) AND source_type = ANY(:sources)"
         + scoped + " ORDER BY first_seen_at DESC, source_type, finding_id LIMIT :limit"), params).mappings().all()

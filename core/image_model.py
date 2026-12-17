@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from adapters.trivy_image import ParsedVuln
 from core.engine_union import same_vulnerability
 from core.enrichment import _chunks, compute_enrichment, cve_ids_for
+from core.settings_store import kev_alert_cutoff
 from core.sbom_dialect import strip_epoch
 from core.models import EpssScore, HostFinding, HostFindingEvent, ImageFinding, ImageFindingEvent, KevEntry
 
@@ -342,6 +343,8 @@ def enrich_asset_findings(session: Session, model: Type[Any], event_model: Type[
         if (f.kev, f.kev_added_date, cur_epss, cur_pct) == (is_kev, kev_date, new_epss, new_pct):
             continue
         if is_kev and not f.kev:
+            if flipped == 0:
+                kev_alert_cutoff(session)  # stored before the first event, as in core/enrichment.py
             flipped += 1
             session.add(event_model(finding_id=f.id, event_type="KEV_ADDED", reason="cisa_kev_catalog"))
         f.kev, f.kev_added_date, f.epss_score, f.epss_percentile = is_kev, kev_date, new_epss, new_pct

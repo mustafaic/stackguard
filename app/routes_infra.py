@@ -29,9 +29,11 @@ from app.infra_queries import (
 from core.digest import image_labels
 from app.routes_asset_bulk import bulk_context
 from app.image_inventory import image_inventory
-from core.access import KIND_IMAGE, owner_names_by_key, scope_for_user
+from core.access import KIND_IMAGE, owner_names_by_key, scope_for_user, source_owners
 from core.config import load_settings
-from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError, apply_manual_status
+from core.finding_dedupe import grouped_counts
+from app.finding_status import change_finding_status
+from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError
 from core.models import Image, ImageFinding, ImageFindingEvent, User
 from app.i18n import N_, gettext as _, safe_next
 from app.list_filters import INFRA_FIX_VALUES, apply_filters, parse_filters, fix_sort_expr
@@ -105,17 +107,17 @@ def _ref_repo_names(db: DbSession, refs: dict) -> dict:
 def infra_overview(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     scope = scope_for_user(db, user)
     cov = image_coverage(db, _settings.host_image_scan_enabled, scope=scope)
-    totals = db.execute(
-        select(
-            func.count(), func.count().filter(image_default_view_clause()), func.count().filter(ImageFinding.kev.is_(True)),
-            func.count().filter(ImageFinding.fix_status == "PATCH_AVAILABLE"),
-        ).where(ImageFinding.lifecycle_status.in_(OPEN_STATUSES), scope.clause(ImageFinding))
-    ).one()
+    per_image = grouped_counts(db, ImageFinding, ImageFinding.image_digest, {
+        "open": None, "default": image_default_view_clause(), "kev": ImageFinding.kev.is_(True),
+        "patch": ImageFinding.fix_status == "PATCH_AVAILABLE",
+    }, ImageFinding.lifecycle_status.in_(OPEN_STATUSES), scope.clause(ImageFinding)).values()
+    totals = {name: sum(row[name] for row in per_image) for name in ("open", "default", "kev", "patch")}
     status_counts = dict(db.execute(
         select(Image.status, func.count()).where(scope.clause(Image)).group_by(Image.status)).all())
     return render_page(
         request, "infra_overview.html",
-        {"cov": cov, "open_total": totals[0], "open_default": totals[1], "kev": totals[2], "patchable": totals[3],
+        {"cov": cov, "open_total": totals["open"], "open_default": totals["default"], "kev": totals["kev"],
+         "patchable": totals["patch"],
          "status_counts": status_counts, "hcov": host_coverage(db, _settings.rhel_validated, scope=scope)},
         user=user,
     )
@@ -126,11 +128,15 @@ def infra_images(request: Request, db: DbSession = Depends(get_db), user: User =
     scope = scope_for_user(db, user)
     inventory = image_inventory(db, scope, request.query_params)
     digests = [i.digest for i in inventory["images"]]
-    names_by_digest = inventory["names_by_digest"]
-    versions = inventory["name_versions"]
-    owners_by_name = owner_names_by_key(db, KIND_IMAGE, versions)
-    owners = {digest: sorted({user for name in names for user in owners_by_name.get(name, [])})
-              for digest, names in names_by_digest.items()}
+    if scope.unrestricted:
+        # Ozet e-postasiyla ayni kural: imaj adinin, gectigi reponun ve calistigi sunucunun sorumlulari.
+        owners = {digest: sorted(owner.username for owner in found)
+                  for digest, found in source_owners(db, KIND_IMAGE, digests).items()}
+    else:
+        # Goruntuleyici, kapsami disindaki repo / sunucunun sorumlusunu imaj uzerinden ogrenmez.
+        by_name = owner_names_by_key(db, KIND_IMAGE, inventory["name_versions"])
+        owners = {digest: sorted({user for name in names for user in by_name.get(name, [])})
+                  for digest, names in inventory["names_by_digest"].items()}
     return render_page(
         request, "infra_images.html",
         {**inventory, **bulk_context(db, user, request.query_params), "counts": open_counts_by_digest(db, digests), "owners": owners, "running": running_counts(db, digests, scope)},
@@ -158,7 +164,8 @@ def infra_image_detail(
     page = clamp_page(page, FINDINGS_PAGE_SIZE, total)
     sort, dir, order_expr = resolve_sort(_DETAIL_SORT_COLUMNS, sort, dir)
     order_by = (order_expr, ImageFinding.id) if order_expr is not None else (
-        ImageFinding.kev.desc(), ImageFinding.severity_cvss_score.desc().nullslast(), ImageFinding.canonical_vulnerability_id)
+        ImageFinding.kev.desc(), ImageFinding.severity_cvss_score.desc().nullslast(), ImageFinding.canonical_vulnerability_id,
+        ImageFinding.id)
     findings = db.execute(
         base.order_by(*order_by).offset((page - 1) * FINDINGS_PAGE_SIZE).limit(FINDINGS_PAGE_SIZE)
     ).scalars().all()
@@ -256,7 +263,7 @@ def export_image_findings_json(request: Request, db: DbSession = Depends(get_db)
 def export_all_findings_csv(
     status: str = "", source_type: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)
 ):
-    return csv_response(UNIFIED_FIELDS, unified_rows(db, status, source_type, scope=scope_for_user(db, user)),
+    return csv_response(UNIFIED_FIELDS, unified_rows(db, status, source_type, scope=scope_for_user(db, user), dedupe=True),
                         "all_findings.csv")
 
 
@@ -264,7 +271,8 @@ def export_all_findings_csv(
 def export_all_findings_json(
     status: str = "", source_type: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)
 ):
-    return json_response(unified_rows(db, status, source_type, scope=scope_for_user(db, user)), "all_findings.json")
+    return json_response(unified_rows(db, status, source_type, scope=scope_for_user(db, user), dedupe=True),
+                         "all_findings.json")
 
 
 @router.get("/infra/findings/{finding_id}")
@@ -293,13 +301,9 @@ def update_image_finding_status(
     user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
     return_to: str = Form(""),
 ):
-    finding = db.get(ImageFinding, finding_id, with_for_update=True)
-    if finding is None:
-        raise HTTPException(status_code=404, detail="bulgu bulunamadi")
-    if new_status == finding.lifecycle_status:
-        return RedirectResponse(status_redirect(f"/infra/findings/{finding_id}", return_to), status_code=303)
     try:
-        old, new, cleaned = apply_manual_status(db, finding, ImageFindingEvent, new_status, user.username, reason)
+        found = change_finding_status(db, ImageFinding, ImageFindingEvent, "image_finding", finding_id,
+                                      new_status, reason, user)
     except StatusError as exc:
         if new_status in MANUAL_ALLOWED_STATUSES and "text/html" in request.headers.get("accept", ""):
             request.state.decision = {"status": new_status}
@@ -308,6 +312,6 @@ def update_image_finding_status(
             response.status_code = 400
             return response
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    record_audit(db, user, "finding_status_changed", "image_finding", str(finding.id),
-                 {"from": old, "to": new, "reason": cleaned})
+    if not found:
+        raise HTTPException(status_code=404, detail="bulgu bulunamadi")
     return RedirectResponse(status_redirect(f"/infra/findings/{finding_id}", return_to), status_code=303)

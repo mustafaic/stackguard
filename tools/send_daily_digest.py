@@ -18,9 +18,8 @@ from typing import List, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.config import load_settings  # noqa: E402
+from core.daily_digest import make_digest_options  # noqa: E402
 from core.db import init_engine, session_scope  # noqa: E402
-from core.digest import build_digest, digest_counts  # noqa: E402
-from core.settings_store import effective_panel_url, notification_rules  # noqa: E402
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -30,13 +29,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     config = load_settings()
     init_engine(config.database_url)
     if not args.send:
-        since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=config.daily_jobs_interval_hours)
+        now = dt.datetime.now(dt.timezone.utc)
         with session_scope() as session:
-            counts = digest_counts(
-                session, since, images=config.image_scan_enabled or config.host_image_scan_enabled,
-                servers=config.host_scan_enabled, scope=notification_rules(session)["scope"])
-            digest = build_digest(counts, panel_url=effective_panel_url(session, config.panel_base_url),
-                                  tz_name=config.display_timezone)
+            options = make_digest_options(session, config, now)
+            digest = options.render(options.counts(session))
         print(f"Konu: {digest['subject']}\n\n{digest['body']}\n\n--- Teams mesajı (yalnız sayılar) ---\n{digest['teams']}")
         return 0
 

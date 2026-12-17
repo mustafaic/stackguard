@@ -151,9 +151,9 @@ def _notify_critical_sca_findings(
                                           critical_cvss_threshold=rules["critical_min_cvss"],
                                           kev_always=rules["kev_always"]):
             continue
-        # "Yalniz yamasi yayimlanmislar" kapsami: yamasiz bulgu simdi gonderilmez; yama cikinca
+        # "Yalniz yamasi yayimlanmislar" kapsami: KEV olmayan yamasiz bulgu simdi gonderilmez; yama cikinca
         # core/infra_notifications.py::notify_sca_fix_published ayni dedup anahtariyla gonderir.
-        if smtp_settings and notify_recipients and smtp_settings.wants_fix(finding.fix_status):
+        if smtp_settings and notify_recipients and smtp_settings.wants_fix(finding.fix_status, finding.kev):
             if finding.repo_id not in repo_names:
                 repo = session.get(Repository, finding.repo_id)
                 repo_names[finding.repo_id] = repo.full_name if repo else str(finding.repo_id)
@@ -167,7 +167,7 @@ def _notify_critical_sca_findings(
                 html=sca_email_html(finding, repo_names[finding.repo_id],
                                     effective_panel_url(session, config.panel_base_url), tz_name=config.display_timezone),
             )
-        if teams_settings and teams_settings.wants_fix(finding.fix_status):
+        if teams_settings and teams_settings.wants_fix(finding.fix_status, finding.kev):
             teams_text = build_minimal_teams_text(EVENT_CRITICAL_SCA_FINDING)
             record_and_maybe_send_teams(
                 session, event_type=EVENT_CRITICAL_SCA_FINDING, dedup_key=f"finding:{finding.id}",
