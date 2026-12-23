@@ -9,6 +9,12 @@ Platform şirketteki tek bir Linux sunucuda çalışır. Kapsam kademeli büyür
 ve container'ları, en son 15-20 sunucu (§1.9). Bu bölümdeki komutlar **repo kökünden** çalıştırılır
 (`-f deploy/docker-compose.yml`; compose `deploy/.env`'i kendiliğinden okur, proje adı `deploy` olur).
 
+**Betikle:** §1.3'ten sonra `bash deploy/setup-server.sh` (sudo'suz, kendi kullanıcınızla) §1.1-1.6 ve §1.8'i sırayla
+yapar: makine, Docker ve dış erişim denetimi, sırlar (var olanı ezmez), `.env` soruları, derleme/başlatma, sağlık
+kontrolü, ilk admin, yedek cron'u; sonda elle kalanları (§1.7 güvenlik duvarı ve TLS, §1.7b panel ayarları, anahtar
+saklama) listeler. Tekrar çalıştırmak güvenlidir; çalışan kurulumda önce yedek alır (§1.10).
+`bash deploy/setup-server.sh --check` hiçbir şeyi değiştirmeden aynı denetimi yapar.
+
 ### 1.1 Makine
 
 | | Öneri | Not |

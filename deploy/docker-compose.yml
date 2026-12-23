@@ -24,6 +24,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    # Sunucu yeniden baslayinca (docker servisi acilista) panel kendiliginden geri gelsin.
+    restart: unless-stopped
     networks: [backend, executor-db]
 
   migrate:
@@ -211,6 +213,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
     networks: [backend]
 
   worker:
@@ -353,6 +356,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
     networks: [backend]
 
   watchdog:

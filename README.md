@@ -6,6 +6,10 @@ izinli registry indirmeleridir.
 
 ## Hızlı başlangıç
 
+Şirket sunucusuna kurulum: `bash deploy/setup-server.sh` ön koşulları denetler, sırları ve `.env`'i hazırlar,
+başlatır, sağlığı doğrular ve elle kalan adımları listeler; `--check` yalnız denetler (docs/RUNBOOK.md 1).
+Elle kurulum:
+
 ```bash
 cp deploy/.env.example deploy/.env        # degerleri doldurun (bkz. docs/RUNBOOK.md 1)
 docker compose -f deploy/docker-compose.yml up -d --build
