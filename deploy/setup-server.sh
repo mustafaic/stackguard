@@ -30,6 +30,8 @@ URL_RE='^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/?=&%:-]*)?$'
 DOMAINS_RE='^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+( *, *[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+)*$'
 NUM_RE='^[0-9]+$'
 USER_RE='^[A-Za-z0-9._@-]{2,64}$'
+PROXY_RE=$'^https?://([^@/[:space:]$"\'\\\\#]+@)?[A-Za-z0-9.-]+(:[0-9]+)?/?$'
+NOPROXY_RE='^[A-Za-z0-9.*_/:-]+(,[A-Za-z0-9.*_/:-]+)*$'
 
 CHECK_ONLY=false
 case "${1:-}" in
@@ -41,6 +43,9 @@ esac
 
 OK_N=0; WARN_N=0; FAIL_N=0
 DOCKER_OK=false; STACK_EXISTS=false; BACKUP_DONE=false; NEW_KEYS=false
+NEED_PROXY=false; DAEMON_PROXY=""
+SHELL_PROXY=${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}
+SHELL_NOPROXY=${NO_PROXY:-${no_proxy:-}}
 TMP_ENV=""
 trap '[ -z "$TMP_ENV" ] || rm -f "$TMP_ENV"' EXIT
 
@@ -54,6 +59,17 @@ die()  { printf '\n%sDURDU:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
 indent() { sed 's/^/          | /'; }
 
 as_root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
+SUDO_STATE=""
+can_sudo() { # sudo yetkisi yoksa sudo hic denenmez (basarisiz deneme yoneticilere raporlanabilir)
+  [ "$(id -u)" -eq 0 ] && return 0
+  case $SUDO_STATE in yes) return 0 ;; no) return 1 ;; esac
+  if sudo -n true 2>/dev/null || id -nG | tr ' ' '\n' | grep -qxE 'wheel|sudo|admin'; then SUDO_STATE=yes; return 0; fi
+  if $CHECK_ONLY || [ ! -t 0 ]; then SUDO_STATE=no; return 1; fi
+  if ask_yn "Sonraki adim sudo ister. Bu kullanicinin sudo yetkisi var mi?" h; then SUDO_STATE=yes; return 0; fi
+  SUDO_STATE=no; return 1
+}
+mask_url() { printf '%s' "$1" | sed -E 's#(://)[^@/]*@#\1***@#'; }
+clean_list() { printf '%s' "$1" | tr -d '[:space:]' | tr ',' '\n' | awk 'NF && !seen[$0]++' | paste -sd, -; }
 
 dc() {
   if [ -f "$ENV_FILE" ]; then docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
@@ -151,7 +167,7 @@ check_system() {
   pretty=$( . /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-}" ) || pretty=""
   id=$( . /etc/os-release 2>/dev/null && printf '%s' "${ID:-}" ) || id=""
   case $id in
-    ubuntu|debian) ok "Isletim sistemi: ${pretty:-$id}" ;;
+    ubuntu|debian|rhel|rocky|almalinux|centos) ok "Isletim sistemi: ${pretty:-$id}" ;;
     *) warn "Isletim sistemi: ${pretty:-bilinmiyor}. RUNBOOK 1.1 Ubuntu 22.04/24.04 ya da Debian 12 onerir; digerleri denenmedi." ;;
   esac
   case $(uname -m) in
@@ -202,22 +218,39 @@ check_docker() {
     fail "docker yok. Docker Engine + compose eklentisini kurun: https://docs.docker.com/engine/install/ (Docker Desktop degil)."
     return 0
   fi
-  if ! docker info >/dev/null 2>&1; then
-    fail "Docker'a baglanilamiyor. Servis calisiyor mu (sudo systemctl enable --now docker)? Kullanici docker grubunda mi (sudo usermod -aG docker \$USER, sonra oturumu kapatip acin)?"
+  local dinfo
+  if ! dinfo=$(docker info 2>&1); then
+    if printf '%s' "$dinfo" | grep -qi "permission denied"; then
+      fail "Kullanici $(id -un) docker grubunda degil: sudo usermod -aG docker $(id -un); sonra oturumu kapatip acin (ya da: newgrp docker). Docker grubu root yetkisine esdegerdir; sirket kuralina gore BT onayi gerekebilir."
+    else
+      fail "Docker servisine baglanilamiyor: sudo systemctl enable --now docker"
+    fi
     return 0
   fi
-  local cv os droot avail_gb
+  local cv os droot avail_gb use_pct cfgs other n_all n_ours
   ok "Docker Engine $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo '?')"
   os=$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)
   case $os in *"Docker Desktop"*) warn "Docker Desktop algilandi: RUNBOOK 1.1 Docker Engine ister (Desktop kapaninca panel durur)." ;; esac
   if ! cv=$(docker compose version --short 2>/dev/null); then
-    fail "'docker compose' (v2 eklentisi) yok: sudo apt-get install -y docker-compose-plugin"
+    fail "'docker compose' (v2 eklentisi) yok: sudo apt-get install -y docker-compose-plugin (RHEL: sudo dnf install -y docker-compose-plugin)"
     return 0
   fi
   cv=${cv#v}
   case $cv in 1.*) fail "docker compose $cv cok eski; v2 gerekli."; return 0 ;; esac
   ok "docker compose $cv"
   DOCKER_OK=true
+  DAEMON_PROXY=$(docker info --format '{{.HTTPSProxy}}' 2>/dev/null || true)
+  # Ayni proje adiyla baska bir compose kurulumu (paylasimli Docker) varsa up onun konteynerlerini ezer.
+  cfgs=$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" \
+           --format '{{.Label "com.docker.compose.project.config_files"}}' 2>/dev/null | sort -u || true)
+  other=$(printf '%s\n' "$cfgs" | grep -v '^$' | grep -vF -- "$COMPOSE_FILE" | paste -sd' ' - || true)
+  if [ -n "$other" ]; then
+    fail "Bu Docker'da '$PROJECT' adli BASKA bir compose kurulumu var ($other). Cakismamasi icin betigi farkli proje adiyla calistirin: COMPOSE_PROJECT_NAME=stackguard bash deploy/setup-server.sh (ad .env'e yazilir)."
+    return 0
+  fi
+  n_all=$(docker ps -q 2>/dev/null | wc -l || echo 0)
+  n_ours=$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null | wc -l || echo 0)
+  if [ $((n_all - n_ours)) -gt 0 ]; then info "Bu Docker'da $((n_all - n_ours)) baska konteyner calisiyor (paylasimli sunucu): port ve disk cakismalarina dikkat."; fi
   if [ -n "$(dc ps -a -q postgres 2>/dev/null)" ]; then
     STACK_EXISTS=true
     ok "Mevcut kurulum bulundu (proje '$PROJECT'): guncelleme/denetim modunda"
@@ -236,6 +269,10 @@ check_docker() {
   elif [ "$avail_gb" -lt 25 ]; then fail "Bos disk ($droot) ${avail_gb} GB: en az 25 GB gerekli (zafiyet DB'leri ~12 GB + imajlar ~5 GB; oneri 80 GB disk)."
   elif [ "$avail_gb" -lt 50 ]; then warn "Bos disk ($droot) ${avail_gb} GB: sunucu/imaj taramasi acilinca yetmeyebilir (oneri 80 GB disk)."
   else ok "Bos disk ($droot) ${avail_gb} GB"; fi
+  use_pct=$(df -P "$droot" 2>/dev/null | awk 'NR == 2 { gsub("%", "", $5); print $5 }' || true)
+  if [ -n "$use_pct" ] && [ "$use_pct" -ge 90 ]; then
+    warn "Docker diski ($droot) %$use_pct dolu: baska uygulamalarla paylasiliyorsa onlari da etkiler; BT ile disk buyutmeyi konusun."
+  fi
   if $STACK_EXISTS; then return 0; fi
   local p
   if ! command -v ss >/dev/null 2>&1; then warn "ss yok: 8080/8081 portlarinin bos oldugu denetlenemedi."; return 0; fi
@@ -259,17 +296,26 @@ probe() { # URL -> 0 = HTTP yaniti alindi (durum kodu onemsiz)
     6) NET_ERR="DNS cozulemedi" ;;
     7) NET_ERR="baglanti reddedildi" ;;
     28) NET_ERR="zaman asimi (guvenlik duvari?)" ;;
-    35|51|58|59|60|77|83|90|91) NET_ERR="TLS dogrulanamadi (kurumun TLS denetimi/proxy'si araya giriyor olabilir)" ;;
+    35|51|58|59|60|77|83|90|91) NET_ERR="TLS dogrulanamadi: proxy bu adrese kendi sertifikasini veriyor; BT'den SSL incelemesi istisnasi isteyin" ;;
     *) NET_ERR="curl hata kodu $rc" ;;
   esac
   return 1
 }
 check_network() {
   step "3/8 Ag erisimi (en cok ~3 dk)"
-  if [ -n "${HTTPS_PROXY:-}${https_proxy:-}${HTTP_PROXY:-}${http_proxy:-}" ]; then
-    warn "Kabukta proxy tanimli. Kurulum dogrudan cikis varsayar (RUNBOOK 1.2): Docker build ve konteynerler bu proxy'yi kendiliginden kullanmaz."
+  local u h bad_build="" bad_run="" bad_opt="" bad_epss="" assets=false
+  if curl -sS -o /dev/null --noproxy '*' --connect-timeout 5 --max-time 10 https://github.com/ 2>/dev/null; then
+    ok "Dogrudan dis erisim var"
+  elif [ -n "$SHELL_PROXY" ]; then
+    NEED_PROXY=true
+    ok "Dogrudan dis erisim yok; kurum proxy'si kullanilacak: $(mask_url "$SHELL_PROXY")"
+  else
+    fail "Dogrudan dis erisim yok ve kabukta proxy tanimli degil (https_proxy). BT'den :443 cikis ya da proxy adresi isteyin (RUNBOOK 1.2)."
   fi
-  local u h bad_build="" bad_run="" bad_opt="" assets=false
+  if $NEED_PROXY && $DOCKER_OK; then
+    if [ -n "$DAEMON_PROXY" ]; then ok "Docker servisi imaj cekmede proxy kullaniyor ($(mask_url "$DAEMON_PROXY"))"
+    else fail "Docker servisinde proxy tanimli degil: imajlar cekilemez. /etc/docker/daemon.json'a \"proxies\" ekleyip sudo systemctl restart docker (RUNBOOK 1.5)."; fi
+  fi
   # Derleme (yalniz kurulum/guncellemede): Docker Hub, Debian apt (http), PostgreSQL apt, PyPI, GitHub release.
   for u in https://registry-1.docker.io/ https://auth.docker.io/ https://production.cloudflare.docker.com/ \
            http://deb.debian.org/ https://apt.postgresql.org/ https://www.postgresql.org/ \
@@ -290,11 +336,14 @@ check_network() {
     if probe "https://$h/"; then continue; fi
     case $h in
       mirror.gcr.io|ghcr.io|pkg-containers.githubusercontent.com|grype.anchore.io) bad_opt="$bad_opt $h($NET_ERR)" ;;
+      epss.empiricalsecurity.com) bad_epss=" $h($NET_ERR)" ;;
       *) bad_run="$bad_run $h($NET_ERR)" ;;
     esac
   done < "$DOMAINS_FILE"
-  if [ -z "$bad_run" ]; then ok "Calisma icin gereken adresler erisilebilir (GitHub API, OSV, KEV, EPSS)"
+  if [ -z "$bad_run" ]; then ok "Calisma icin gereken adresler erisilebilir (GitHub API, OSV, KEV)"
   else fail "Erisilemeyen adresler:${bad_run}. Bunlar olmadan repo taramasi ve DB guncellemesi calismaz (RUNBOOK 1.2)."; fi
+  if [ -z "$bad_epss" ]; then ok "EPSS adresi erisilebilir"
+  else warn "EPSS erisilemiyor:${bad_epss}. Kurulum calisir ama EPSS guncellenmedikce hicbir bulgu otomatik KAPANMAZ (ADVISORY_MAX_AGE_SECONDS); BT'ye acilmasini isteyin."; fi
   if [ -n "$bad_opt" ]; then warn "Trivy/Grype adresleri erisilemiyor:${bad_opt}. Imaj/sunucu taramasi acilmadan once izin alin (RUNBOOK 1.9 kademe 1c)."
   else ok "Trivy/Grype DB adresleri erisilebilir"; fi
 }
@@ -317,7 +366,8 @@ ensure_fernet() {
   ok "$name uretildi (0400)"
 }
 ensure_exec_pw() {
-  local d size owner
+  # Executor yalniz sunucu taramasinda (HOST_SCAN_ENABLED=true) bu dosyayi okur; repo taramasi icin gerekmez.
+  local d size owner fix="sudo chown $EXECUTOR_UID '$EXEC_PW'"
   d=$(dirname "$EXEC_PW")
   if [ ! -d "$d" ]; then
     if $CHECK_ONLY; then warn "$d yok"; return 0; fi
@@ -327,17 +377,21 @@ ensure_exec_pw() {
     size=$(stat -c %s "$EXEC_PW"); owner=$(stat -c %u "$EXEC_PW")
     if [ "$size" -lt 17 ]; then fail "executor DB parolasi cok kisa (en az 16 karakter): $EXEC_PW"; return 0; fi
     if [ "$owner" = "$EXECUTOR_UID" ]; then ok "executor DB parolasi var (korunuyor)"; return 0; fi
-    if $CHECK_ONLY; then fail "executor DB parolasinin sahibi uid $owner; executor (uid $EXECUTOR_UID) okuyamaz: sudo chown $EXECUTOR_UID '$EXEC_PW'"; return 0; fi
-    as_root chown "$EXECUTOR_UID" "$EXEC_PW" || die "chown icin sudo yetkisi gerekli."
-    as_root chmod 0400 "$EXEC_PW"
-    ok "executor DB parolasi var; sahibi uid $EXECUTOR_UID yapildi"
+    if ! $CHECK_ONLY && can_sudo && as_root chown "$EXECUTOR_UID" "$EXEC_PW" && as_root chmod 0400 "$EXEC_PW"; then
+      ok "executor DB parolasi var; sahibi uid $EXECUTOR_UID yapildi"
+    else
+      warn "executor DB parolasinin sahibi uid $owner (executor uid $EXECUTOR_UID okuyamaz). Repo taramasi icin gerekmez; sunucu taramasi acilmadan once: $fix"
+    fi
     return 0
   fi
-  if $CHECK_ONLY; then warn "executor DB parolasi yok (sunucu taramasi icin gerekli; RUNBOOK 1.4)"; return 0; fi
+  if $CHECK_ONLY; then warn "executor DB parolasi yok (yalniz sunucu taramasi icin gerekli; RUNBOOK 1.4)"; return 0; fi
   openssl rand -hex 24 > "$EXEC_PW"
   chmod 0400 "$EXEC_PW"
-  as_root chown "$EXECUTOR_UID" "$EXEC_PW" || die "chown icin sudo yetkisi gerekli."
-  ok "executor DB parolasi uretildi (sahibi uid $EXECUTOR_UID, 0400)"
+  if can_sudo && as_root chown "$EXECUTOR_UID" "$EXEC_PW"; then
+    ok "executor DB parolasi uretildi (sahibi uid $EXECUTOR_UID, 0400)"
+  else
+    warn "executor DB parolasi uretildi ama sahibi uid $EXECUTOR_UID yapilamadi (sudo yok). Repo taramasi icin gerekmez; sunucu taramasi acilmadan once: $fix"
+  fi
 }
 setup_secrets() {
   step "4/8 Sirlar (deploy/secrets, deploy/executor-secrets)"
@@ -359,10 +413,29 @@ create_env() {
 
   env_set "$TMP_ENV" POSTGRES_PASSWORD "$(openssl rand -hex 24)"
   ok "POSTGRES_PASSWORD uretildi"
+  if [ "$PROJECT" != deploy ]; then
+    env_set "$TMP_ENV" COMPOSE_PROJECT_NAME "$PROJECT"
+    ok "COMPOSE_PROJECT_NAME=$PROJECT yazildi (konteyner/volume adlari $PROJECT-... olur)"
+  fi
+
+  local np
+  if [ -n "$SHELL_PROXY" ]; then
+    if ask_yn "Kurum proxy'si ($(mask_url "$SHELL_PROXY")) imaj derlemesinde ve konteynerlerde kullanilsin mi?$($NEED_PROXY && echo ' (dogrudan cikis yok: GEREKLI)')" "$($NEED_PROXY && echo e || echo h)"; then
+      if [[ $SHELL_PROXY =~ $PROXY_RE ]]; then
+        env_set "$TMP_ENV" PROXY_URL "$SHELL_PROXY"
+        np=$(clean_list "$SHELL_NOPROXY")
+        ask_match "Proxy'siz adresler (kurum ici alan adlari; virgullu)" "$np" "$NOPROXY_RE" "Virgullu liste, ornek: localhost,sirket.com,.sirket.com"
+        if [ -n "$ANS" ]; then env_set "$TMP_ENV" PROXY_NO_PROXY "$(clean_list "$ANS")"; fi
+        ok "Proxy ayarlandi (PROXY_URL, PROXY_NO_PROXY)"
+      else
+        warn "Proxy adresi beklenen bicimde degil ($(mask_url "$SHELL_PROXY")); deploy/.env PROXY_URL'i elle yazin."
+      fi
+    fi
+  fi
 
   local url secure=false
   echo "  Panel adresi yalniz e-posta/Teams bildirimlerindeki linktir; sonra panelden de girilir."
-  echo "  Ornek: http://$(hostname -I 2>/dev/null | awk '{print $1}'):8081 ya da https://secscan.sirket.local"
+  echo "  Ornek: http://$(hostname -f 2>/dev/null || hostname):8081 ya da http://$(hostname -I 2>/dev/null | awk '{print $1}'):8081"
   ask_match "Panel adresi (bilmiyorsaniz bos birakin)" "" "$URL_RE" "Gecersiz adres. Ornek: http://10.0.0.5:8081"
   url=${ANS%/}
   if [ -n "$url" ]; then env_set "$TMP_ENV" PANEL_BASE_URL "$url"; fi
@@ -420,6 +493,15 @@ validate_env() {
   elif [ ${#v} -lt 16 ]; then warn "POSTGRES_PASSWORD kisa (${#v} karakter; oneri 24+)."
   else ok "POSTGRES_PASSWORD ayarli"; fi
 
+  local px npx
+  px=$(env_get PROXY_URL); npx=$(env_get PROXY_NO_PROXY)
+  if [ -n "$px" ]; then
+    if [[ $px =~ $PROXY_RE ]]; then ok "PROXY_URL=$(mask_url "$px")"
+    else fail "PROXY_URL bicimi gecersiz: $(mask_url "$px") (ornek http://proxy.sirket.com:8080; parolada \$ # tirnak olmamali)."; fi
+    if [ -n "$npx" ] && ! [[ $npx =~ $NOPROXY_RE ]]; then fail "PROXY_NO_PROXY bosluk ya da bos oge icermemeli: $npx"; fi
+  elif $NEED_PROXY; then
+    fail "Dogrudan dis erisim yok ama deploy/.env'de PROXY_URL bos: derleme ve GitHub/OSV erisimi calismaz. Ekleyin: PROXY_URL=$(mask_url "$SHELL_PROXY")"
+  fi
   url=$(env_get PANEL_BASE_URL)
   secure=$(env_get SESSION_COOKIE_SECURE | tr '[:upper:]' '[:lower:]')
   if [ -n "$url" ]; then ok "PANEL_BASE_URL=$url"
@@ -461,6 +543,9 @@ validate_env() {
   done
   if [ "$(env_get HOST_SCAN_ENABLED)" = true ]; then
     warn "HOST_SCAN_ENABLED=true: sunucu taramasi acik. SOC bildirimi ve yazili onay sart (RUNBOOK 1.9, 13)."
+    if [ -e "$EXEC_PW" ] && [ "$(stat -c %u "$EXEC_PW")" != "$EXECUTOR_UID" ]; then
+      fail "Sunucu taramasi acik ama executor DB parolasini executor okuyamaz: sudo chown $EXECUTOR_UID '$EXEC_PW'"
+    fi
   fi
   if [ "$(env_get IMAGE_SCAN_ENABLED)" = true ] && [ -z "$(env_get IMAGE_REGISTRY_ALLOWLIST)" ]; then
     warn "IMAGE_SCAN_ENABLED=true ama IMAGE_REGISTRY_ALLOWLIST bos: hicbir imaj cekilemez (RUNBOOK 12)."
@@ -590,14 +675,16 @@ setup_backup() {
   elif [[ $ROOT == *[\'\"%\\]* ]]; then
     warn "Repo yolu ozel karakter iceriyor; cron'u elle kurun (RUNBOOK 1.8)."
   elif ask_yn "Her gece 03:00'te (sunucu saatiyle) sifreli yedek alan cron kurulsun mu?" e; then
-    printf '%s\n' \
-      "# StackGuard gunluk sifreli yedek (deploy/setup-server.sh, docs/RUNBOOK.md 1.8)" \
-      "SHELL=/bin/sh" \
-      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-      "0 3 * * * root docker compose -f '$COMPOSE_FILE' run --rm backup >> /var/log/secscan-backup.log 2>&1" \
-      | as_root tee "$CRON_FILE" > /dev/null || die "cron dosyasi yazilamadi (sudo?)."
-    as_root chmod 0644 "$CRON_FILE"
-    ok "Yedek cron'u kuruldu ($CRON_FILE; log: /var/log/secscan-backup.log)"
+    local line="0 3 * * * root docker compose -f '$COMPOSE_FILE' run --rm backup >> /var/log/secscan-backup.log 2>&1"
+    if can_sudo && printf '%s\n' \
+         "# StackGuard gunluk sifreli yedek (deploy/setup-server.sh, docs/RUNBOOK.md 1.8)" \
+         "SHELL=/bin/sh" \
+         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+         "$line" | as_root tee "$CRON_FILE" > /dev/null && as_root chmod 0644 "$CRON_FILE"; then
+      ok "Yedek cron'u kuruldu ($CRON_FILE; log: /var/log/secscan-backup.log)"
+    else
+      warn "Yedek cron'u kurulamadi (sudo yok). BT'den $CRON_FILE dosyasina su satiri yazmasini isteyin: $line"
+    fi
   else
     warn "Yedek cron'u kurulmadi (RUNBOOK 1.8)."
   fi
@@ -626,7 +713,7 @@ report() {
   ELLE YAPILACAKLAR (sirayla; komutlar repo kokunden: cd $ROOT):
   [ ] 1. Dort anahtari parola yoneticisine kaydedin; ozellikle backup_encryption_key (kaybolursa yedekler ACILAMAZ):
          for k in backup teams repo_token netbox; do echo "\$k: \$(cat deploy/secrets/\${k}_encryption_key)"; done
-  [ ] 2. Panele girin: ${url:-http://<sunucu-IP>:8081}  ->  Repolar > GitHub baglantisi ekle (token, RUNBOOK 2b)
+  [ ] 2. Panele girin: ${url:-http://$(hostname -f 2>/dev/null || hostname):8081}  ->  Repolar > GitHub baglantisi ekle (token, RUNBOOK 2b)
          ya da GitHub App ile "Sistem sagligi" yesil ve repo listesi doluyor mu bakin.
   [ ] 3. Bildirim ayarlari (RUNBOOK 1.7b): kapsam, CVSS esikleri, panel adresi, Ayarlar > SLA;
          Bildirimler > E-posta > Kanal ayarlari: SMTP sunucusu, gonderen, parola; Teams webhook (istege bagli).
@@ -646,6 +733,9 @@ EOF
 }
 
 main() {
+  if [ -z "${COMPOSE_PROJECT_NAME:-}" ] && [ -f "$ENV_FILE" ] && [ -n "$(env_get COMPOSE_PROJECT_NAME)" ]; then
+    PROJECT=$(env_get COMPOSE_PROJECT_NAME)
+  fi
   printf '%sStackGuard kurulum betigi%s  (%s; repo: %s)\n' "$B" "$N" "$($CHECK_ONLY && echo denetim || echo kurulum)" "$ROOT"
   check_system
   check_docker

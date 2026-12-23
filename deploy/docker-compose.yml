@@ -10,6 +10,18 @@
 # (ag erisimi olan) indirdigi offline advisory DB'nin worker'a READ-ONLY
 # sunuldugu volume'dur (master_prompt.md 5 "Worker izolasyonu").
 
+# Kurum proxy'si (deploy/.env PROXY_URL, PROXY_NO_PROXY; bos = dogrudan cikis, docs/RUNBOOK.md 1.5):
+# imaj derlemesine (apt/pip/arac indirme) build arg olarak verilir. Disari cikan servisler (orchestrator,
+# app, watchdog) ayni degerleri ortam degiskeni olarak alir; localhost ve servis adlari her zaman proxy'siz.
+# Docker servisinin imaj cekmesi icin ayrica /etc/docker/daemon.json "proxies" gerekir.
+x-build-proxy: &build-proxy
+  HTTP_PROXY: ${PROXY_URL:-}
+  HTTPS_PROXY: ${PROXY_URL:-}
+  http_proxy: ${PROXY_URL:-}
+  https_proxy: ${PROXY_URL:-}
+  NO_PROXY: ${PROXY_NO_PROXY:-}
+  no_proxy: ${PROXY_NO_PROXY:-}
+
 services:
   postgres:
     image: postgres:16
@@ -32,6 +44,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
+      args: *build-proxy
     # Sema + executor'in kisitli DB rolu (parola dosyasi yoksa rol NOLOGIN kalir).
     command: ["sh", "-c", "alembic upgrade head && python tools/provision_db_roles.py"]
     environment:
@@ -72,6 +85,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
+      args: *build-proxy
     command: ["alembic", "upgrade", "head"]
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-scanner}:${POSTGRES_PASSWORD:-scanner_dev_password}@postgres-test:5432/scanner_test
@@ -89,6 +103,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
+      args: *build-proxy
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-scanner}:${POSTGRES_PASSWORD:-scanner_dev_password}@postgres-test:5432/scanner_test
       STAGING_DIR: /staging
@@ -113,6 +128,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
+      args: *build-proxy
     environment:
       SERVICE_NAME: orchestrator
       DIAGNOSTICS_DIR: /diagnostics
@@ -193,6 +209,13 @@ services:
       SMTP_PASSWORD_FILE: ${SMTP_PASSWORD_FILE:-}
       SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
       SMTP_ALLOWED_RECIPIENT_DOMAINS: ${SMTP_ALLOWED_RECIPIENT_DOMAINS:-}
+      # Kurum proxy'si (bkz. dosya basindaki x-build-proxy).
+      HTTP_PROXY: ${PROXY_URL:-}
+      HTTPS_PROXY: ${PROXY_URL:-}
+      http_proxy: ${PROXY_URL:-}
+      https_proxy: ${PROXY_URL:-}
+      NO_PROXY: localhost,127.0.0.1,postgres,app,orchestrator${PROXY_NO_PROXY:+,}${PROXY_NO_PROXY:-}
+      no_proxy: localhost,127.0.0.1,postgres,app,orchestrator${PROXY_NO_PROXY:+,}${PROXY_NO_PROXY:-}
     volumes:
       - ./secrets:/run/secrets:ro
       - staging:/staging
@@ -220,6 +243,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.worker
+      args: *build-proxy
     network_mode: none
     read_only: true
     cap_drop: [ALL]
@@ -246,6 +270,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.executor
+      args: *build-proxy
     environment:
       SERVICE_NAME: executor
       DATABASE_URL: postgresql+psycopg://secscan_executor@postgres:5432/${POSTGRES_DB:-scanner}
@@ -296,6 +321,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.app
+      args: *build-proxy
     environment:
       SERVICE_NAME: app
       DIAGNOSTICS_DIR: /diagnostics
@@ -343,6 +369,13 @@ services:
       TRIVY_DB_MAX_AGE_SECONDS: ${TRIVY_DB_MAX_AGE_SECONDS:-259200}
       GRYPE_DB_MAX_AGE_SECONDS: ${GRYPE_DB_MAX_AGE_SECONDS:-432000}
       HEARTBEAT_STALE_THRESHOLD_SECONDS: ${HEARTBEAT_STALE_THRESHOLD_SECONDS:-1800}
+      # Kurum proxy'si (bkz. dosya basindaki x-build-proxy).
+      HTTP_PROXY: ${PROXY_URL:-}
+      HTTPS_PROXY: ${PROXY_URL:-}
+      http_proxy: ${PROXY_URL:-}
+      https_proxy: ${PROXY_URL:-}
+      NO_PROXY: localhost,127.0.0.1,postgres,app,orchestrator${PROXY_NO_PROXY:+,}${PROXY_NO_PROXY:-}
+      no_proxy: localhost,127.0.0.1,postgres,app,orchestrator${PROXY_NO_PROXY:+,}${PROXY_NO_PROXY:-}
     volumes:
       - ./secrets:/run/secrets:ro
       - diagnostics:/diagnostics
@@ -363,6 +396,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.watchdog
+      args: *build-proxy
     environment:
       SERVICE_NAME: watchdog
       DIAGNOSTICS_DIR: /diagnostics
@@ -376,6 +410,13 @@ services:
       TRIVY_DB_SYNC_INTERVAL_HOURS: ${TRIVY_DB_SYNC_INTERVAL_HOURS:-12}
       IMAGE_CYCLE_INTERVAL_HOURS: ${IMAGE_CYCLE_INTERVAL_HOURS:-6}
       HOST_CYCLE_INTERVAL_MINUTES: ${HOST_CYCLE_INTERVAL_MINUTES:-2}
+      # Kurum proxy'si (bkz. dosya basindaki x-build-proxy).
+      HTTP_PROXY: ${PROXY_URL:-}
+      HTTPS_PROXY: ${PROXY_URL:-}
+      http_proxy: ${PROXY_URL:-}
+      https_proxy: ${PROXY_URL:-}
+      NO_PROXY: localhost,127.0.0.1,postgres,app,orchestrator${PROXY_NO_PROXY:+,}${PROXY_NO_PROXY:-}
+      no_proxy: localhost,127.0.0.1,postgres,app,orchestrator${PROXY_NO_PROXY:+,}${PROXY_NO_PROXY:-}
     volumes:
       - diagnostics:/diagnostics
     depends_on:
@@ -393,6 +434,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
+      args: *build-proxy
     command: ["python", "tools/backup.py"]
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-scanner}:${POSTGRES_PASSWORD:-scanner_dev_password}@postgres:5432/${POSTGRES_DB:-scanner}
@@ -412,6 +454,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.orchestrator
+      args: *build-proxy
     entrypoint: ["python", "tools/restore.py"]
     environment:
       # "Canli" referans -- restore.py bu deger ile --target-database-url'i

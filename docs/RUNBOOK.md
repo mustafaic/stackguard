@@ -19,7 +19,7 @@ saklama) listeler. Tekrar çalıştırmak güvenlidir; çalışan kurulumda önc
 
 | | Öneri | Not |
 |---|---|---|
-| İşletim sistemi | Ubuntu 22.04/24.04 LTS ya da Debian 12 | Docker Engine + compose v2 eklentisi (Docker Desktop değil) |
+| İşletim sistemi | Ubuntu 22.04/24.04 LTS, Debian 12 ya da RHEL 9 | Docker Engine (RHEL'de Docker CE) + compose v2 eklentisi (Docker Desktop değil) |
 | CPU | 4 vCPU | Tarama sırasında 1-2 çekirdek dolar, boşta ~0 |
 | RAM | 8 GB (en az 6) | Worker işleri **sırayla** yapar: RAM sunucu sayısıyla artmaz, yalnız süre uzar. Worker `/tmp`'si tmpfs'tir (2 GB'a kadar RAM) |
 | Disk | 80 GB, `/var/lib/docker` aynı diskte | Zafiyet DB'leri ~12 GB (Grype ~7.5, Trivy ~3.8, OSV ~0.3), imajlar ~5 GB, geçici imaj çekimi ≤1.5 GB (`IMAGE_MIN_FREE_BYTES` 3 GB altına inince çekim durur) |
@@ -89,6 +89,13 @@ HEARTBEAT_URL=<kurum içi izleyici, §10>
 ```
 
 SMTP ayarları için §17.2. Sunucu ve imaj taraması bu aşamada **kapalı** kalır (`.env.example` varsayılanı).
+
+**Kurum proxy'si:** sunucu dışarı yalnız proxy ile çıkıyorsa `PROXY_URL=http://proxy.sirket.com:8080` ve
+`PROXY_NO_PROXY=<kurum içi alan adları, virgüllü>` (betik kabuktaki `https_proxy`/`NO_PROXY`'yi algılayıp sorar).
+İmaj derlemesi ve dışarı çıkan servisler (orchestrator, app, watchdog) bunu kullanır. Docker servisinin imaj
+çekmesi için ayrıca `/etc/docker/daemon.json` içinde `"proxies"` gerekir. Proxy'nin TLS'i açtığı ya da engellediği
+adresler için (betik "TLS doğrulanamadı" der) BT'den SSL incelemesi istisnası isteyin; EPSS erişilemezse bulgular
+otomatik kapanmaz.
 
 ### 1.6 Başlatma ve ilk kontrol
 
