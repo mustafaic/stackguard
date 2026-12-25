@@ -10,6 +10,7 @@ Kalemler ve sinirlar (bos deger = varsayilan):
 
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass, replace
 from typing import Any, Dict, Optional, Tuple
 
@@ -85,6 +86,18 @@ def effective_digest_interval_hours(session: Any, settings: Any) -> Tuple[float,
     if panel is not None:
         return panel, SOURCE_PANEL
     return float(settings.daily_jobs_interval_hours), SOURCE_DEFAULT
+
+
+def digest_due_after_hours(interval_hours: float, send_hour_utc: Optional[int], last: Optional[dt.datetime]) -> float:
+    """Gunluk ozet esigi (saat); orchestrator dongusu ve panel tahmini AYNI kurali kullanir. Gonderim saati
+    secilmisse esik 1 saat erken dolar, gonderim o saatin BASINDA olur (aksi halde her gun ~10 dk kayardi).
+    Son ozet o saatte gonderilmediyse (kurulum ani, saat sonradan secildi) esik 1 saat: ilk gelen hedef saatte
+    gider. Aksi halde kurulumdan sonraki ilk gun atlanirdi (2026-12-25)."""
+    if send_hour_utc is None:
+        return interval_hours
+    if last is not None and last.astimezone(dt.timezone.utc).hour != int(send_hour_utc):
+        return 1.0
+    return max(interval_hours - 1, 1)
 
 
 def parse_schedule_field(key: str, raw: str) -> Tuple[Optional[float], bool]:

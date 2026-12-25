@@ -35,7 +35,7 @@ from core.digest import build_digest, digest_counts
 from core.digest_report import XLSX_MEDIA_TYPE, digest_list_filename, digest_list_xlsx
 from core.models import SystemHeartbeat, User
 from core.notifications import parse_domains, send_teams_message, smtp_stored_complete, split_recipients
-from core.schedule import DIGEST_INTERVAL_CHOICES, effective_digest_interval_hours, with_current
+from core.schedule import DIGEST_INTERVAL_CHOICES, digest_due_after_hours, effective_digest_interval_hours, with_current
 from core.settings_store import (
     DEFAULT_DIGEST_SCHEDULE, DEFAULT_NOTIFICATIONS, DEFAULT_SMTP, DEFAULT_TEAMS, DIGEST_SCHEDULE_KEY, EMAIL_FORMATS,
     NOTIFICATIONS_KEY, NOTIFICATION_EVENTS, NOTIFICATION_RULES_KEY, NOTIFICATION_SCOPES, PANEL_URL_KEY, SMTP_KEY,
@@ -217,13 +217,13 @@ def _owner_rows(db: DbSession, email_on: bool) -> List[Dict[str, Any]]:
 
 def next_digest_at(last: Optional[dt.datetime], interval_hours: float, send_hour_utc: Optional[int],
                    now: dt.datetime) -> dt.datetime:
-    """Tahmini sonraki ozet ani (orchestrator/main.py::_digest_due_after_hours ile ayni kural): esik dolunca,
-    saat secilmisse o saatin basinda. Gecmise dusen tahmin `now` olur (sirada)."""
-    if send_hour_utc is None:
-        earliest = last + dt.timedelta(hours=interval_hours) if last else now
-        return max(earliest, now)
-    earliest = last + dt.timedelta(hours=max(interval_hours - 1, 1)) if last else now
+    """Tahmini sonraki ozet ani (esik: core/schedule.py::digest_due_after_hours, orchestrator ile ayni kural): esik
+    dolunca, saat secilmisse o saatin basinda. Gecmise dusen tahmin `now` olur (sirada)."""
+    threshold = digest_due_after_hours(interval_hours, send_hour_utc, last)
+    earliest = last + dt.timedelta(hours=threshold) if last else now
     start = max(earliest, now)
+    if send_hour_utc is None:
+        return start
     if start.hour == send_hour_utc:
         return start
     candidate = start.replace(hour=send_hour_utc, minute=0, second=0, microsecond=0)

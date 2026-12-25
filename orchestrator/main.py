@@ -59,7 +59,7 @@ from core.repo_cycle import cycle_status, cycle_summary, engine_result, in_daily
 from core.repo_scan_policy import (
     SCHEDULED_CHECK_BEAT, effective_repo_scan_policy, scheduled_check_due,
 )
-from core.schedule import effective_digest_interval_hours, effective_scan_schedule
+from core.schedule import digest_due_after_hours, effective_digest_interval_hours, effective_scan_schedule
 from core.settings_store import (
     effective_panel_url,
     DEFAULT_DIGEST_SCHEDULE,
@@ -209,12 +209,11 @@ def _digest_interval_hours(session: Any) -> float:
 
 
 def _digest_due_after_hours(session: Any) -> float:
-    """Dongu esigi. Gonderim saati secilmisse esik 1 saat erken dolar, gonderim o saatin BASINDA olur:
-    aksi halde her gun ~10 dk kayar ve birkac gunde bir hedef saat kacip bir gun atlanirdi."""
-    hours = _digest_interval_hours(session)
-    if _resolve_digest_schedule(session).get("send_hour_utc") is not None:
-        return max(hours - 1, 1)
-    return hours
+    """Dongu esigi (kural: core/schedule.py::digest_due_after_hours)."""
+    send_hour = _resolve_digest_schedule(session).get("send_hour_utc")
+    row = session.execute(
+        text("SELECT last_success_at FROM system_heartbeats WHERE component='daily_digest'")).first()
+    return digest_due_after_hours(_digest_interval_hours(session), send_hour, row[0] if row else None)
 
 
 def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], Audience]:

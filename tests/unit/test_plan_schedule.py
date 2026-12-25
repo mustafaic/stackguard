@@ -86,6 +86,24 @@ def test_next_digest_is_anchored_to_send_hour():
     assert next_digest_at(None, 24, None, now) == now
 
 
+def test_first_digest_after_choosing_send_hour_is_not_skipped():
+    """2026-12-25 sunucu: kurulumda (saat secilmeden) heartbeat 10:00'da yazildi, saat sonra 04 UTC secildi.
+    Eski kural esigi 23 sa yapiyordu (ertesi gun 09:00) -> ertesi sabah 04:00 atlaniyor, ilk ozet 2. gun gidiyordu."""
+    from app.routes_notifications import next_digest_at
+    from core.schedule import digest_due_after_hours
+
+    install = dt.datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
+    assert digest_due_after_hours(24, 4, install) == 1.0
+    assert next_digest_at(install, 24, 4, dt.datetime(2026, 12, 24, 15, 0, tzinfo=UTC)) == \
+        dt.datetime(2026, 12, 25, 4, 0, tzinfo=UTC)
+    # Hedef saatte gonderilmis ozetten sonra kural degismez: esik 23 sa, ertesi gun ayni saat.
+    sent = dt.datetime(2026, 12, 25, 4, 3, tzinfo=UTC)
+    assert digest_due_after_hours(24, 4, sent) == 23
+    assert next_digest_at(sent, 24, 4, dt.datetime(2026, 12, 25, 4, 20, tzinfo=UTC)) == \
+        dt.datetime(2026, 12, 26, 4, 0, tzinfo=UTC)
+    assert digest_due_after_hours(24, None, install) == 24
+
+
 def test_email_event_selection():
     smtp = SmtpSettings("smtp.example", 25, False, "scanner@example")
     assert smtp.wants("daily_digest")  # None = hepsi acik (eski davranis)
