@@ -31,7 +31,7 @@ from app.infra_queries import container_assessments, open_counts_by_digest
 from core.access import KIND_HOST, owner_names_by_key, scope_for_user
 from core.config import load_settings
 from core.eol import eol_status
-from app.finding_status import change_finding_status
+from app.finding_status import can_set_status, change_finding_status, statuses_for
 from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError
 from core.host_collector import CURRENT_COLLECTOR_VERSION
 from core.host_schedule import limit_remaining
@@ -457,7 +457,7 @@ def export_host_findings_json(request: Request, db: DbSession = Depends(get_db),
 @router.post("/infra/host-findings/{finding_id}/status")
 def update_host_finding_status(
     request: Request, finding_id: int, new_status: str = Form(""), reason: str = Form(""), db: DbSession = Depends(get_db),
-    user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
+    user: User = Depends(require_user), _csrf: None = Depends(require_csrf),
     return_to: str = Form(""),
 ):
     try:
@@ -487,4 +487,5 @@ def host_finding_detail(request: Request, finding_id: int, db: DbSession = Depen
     ).scalars().all()
     return render_page(request, "infra_host_finding_detail.html", {"finding": finding, "host": host, "events": events,
                         "rhel_validated": _settings.rhel_validated,
-                        "manual_statuses": sorted(MANUAL_ALLOWED_STATUSES)}, user=user)
+                        "manual_statuses": statuses_for(user, MANUAL_ALLOWED_STATUSES),
+                        "can_set_status": can_set_status(user, finding.lifecycle_status)}, user=user)

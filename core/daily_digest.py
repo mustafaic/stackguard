@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -34,6 +34,14 @@ class DigestOptions:
     def render(self, counts: dict, *, for_email: bool = True) -> dict:
         return build_digest(counts, panel_url=self.panel_url, tz_name=self.tz_name,
                             attachment_name=self.attachment_name if for_email else None)
+
+    def with_format(self, email_format: Optional[str]) -> "DigestOptions":
+        """Kisisel ozet bicimi (users.digest_format): "text" eksiz, "both" Excel ekli; None = yoneticinin kurali."""
+        if email_format == "text":
+            return replace(self, attachment_name=None)
+        if email_format == "both" and self.attachment_name is None:
+            return replace(self, attachment_name=digest_list_filename(self.now, self.tz_name))
+        return self
 
     def attachments(self, session: Session, counts: dict) -> Optional[list[tuple[str, bytes]]]:
         if self.attachment_name is None:

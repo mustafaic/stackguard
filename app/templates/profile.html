@@ -1,22 +1,59 @@
 {% extends "base.html" %}
 {% from "_password.html" import pw_field %}
+{% from "_macros.html" import confirm_action %}
 {% block content %}
 <div class="page-header">
   <div>
     {% if not self_view %}<a class="back-link" href="/users">&larr; {{ _("Kullanıcılar") }}</a>{% endif %}
     <h1>{{ _("Profilim") if self_view else _("Kullanıcı profili") }}</h1>
   </div>
-  {% if user.role == "admin" %}<div class="page-actions"><a class="btn" href="/users/{{ target.id }}/resources">{{ _("GitHub ve kaynakları düzenle") }}</a></div>{% endif %}
+  {% if user.role == "admin" %}<div class="page-actions"><a class="btn" href="/users/{{ target.id }}/resources">{{ _("GitHub ve kaynakları düzenle") }}</a>
+    {% if not self_view %}
+    {#- Liste satirindaki islemler profilde de (2026-12-25); islem sonrasi bu sayfaya donulur. -#}
+    <details class="popover row-menu">
+      <summary class="btn-icon" title="{{ _('Diğer işlemler') }}" aria-label="{{ _('%(user)s için işlemler', user=target.username) }}">&ctdot;</summary>
+      <div class="popover-panel">
+      {% call confirm_action(id="reset-pw-" ~ target.id, action="/users/" ~ target.id ~ "/reset-password", csrf_token=csrf_token,
+           trigger_class="menu-option", trigger_label=_("Parola sıfırla"),
+           title=_("%(user)s için parola sıfırlanacak", user=target.username), body=_("Yeni parola eskisinin yerini alır."),
+           confirm_label=_("Parolayı sıfırla"), variant="info") %}
+        <input type="hidden" name="return_to" value="profile">
+        <label for="new-pw-{{ target.id }}">{{ _("Yeni parola (en az 12 karakter, 3 karakter sınıfı)") }}</label>
+        <input type="password" id="new-pw-{{ target.id }}" name="new_password" autocomplete="new-password" required>
+      {% endcall %}
+      {% if target.is_active %}
+      {% call confirm_action(id="deactivate-user-" ~ target.id, action="/users/" ~ target.id ~ "/toggle-active", csrf_token=csrf_token,
+           trigger_class="menu-option", trigger_label=_("Devre dışı bırak"),
+           title=_("%(user)s devre dışı bırakılsın mı?", user=target.username), body=_("Açık oturumlar kapanır ve giriş engellenir."),
+           confirm_label=_("Devre dışı bırak"), variant="warning") %}<input type="hidden" name="return_to" value="profile">{% endcall %}
+      {% else %}
+      {% call confirm_action(id="activate-user-" ~ target.id, action="/users/" ~ target.id ~ "/toggle-active", csrf_token=csrf_token,
+           trigger_class="menu-option", trigger_label=_("Aktif et"),
+           title=_("%(user)s yeniden aktif edilsin mi?", user=target.username), body=_("Bu kullanıcı yeniden panele giriş yapabilir hale gelir."),
+           confirm_label=_("Aktif et"), variant="success") %}<input type="hidden" name="return_to" value="profile">{% endcall %}
+      {% endif %}
+      {{ confirm_action(id="delete-user-" ~ target.id, action="/users/" ~ target.id ~ "/delete", csrf_token=csrf_token,
+           trigger_class="menu-option", trigger_label=_("Sil"),
+           title=_("%(user)s kalıcı olarak silinsin mi?", user=target.username),
+           body=_("Hesap, açık oturumları ve API token'ları silinir. Bu işlem geri alınamaz; denetim kaydındaki geçmiş işlemleri kullanıcı adıyla kalır. Yalnız erişimi durdurmak istiyorsanız “Devre dışı bırak” yeterlidir."),
+           confirm_label=_("Kullanıcıyı sil"), variant="danger") }}
+      </div>
+    </details>
+    {% endif %}
+  </div>{% endif %}
 </div>
 <div class="card profile-identity">
   {{ avatar(target, true) }}
   <div><h2>{{ target.full_name or target.username }}</h2>
     <div class="id-line"><span class="muted">@{{ target.username }}</span>
       <span class="badge {{ 'badge-info' if target.role == 'admin' else 'badge-neutral' }}">{{ _("Yönetici") if target.role == "admin" else _("Görüntüleyici") }}</span></div>
-    {% if target.email and (self_view or user.role == "admin") %}<div>{{ target.email }}</div>{% endif %}
+    {% if target.email %}<div>{{ target.email }}</div>{% endif %}
+    {#- GitHub eslesmesi yoneticinin yonettigi bir bilgi: goruntuleyici yalniz kendi profilinde gorur (2026-12-25). -#}
+    {% if self_view or user.role == "admin" %}
     <div class="id-line"><span class="muted">{{ _("GitHub") }}</span>
       {% if target.github_login %}<a href="https://github.com/{{ target.github_login }}" target="_blank" rel="noopener noreferrer">@{{ target.github_login }}</a>
       {% else %}<span class="badge badge-neutral">{{ _("Eşleşme yok") }}</span>{% if self_view and user.role != "admin" %}<span class="hint">{{ _("GitHub hesabınızı yöneticiniz eşleştirebilir.") }}</span>{% endif %}{% endif %}</div>
+    {% endif %}
   </div>
 </div>
 <div class="profile-grid">
@@ -64,25 +101,29 @@
   </section>
   {% endif %}
   <section class="card">
-    <h2>{{ _("Atanan kaynaklar") }}</h2>
+    <h2>{% if target.role == "admin" %}{{ _("Erişim") }}{% elif shared_only %}{{ _("Ortak kaynaklarınız") }}{% else %}{{ _("Atanan kaynaklar") }}{% endif %}</h2>
+    {% if target.role == "admin" %}
+    <p>{{ _("Yönetici: tüm kaynaklara erişir.") }}</p>
+    {% else %}
+    {% if shared_only %}<p class="hint">{{ _("İkinizin de sorumlu olduğu kaynaklar.") }}</p>{% endif %}
     {% for kind, label in (("repo", _("Repolar")), ("host", _("Sunucular")), ("image", _("Docker imajları"))) %}
     {% set items = resources[kind] %}
     {% if items %}
     <details class="disclosure" {% if items | length <= 5 %}open{% endif %}>
       <summary>{{ label }} <span class="muted">({{ items | length }})</span></summary>
-      {% for item in items %}<div class="profile-entry">{% if can_follow and item.href %}<a href="{{ item.href }}">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %}</div>{% endfor %}
+      {% for item in items %}<div class="profile-entry">{% if item.href %}<a href="{{ item.href }}">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %}</div>{% endfor %}
     </details>
     {% else %}
     {#- Bos grup: ok yok, tiklanmaz (acilacak icerik yok). -#}
     <div class="disclosure-empty">{{ label }} <span class="muted">(0)</span></div>
     {% endif %}
     {% endfor %}
-    {% if not can_follow %}<p class="hint">{{ _("Bu profilde kaynak adları ve katkılar yalnızca görüntülenebilir.") }}</p>{% endif %}
+    {% endif %}
   </section>
   <section class="card">
     <h2>{{ _("En çok katkı sağladığınız repolar") if self_view else _("En çok katkı sağladığı repolar") }}</h2>
     {% for r in repos %}
-    <div class="profile-entry">{% if can_follow %}<a href="/findings?repo={{ r.github_repo_id }}&amp;view=all">{{ r.full_name }}</a>{% else %}<span>{{ r.full_name }}</span>{% endif %}
+    <div class="profile-entry"><a href="/findings?repo={{ r.github_repo_id }}&amp;view=all">{{ r.full_name }}</a>
       <span class="nowrap">{{ _("%(n)s commit", n=r.contributions | num) }}</span></div>
     {% else %}
     <p class="muted">{% if target.github_login %}{{ _("Eşleşen GitHub hesabının katkı verdiği taranmış repo henüz yok.") }}
@@ -91,4 +132,97 @@
     {% endfor %}
   </section>
 </div>
+{% if account %}
+{#- Yoneticinin baska bir kullaniciya bakisi (2026-12-25). Bildirim tercihleri salt okunur: kisiye aittir.
+    Parola ve token degerleri hicbir yerde gosterilmez. -#}
+<div class="profile-grid">
+  <section class="card" id="account">
+    <h2>{{ _("Hesap") }}</h2>
+    <div class="profile-entry"><span>{{ _("Durum") }}</span>
+      <span>{% if target.is_active %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% else %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}
+        {% if account.locked %} <span class="badge badge-warning" title="{{ _('Parola sıfırlamak kilidi kaldırır.') }}">{{ _("Geçici kilitli: %(t)s tarihine kadar", t=target.locked_until | ts) }}</span>{% endif %}</span></div>
+    <div class="profile-entry"><span>{{ _("Hesap açılışı") }}</span><span>{{ target.created_at | ts }}</span></div>
+    <div class="profile-entry"><span>{{ _("Son giriş") }}</span><span>{% if account.last_login %}{{ account.last_login | when }}{% else %}<span class="muted">{{ _("henüz yok") }}</span>{% endif %}</span></div>
+    <div class="profile-entry"><span>{{ _("Son görülme") }}</span><span>{% if account.last_seen %}{{ account.last_seen | when }}{% else %}<span class="muted">{{ _("henüz yok") }}</span>{% endif %}</span></div>
+    <div class="profile-entry"><span>{{ _("Açık oturum") }}</span><span>{{ account.sessions | num }}</span></div>
+  </section>
+  <section class="card" id="notifications">
+    {% set d = account.delivery %}
+    <h2>{{ _("Bildirimler") }}</h2>
+    <p>{% if d.receives %}<span class="badge badge-success">{{ _("Alır") }}</span>{% else %}<span class="badge badge-neutral">{{ _("Gönderilmez") }}</span>{% endif %}
+</p>
+    {% for p in d.problems %}<p class="hint">{{ tr(p) }}</p>{% endfor %}
+    {% if target.role == "admin" %}
+    <p class="hint">{{ _("Yöneticiler kişisel bildirim almaz; e-posta adresi genel alıcı listesindeyse tüm bildirimleri alır.") }} <a href="/notifications#channels">{{ _("Kanallar") }}</a></p>
+    {% else %}
+    {% for e in d.events %}
+    <div class="profile-entry"><span>{{ tr(e.label) }}</span>
+      <span>{% if not e.admin_on %}<span class="badge badge-neutral">{{ _("Yönetici kapattı") }}</span>{% elif e.on %}<span class="plan-yes">✓ {{ _("Alıyor") }}</span>{% else %}<span class="muted">{{ _("Kapattı") }}</span>{% endif %}</span></div>
+    {% endfor %}
+    <div class="profile-entry"><span>{{ _("Günlük özet biçimi") }}</span>
+      <span>{% if d.digest_format %}{{ tr(account.format_labels[d.digest_format]) }}{% else %}<span class="muted">{{ _("Yöneticinin seçimi") }}</span>{% endif %}</span></div>
+    <p class="hint">{{ _("Tercihleri yalnız kullanıcının kendisi değiştirebilir.") }}</p>
+    {% endif %}
+  </section>
+</div>
+<section class="card" id="tokens">
+  <h2>{{ _("API token'ları") }}</h2>
+  <div class="table-wrap">
+  <table data-responsive>
+    <thead><tr><th class="col-num">#</th><th>{{ _("İsim") }}</th><th>{{ _("Yetki kapsamı") }}</th><th>{{ _("Oluşturuldu") }}</th><th>{{ _("Son kullanım") }}</th><th>{{ _("Süre sonu") }}</th><th>{{ _("Durum") }}</th><th><span class="visually-hidden">{{ _("İşlemler") }}</span></th></tr></thead>
+    <tbody>
+      {% for t in account.tokens %}
+      <tr>
+        <td class="col-num">{{ loop.index }}</td>
+        <td>{{ t.name }}</td>
+        <td>{{ t.scope }}</td>
+        <td>{{ t.created_at | ts }}</td>
+        <td>{{ t.last_used_at | ts }}</td>
+        <td>{{ t.expires_at | ts if t.expires_at else _("Süresiz") }}</td>
+        <td>
+          {% if t.revoked_at %}<span class="badge badge-neutral">{{ _("İptal edildi") }}</span>
+          {% elif t.expires_at and t.expires_at <= account.now %}<span class="badge badge-neutral">{{ _("Süresi doldu") }}</span>
+          {% else %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% endif %}
+        </td>
+        <td class="cell-actions">
+          {% if not t.revoked_at %}
+          {{ confirm_action(
+               id="revoke-user-token-" ~ t.id,
+               action="/users/" ~ target.id ~ "/tokens/" ~ t.id ~ "/revoke",
+               csrf_token=csrf_token,
+               trigger_label=_("İptal et"),
+               title=_("Token iptal edilsin mi?"),
+               body=_("%(user)s kullanıcısının \"%(name)s\" token'ı hemen geçersiz olur ve onu kullanan entegrasyonlar çalışmayı bırakır. Bu işlem geri alınamaz.", user=target.username, name=t.name),
+               confirm_label=_("Token'ı iptal et")) }}
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8">{{ _("Bu kullanıcının API token'ı yok.") }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+<section class="card" id="recent-actions">
+  <div class="card-head"><h2>{{ _("Son işlemleri") }}</h2><a href="/audit-log?actor={{ target.username | urlencode }}">{{ _("Tümü denetim kaydında") }} →</a></div>
+  <div class="table-wrap">
+  <table data-responsive>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Zaman") }}</th><th>{{ _("Eylem") }}</th><th>{{ _("Hedef") }}</th></tr></thead>
+    <tbody>
+      {% for e in account.actions %}
+      <tr>
+        <td class="col-num">{{ loop.index }}</td>
+        <td>{{ e.created_at | ts }}</td>
+        <td>{{ tr(account.action_labels.get(e.action, e.action)) }}</td>
+        <td><code>{{ e.target_type or "-" }}:{{ e.target_id or "-" }}</code></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4">{{ _("Henüz işlem yok.") }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
 {% endblock %}

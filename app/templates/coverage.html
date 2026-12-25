@@ -1,6 +1,36 @@
 {% extends "base.html" %}
 {% from "_macros.html" import health_nav %}
 {% block content %}
+{% if user.role != "admin" %}
+{#- Goruntuleyici (2026-12-25): sorumlu oldugu kaynaklar tek tabloda, her biri icin tek durum. Ayrintili kapsam
+    bolumleri (kor noktalar, imaj/sunucu siniflari, bekleyen tetikleyiciler) yalniz yoneticide. -#}
+{% set problems = rows | selectattr("tone", "equalto", "warning") | list %}
+<h1>{{ _("Tarama kapsamı") }}</h1>
+<p class="page-sub">{% if not rows %}{{ _("Size henüz kaynak atanmadı.") }}
+  {% elif problems %}{{ ngettext("Sorumlu olduğunuz %(total)d kaynaktan %(num)d tanesi düzgün taranamıyor; bunların bulguları eksik olabilir.", "Sorumlu olduğunuz %(total)d kaynaktan %(num)d tanesi düzgün taranamıyor; bunların bulguları eksik olabilir.", problems | length, total=rows | length) }}
+  {% else %}{{ _("Sorumlu olduğunuz %(total)d kaynağın hepsi düzenli taranıyor.", total=rows | length) }}{% endif %}</p>
+{% if rows %}
+<div class="card">
+  <div class="table-wrap">
+  <table data-responsive>
+    <thead><tr><th class="col-num">#</th><th>{{ _("Kaynak") }}</th><th>{{ _("Tür") }}</th><th>{{ _("Son tarama") }}</th><th>{{ _("Durum") }}</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr class="row-link" data-href="{{ r.href }}">
+        <td class="col-num">{{ loop.index }}</td>
+        <td><a class="row-link-target" href="{{ r.href }}">{{ r.name }}</a></td>
+        <td>{% if r.kind == "repo" %}{{ _("Repo") }}{% elif r.kind == "image" %}{{ _("Docker imajı") }}{% else %}{{ _("Sunucu") }}{% endif %}</td>
+        <td>{% if r.last %}{{ r.last | when }}{% else %}<span class="muted">{{ _("henüz yok") }}</span>{% endif %}</td>
+        <td><span class="badge badge-{{ r.tone }}">{{ r.status }}</span>{% if r.hint %}<div class="hint">{{ r.hint }}</div>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if problems %}<p class="hint">{{ _("Taranamayan bir kaynak varsa yöneticinize haber verin.") }}</p>{% endif %}
+</div>
+{% endif %}
+{% else %}
 <h1>{{ _("Sistem sağlığı") }}</h1>
 {{ health_nav("/coverage") }}
 <nav class="toc" data-sections aria-label="{{ _('Tarama kapsamı') }}">
@@ -287,4 +317,5 @@
     <li>{{ _("\"Lockfile'sız\" sinyali, bağımlılığı olmayan bir repo ile lockfile'ı eksik bir repoyu ayırt etmez.") }}</li>
   </ul>
 </details>
+{% endif %}
 {% endblock %}

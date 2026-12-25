@@ -83,11 +83,13 @@
   <div class="calendar-notes">
     <p>{{ _("İlk tarama ve elle başlatılan taramalar beklemez.") }} {{ _("Sunucularda bakım penceresi ve güvenlik sınırları geçerlidir.") }}</p>
     {% if not rows[1].available or not rows[2].available %}<p>{{ _("Kapalı servislerin planı kaydedilir. Tarama için ilgili servisin sunucuda etkinleştirilmesi gerekir.") }}</p>{% endif %}
-    <p id="host-limit-note"{% if rows[2].interval >= (host_schedule.min_interval_hours or host_min_interval_default) %} hidden{% endif %}>{{ _("Sunucu planı güvenlik sınırından daha sık. Sınır dolana kadar toplama bekler. Gelişmiş ayarlardan kontrol edebilirsiniz.") }}</p>
-    <a href="/repositories">{{ _("Taranacak varlıkları yönet") if admin else _("Erişebildiğiniz varlıklar") }} →</a>
+    {% if admin %}<p id="host-limit-note"{% if rows[2].interval >= (host_schedule.min_interval_hours or host_min_interval_default) %} hidden{% endif %}>{{ _("Sunucu planı güvenlik sınırından daha sık. Sınır dolana kadar toplama bekler. Gelişmiş ayarlardan kontrol edebilirsiniz.") }}</p>{% endif %}
+    {% if admin %}<a href="/repositories">{{ _("Taranacak varlıkları yönet") }} →</a>{% else %}<a href="/my-resources">{{ _("Bana atananlar") }} →</a>{% endif %}
   </div>
 </section>
 
+{#- Gelismis ayarlar yalniz yoneticiye (2026-12-25): goruntuleyici icin degistiremeyecegi teknik ayrinti. -#}
+{% if admin %}
 <details class="card disclosure calendar-advanced" id="plan-advanced"{% if error %} open{% endif %}>
   <summary>{{ _("Gelişmiş ayarlar") }}</summary>
   <div class="calendar-settings">
@@ -136,6 +138,7 @@
     {% endif %}
   </div>
 </details>
+{% endif %}
 {% if admin %}
   <div class="calendar-actions"><button class="btn btn-primary" type="submit">{{ _("Değişiklikleri kaydet") }}</button></div>
 </form>

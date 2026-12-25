@@ -32,7 +32,7 @@ from app.image_inventory import image_inventory
 from core.access import KIND_IMAGE, owner_names_by_key, scope_for_user, source_owners
 from core.config import load_settings
 from core.finding_dedupe import grouped_counts
-from app.finding_status import change_finding_status
+from app.finding_status import can_set_status, change_finding_status, statuses_for
 from core.finding_actions import MANUAL_ALLOWED_STATUSES, StatusError
 from core.models import Image, ImageFinding, ImageFindingEvent, User
 from app.i18n import N_, gettext as _, safe_next
@@ -105,6 +105,8 @@ def _ref_repo_names(db: DbSession, refs: dict) -> dict:
 
 @router.get("/infra")
 def infra_overview(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    if user.role != "admin":
+        return RedirectResponse("/coverage", status_code=303)  # Sistem sagligi sekmesi (2026-12-25)
     scope = scope_for_user(db, user)
     cov = image_coverage(db, _settings.host_image_scan_enabled, scope=scope)
     per_image = grouped_counts(db, ImageFinding, ImageFinding.image_digest, {
@@ -290,7 +292,8 @@ def infra_finding_detail(request: Request, finding_id: int, db: DbSession = Depe
         {"finding": finding, "events": events, "refs": refs, "repo_names": _ref_repo_names(db, {finding.image_digest: refs}),
          "label": image_labels(db, [finding.image_digest]).get(finding.image_digest),
          "running": running_by_digest(db, [finding.image_digest], scope).get(finding.image_digest, []),
-         "manual_statuses": sorted(MANUAL_ALLOWED_STATUSES)},
+         "manual_statuses": statuses_for(user, MANUAL_ALLOWED_STATUSES),
+         "can_set_status": can_set_status(user, finding.lifecycle_status)},
         user=user,
     )
 
@@ -298,7 +301,7 @@ def infra_finding_detail(request: Request, finding_id: int, db: DbSession = Depe
 @router.post("/infra/findings/{finding_id}/status")
 def update_image_finding_status(
     request: Request, finding_id: int, new_status: str = Form(""), reason: str = Form(""), db: DbSession = Depends(get_db),
-    user: User = Depends(require_admin), _csrf: None = Depends(require_csrf),
+    user: User = Depends(require_user), _csrf: None = Depends(require_csrf),
     return_to: str = Form(""),
 ):
     try:

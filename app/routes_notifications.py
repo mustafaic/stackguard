@@ -190,29 +190,80 @@ def _digest_preview(db: DbSession, digest_hours: float, access: AccessScope = FU
     return build_digest(counts, panel_url=_panel_url(db), tz_name=_settings.display_timezone)
 
 
-def _owner_rows(db: DbSession, email_on: bool) -> List[Dict[str, Any]]:
-    """Kaynak sahipleri (goruntuleyiciler): adres, kendi tercihi, kaynak sayilari ve bildirim alip alamayacagi."""
+# Kisisel tercihte hangi olay kime gosterilir: yalniz ilgili kaynagi olan kullaniciya (2026-12-25).
+_EVENT_KINDS = {
+    "critical_sca_finding": ("repo",), "new_secret_finding": ("repo",),
+    "critical_infra_finding": ("image", "host"), "host_key_mismatch": ("host",), "daily_digest": (),
+}
+
+
+def personal_event_rows(user: User, counts: Dict[str, int], email_events: Dict[str, bool],
+                        rules: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Kullanicinin kendi bildirim secenekleri: ilgili kaynagi olan olaylar (kaynagi yoksa hepsi), yoneticinin
+    kapattigi olay `admin_on=False` (kutu pasif). `on` = kullanicinin secimi (eksik = acik)."""
+    owned_any = any(counts.get(k) for k in ("repo", "host", "image"))
+    choices = user.notify_events or {}
+    rows = []
+    for key, _field, label, when in EVENTS:
+        kinds = _EVENT_KINDS[key]
+        if owned_any and kinds and not any(counts.get(k) for k in kinds):
+            continue
+        rows.append({"key": key, "label": label, "when": _event_when(key, when, rules),
+                     "admin_on": bool(email_events.get(key, True)), "on": bool(choices.get(key, True))})
+    return rows
+
+
+def delivery_status(db: DbSession, users: Optional[List[User]] = None) -> Dict[int, Dict[str, Any]]:
+    """Kullanici -> e-posta bildirimi alip almadigi ve nedenleri (Bildirimler "Kaynak sahipleri", Kullanicilar
+    listesi ve profil ayni sonucu gosterir). Goruntuleyici: kendi kaynaklarinin bildirimleri (kisisel tercih);
+    yonetici: genel alici listesindeyse tum bildirimler."""
+    notifications = {**DEFAULT_NOTIFICATIONS, **(get_setting(db, NOTIFICATIONS_KEY) or {})}
+    email_on = bool(notifications.get("email_enabled"))
+    email_events = {**DEFAULT_NOTIFICATIONS["events"], **(notifications.get("events") or {})}
     domains = parse_domains(_settings.smtp_allowed_recipient_domains)
+    general = set(split_recipients([r for r in notifications.get("recipients") or [] if r], domains)[0]) if domains else set()
     reachable = {o.user_id for o in owner_recipients(db, domains)} if domains else set()
     counts = owner_counts(db)
-    rows = []
-    for u in db.execute(select(User).where(User.role == "viewer").order_by(User.username)).scalars():
-        c = counts.get(u.id, {"repo": 0, "host": 0, "image": 0})
+    rules = notification_rules(db)
+    if users is None:
+        users = list(db.execute(select(User).order_by(User.username)).scalars())
+    out: Dict[int, Dict[str, Any]] = {}
+    for u in users:
         problems: List[str] = []
-        if not u.is_active:
-            problems.append(N_("Hesap devre dışı."))
-        if not (c["repo"] or c["host"] or c["image"]):
-            problems.append(N_("Kaynak atanmadı."))
-        if not u.email:
-            problems.append(N_("E-posta adresi yok."))
-        elif not u.notify_email:
-            problems.append(N_("Kullanıcı kişisel bildirimleri kapattı."))
-        elif u.id not in reachable and not problems:
-            problems.append(N_("Adres izinli alan adlarında değil."))
+        if u.role == "admin":
+            c = None
+            events: List[Dict[str, Any]] = []
+            if not u.is_active:
+                problems.append(N_("Hesap devre dışı."))
+            if not u.email:
+                problems.append(N_("E-posta adresi yok."))
+            elif u.email not in general:
+                problems.append(N_("Genel alıcı listesinde değil."))
+        else:
+            c = counts.get(u.id, {"repo": 0, "host": 0, "image": 0})
+            events = personal_event_rows(u, c, email_events, rules)
+            if not u.is_active:
+                problems.append(N_("Hesap devre dışı."))
+            if not (c["repo"] or c["host"] or c["image"]):
+                problems.append(N_("Kaynak atanmadı."))
+            if not u.email:
+                problems.append(N_("E-posta adresi yok."))
+            elif not u.notify_email or not any(e["on"] and e["admin_on"] for e in events):
+                problems.append(N_("Kullanıcı kişisel bildirimleri kapattı."))
+            elif u.id not in reachable and not problems:
+                problems.append(N_("Adres izinli alan adlarında değil."))
         if not email_on:
             problems.append(N_("E-posta kanalı kapalı."))
-        rows.append({"user": u, "counts": c, "problems": problems})
-    return rows
+        out[u.id] = {"user": u, "counts": c, "problems": problems, "receives": not problems, "events": events,
+                     "digest_format": u.digest_format}
+    return out
+
+
+def _owner_rows(db: DbSession, email_on: bool) -> List[Dict[str, Any]]:
+    """Kaynak sahipleri (goruntuleyiciler): adres, kendi tercihi, kaynak sayilari ve bildirim alip alamayacagi."""
+    viewers = list(db.execute(select(User).where(User.role == "viewer").order_by(User.username)).scalars())
+    status = delivery_status(db, viewers)
+    return [status[u.id] for u in viewers]
 
 
 def next_digest_at(last: Optional[dt.datetime], interval_hours: float, send_hour_utc: Optional[int],
@@ -313,6 +364,7 @@ def _notifications_context(db: DbSession, user: Optional[User] = None) -> dict:
         "digest_schedule": digest_schedule,
         "digest_preview": _digest_preview(db, digest_hours, access),
         "owner_rows": _owner_rows(db, bool(notifications.get("email_enabled"))) if is_admin else [],
+        "my_status": None if is_admin else delivery_status(db, [user])[user.id],
         "my_counts": None if is_admin else {
             "repo": len(access.repo_ids), "host": len(access.host_ids), "image": len(visible_names),
             "direct": len(visible_names & access.image_names), "related": len(visible_names - access.image_names)},
@@ -340,13 +392,36 @@ def notifications_page(request: Request, db: DbSession = Depends(get_db), user: 
 def update_my_notifications(
     request: Request,
     notify_email: bool = Form(False),
+    events_submitted: bool = Form(False),
+    shown_event: List[str] = Form([]),
+    event_critical_sca_finding: bool = Form(False),
+    event_new_secret_finding: bool = Form(False),
+    event_critical_infra_finding: bool = Form(False),
+    event_host_key_mismatch: bool = Form(False),
+    event_daily_digest: bool = Form(False),
+    digest_format: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_user),
     _csrf: None = Depends(require_csrf),
 ):
-    """Kullanicinin KENDI tercihi: sahibi oldugu kaynaklarin e-posta bildirimlerini al / alma."""
-    user.notify_email = notify_email
-    record_audit(db, user, "user_notify_email_updated", "user", str(user.id), {"notify_email": notify_email})
+    """Kullanicinin KENDI tercihi (2026-12-25): sahibi oldugu kaynaklarin hangi bildirimlerini e-postayla alacagi
+    (olay basina) ve gunluk ozet bicimi. Yalniz formda gosterilen olaylar degisir; gosterilmeyenin secimi korunur.
+    `events_submitted` yoksa (eski istemci) tek `notify_email` kutusu hepsini acar/kapatir."""
+    if digest_format and digest_format not in EMAIL_FORMATS:
+        return _page(request, db, user, status_code=400, error=_("Geçersiz özet biçimi."))
+    if events_submitted:
+        submitted = {"critical_sca_finding": event_critical_sca_finding, "new_secret_finding": event_new_secret_finding,
+                     "critical_infra_finding": event_critical_infra_finding, "host_key_mismatch": event_host_key_mismatch,
+                     "daily_digest": event_daily_digest}
+        shown = [key for key in shown_event if key in submitted]
+        events = {**(user.notify_events or {}), **{key: submitted[key] for key in shown}}
+        user.notify_events = events
+        user.notify_email = any(events.get(key, True) for key in NOTIFICATION_EVENTS)
+        user.digest_format = digest_format or None
+    else:
+        user.notify_email = notify_email
+    record_audit(db, user, "user_notify_email_updated", "user", str(user.id),
+                 {"notify_email": user.notify_email, "events": user.notify_events, "digest_format": user.digest_format})
     return _page(request, db, user, flash_ok=_("Kişisel bildirim tercihiniz kaydedildi."))
 
 

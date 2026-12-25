@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.auth_service import record_audit
@@ -11,6 +12,24 @@ from core.finding_dedupe import GROUP_FIELDS, OPEN_STATUSES, clusters, package_c
 from core.models import AuditLog
 
 _ACTION = "finding_status_changed"
+# Kaynak sahipleri (goruntuleyici) kendi kaynaklarinin bulgu durumunu degistirebilir (2026-12-25); risk kabulu
+# yalniz yoneticide: sahip bu durumu ne verebilir ne de yoneticinin verdigi risk kabulunu degistirebilir.
+OWNER_BLOCKED_STATUSES = frozenset({"ACCEPTED_RISK"})
+
+
+def statuses_for(user, statuses):
+    """Durum seceneklerinden kullanicinin verebildikleri (siralı)."""
+    return sorted(s for s in statuses if user.role == "admin" or s not in OWNER_BLOCKED_STATUSES)
+
+
+def can_set_status(user, current_status) -> bool:
+    return user.role == "admin" or current_status not in OWNER_BLOCKED_STATUSES
+
+
+def check_owner_decision(user, current_status, new_status) -> None:
+    """Goruntuleyici icin: risk kabulu verilemez ve yoneticinin verdigi risk kabulu degistirilemez (403)."""
+    if user.role != "admin" and (new_status in OWNER_BLOCKED_STATUSES or current_status in OWNER_BLOCKED_STATUSES):
+        raise HTTPException(status_code=403, detail="risk kabulunu yalniz yoneticiler verebilir")
 
 
 def _previous_decisions(db, target_type, findings):
@@ -43,6 +62,7 @@ def change_finding_status(db, model, event_model, target_type, finding_id, new_s
     finding = next((f for f in package if f.id == finding_id), None)
     if finding is None:
         return False
+    check_owner_decision(user, finding.lifecycle_status, new_status)
     if new_status not in MANUAL_ALLOWED_STATUSES:
         raise StatusError("bu durum panelden elle ayarlanamaz")
 

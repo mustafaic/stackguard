@@ -36,7 +36,7 @@
   </details>
 </div>
 
-{% if user.role == "admin" %}
+{% if can_set_status %}
 <div class="card">
   <h2>{{ _("Durumu değiştir") }}</h2>
   <form method="post" action="/findings/{{ finding.id }}/status" data-confirm="{{ _('Bulgunun durumu değiştirilsin mi?') }}" data-confirm-body="{{ _('Bu işlem aynı bulgunun bu kaynaktaki açık kayıtlarına uygulanır. Değişen her kayıt için gerekçe denetim kaydına yazılır.') }}" data-confirm-label="{{ _('Durumu değiştir') }}">
@@ -46,6 +46,7 @@
     {{ decision_fields(manual_statuses, finding.lifecycle_status, "finding") }}
   </form>
   <p class="hint">{{ _("Çözülen bulguları tarama motoru otomatik kapatır.") }}</p>
+  {% if user.role != "admin" %}<p class="hint">{{ _("Kendi kaynağınızın bulgusu: risk kabulünü yalnız yöneticiler verebilir.") }}</p>{% endif %}
 </div>
 {% endif %}
 

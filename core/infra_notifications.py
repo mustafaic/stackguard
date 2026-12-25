@@ -247,7 +247,7 @@ def send_batch(
                 sent["email"] += _deliver(session, event_type, email_items, CHANNEL_EMAIL, recipient, email(recipient))
             # Kaynak sahipleri: yalniz kendi kaynaklarinin ogeleri (genel listede olan adres zaten hepsini aldi).
             for owner in getattr(recipients, "owners", ()):
-                if owner.email in general:
+                if owner.email in general or not owner.wants(event_type):
                     continue
                 own = [i for i in email_items if i.kind is not None and owner.scope.allows(i.kind, i.resource)]
                 if own:
@@ -390,7 +390,8 @@ def notify_sca_fix_published(
                                            fix_published=fix_published, kev_added=not fix_published)
             sent += record_and_maybe_send(
                 session, event_type=EVENT_CRITICAL_SCA_FINDING, dedup_key=f"finding:{finding.id}", channel=CHANNEL_EMAIL,
-                recipients=recipients_for(recipients, KIND_REPO, finding.repo_id), subject=subject, body=body,
+                recipients=recipients_for(recipients, KIND_REPO, finding.repo_id, EVENT_CRITICAL_SCA_FINDING),
+                subject=subject, body=body,
                 smtp_settings=smtp,
                 html=sca_email_html(finding, names.get(finding.repo_id), panel_base_url, tz_name=tz_name,
                                     fix_published=fix_published, kev_added=not fix_published))

@@ -24,7 +24,7 @@ from core.access import (
     set_owned, set_resource_owners,
 )
 from core.config import load_settings
-from core.models import ApiToken, RepoContributor, ResourceOwner, Session as UserSession, User
+from core.models import ApiToken, AuditLog, RepoContributor, ResourceOwner, Session as UserSession, User
 from core.owner_assignment import run_auto_assignment, set_github_login, unmapped_authors
 from core.notifications import parse_domains, split_recipients
 
@@ -49,9 +49,32 @@ def _clean_email(raw: str) -> tuple[Optional[str], Optional[str]]:
     return email, None
 
 
+def last_logins(db: DbSession, user_ids) -> dict:
+    """Kullanici -> son basarili giris zamani (denetim kaydindaki login_success)."""
+    ids = list(user_ids)
+    if not ids:
+        return {}
+    return dict(db.execute(select(AuditLog.actor_user_id, func.max(AuditLog.created_at)).where(
+        AuditLog.action == "login_success", AuditLog.actor_user_id.in_(ids)).group_by(AuditLog.actor_user_id)).all())
+
+
+def active_token_counts(db: DbSession, now: dt.datetime) -> dict:
+    """Kullanici -> iptal edilmemis ve suresi dolmamis API token sayisi."""
+    return dict(db.execute(select(ApiToken.user_id, func.count()).where(
+        ApiToken.revoked_at.is_(None), (ApiToken.expires_at.is_(None)) | (ApiToken.expires_at > now),
+    ).group_by(ApiToken.user_id)).all())
+
+
 def _users_page(request: Request, db: DbSession, user: User, error=None, status_code: int = 200, *, entered=None):
-    users = db.execute(select(User).order_by(User.username)).scalars().all()
+    from app.routes_notifications import delivery_status  # dongusel import olmasin
+
     admin = user.role == "admin"
+    query = select(User).order_by(User.username)
+    if not admin:
+        # Uye dizini (2026-12-25): goruntuleyici devre disi hesaplari gormez.
+        query = query.where(User.is_active.is_(True))
+    users = db.execute(query).scalars().all()
+    now = dt.datetime.now(dt.timezone.utc)
     authors = unmapped_authors(db) if admin else []
     pages = max(1, (len(authors) + 39) // 40)
     try:
@@ -59,8 +82,11 @@ def _users_page(request: Request, db: DbSession, user: User, error=None, status_
     except ValueError:
         page = 1
     return render_page(request, "users.html", {
-        "users": users, "error": error, "now": dt.datetime.now(dt.timezone.utc),
+        "users": users, "error": error, "now": now,
         "owned": owner_counts(db) if admin else {}, "entered": entered or {},
+        "logins": last_logins(db, (u.id for u in users)) if admin else {},
+        "tokens": active_token_counts(db, now) if admin else {},
+        "delivery": delivery_status(db, users) if admin else {},
         "create_open": entered is not None, "admin": admin,
         "unmapped": authors[(page - 1) * 40:page * 40], "unmapped_total": len(authors),
         "author_page": page, "author_pages": pages,
@@ -126,9 +152,15 @@ def create_user(
     return RedirectResponse(target, status_code=303)
 
 
+def _back(user_id: int, return_to: str) -> RedirectResponse:
+    """Profil sayfasindan yapilan islem profile doner; baska her deger kullanici listesine."""
+    return RedirectResponse(f"/users/{user_id}/profile" if return_to == "profile" else "/users", status_code=303)
+
+
 @router.post("/users/{user_id}/toggle-active")
 def toggle_active(
     user_id: int,
+    return_to: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
@@ -142,7 +174,7 @@ def toggle_active(
     if not target.is_active:
         db.execute(delete(UserSession).where(UserSession.user_id == target.id))
     record_audit(db, user, "user_active_toggled", "user", str(target.id), {"is_active": target.is_active})
-    return RedirectResponse("/users", status_code=303)
+    return _back(target.id, return_to)
 
 
 @router.post("/users/{user_id}/reset-password")
@@ -150,6 +182,7 @@ def reset_password(
     request: Request,
     user_id: int,
     new_password: str = Form(""),
+    return_to: str = Form(""),
     db: DbSession = Depends(get_db),
     user: User = Depends(require_admin),
     _csrf: None = Depends(require_csrf),
@@ -166,7 +199,7 @@ def reset_password(
     target.locked_until = None
     db.execute(delete(UserSession).where(UserSession.user_id == target.id))
     record_audit(db, user, "user_password_reset", "user", str(target.id))
-    return RedirectResponse("/users", status_code=303)
+    return _back(target.id, return_to)
 
 
 @router.post("/users/{user_id}/delete")
@@ -198,6 +231,24 @@ def delete_user(
     record_audit(db, user, "user_deleted", "user", str(user_id),
                  {"username": username, "role": role, "api_tokens_deleted": revoked_tokens})
     return RedirectResponse("/users", status_code=303)
+
+
+@router.post("/users/{user_id}/tokens/{token_id}/revoke")
+def revoke_user_token(
+    user_id: int,
+    token_id: int,
+    db: DbSession = Depends(get_db),
+    user: User = Depends(require_admin),
+    _csrf: None = Depends(require_csrf),
+):
+    """Yonetici baska bir kullanicinin tek API token'ini iptal eder (2026-12-25): sizan token icin hesabi silmeden."""
+    token = db.get(ApiToken, token_id)
+    if token is None or token.user_id != user_id:
+        raise HTTPException(status_code=404, detail="token bulunamadi")
+    if token.revoked_at is None:
+        token.revoked_at = dt.datetime.now(dt.timezone.utc)
+        record_audit(db, user, "api_token_revoked", "api_token", str(token.id), {"user_id": user_id, "by_admin": True})
+    return RedirectResponse(f"/users/{user_id}/profile#tokens", status_code=303)
 
 
 # --- kaynak sahipligi (2026-12-10) ---------------------------------------------------------------------------

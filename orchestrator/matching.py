@@ -162,7 +162,8 @@ def _notify_critical_sca_findings(
                                            tz_name=config.display_timezone)
             record_and_maybe_send(
                 session, event_type=EVENT_CRITICAL_SCA_FINDING, dedup_key=f"finding:{finding.id}",
-                channel=CHANNEL_EMAIL, recipients=recipients_for(notify_recipients, KIND_REPO, finding.repo_id),
+                channel=CHANNEL_EMAIL,
+                recipients=recipients_for(notify_recipients, KIND_REPO, finding.repo_id, EVENT_CRITICAL_SCA_FINDING),
                 subject=subject, body=body, smtp_settings=smtp_settings,
                 html=sca_email_html(finding, repo_names[finding.repo_id],
                                     effective_panel_url(session, config.panel_base_url), tz_name=config.display_timezone),

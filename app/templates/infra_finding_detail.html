@@ -37,8 +37,8 @@
     {% else %}<li>{{ _("Bu imaja referans veren repo yok.") }}</li>{% endfor %}
   </ul>
 </div>
-{% if user.role == "admin" %}
-{{ status_form("/infra/findings/" ~ finding.id ~ "/status", manual_statuses, finding.lifecycle_status, csrf_token, request.state.return_to | default(request.query_params.get('return_to', '')), request.state.decision | default(none)) }}
+{% if can_set_status %}
+{{ status_form("/infra/findings/" ~ finding.id ~ "/status", manual_statuses, finding.lifecycle_status, csrf_token, request.state.return_to | default(request.query_params.get('return_to', '')), request.state.decision | default(none), user.role != "admin") }}
 {% endif %}
 <div class="card">
   <h2>{{ _("Olay geçmişi") }}</h2>

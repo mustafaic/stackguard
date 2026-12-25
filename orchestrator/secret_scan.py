@@ -211,7 +211,8 @@ def _notify_new_secret_findings(
             ], title="Yeni secret bulgusu", preheader=f"{finding.rule_id}", header_title="Yeni secret bulgusu")
             record_and_maybe_send(
                 session, event_type=EVENT_NEW_SECRET_FINDING, dedup_key=f"secret_finding:{finding.id}",
-                channel=CHANNEL_EMAIL, recipients=recipients_for(notify_recipients, KIND_REPO, finding.repo_id),
+                channel=CHANNEL_EMAIL,
+                recipients=recipients_for(notify_recipients, KIND_REPO, finding.repo_id, EVENT_NEW_SECRET_FINDING),
                 subject=subject, body=body, smtp_settings=smtp_settings, html=page,
             )
         if teams_settings:

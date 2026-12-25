@@ -13,8 +13,8 @@
 <div class="page-header"><h1>{{ _("Bildirim ayarları") }}</h1></div>
 <nav class="toc" data-sections aria-label="{{ _('Bildirim ayarları') }}">
   {% if not is_admin %}<a href="#my-notifications">{{ _("Tercihlerim") }}</a>{% endif %}
-  <a href="#channels">{{ _("Kanallar") }}</a>
-  <a href="#event-matrix">{{ _("Bildirim kuralları") }}</a>
+  {% if is_admin %}<a href="#channels">{{ _("Kanallar") }}</a>
+  <a href="#event-matrix">{{ _("Bildirim kuralları") }}</a>{% endif %}
   {% if is_admin %}<a href="#owner-recipients">{{ _("Kaynak sahipleri") }}</a>{% endif %}
   <a href="#digest-preview">{{ _("Günlük özet") }}</a>
   {% if is_admin %}<a href="#email-settings">{{ _("E-posta sunucusu (SMTP)") }}</a>{% endif %}
@@ -35,10 +35,33 @@
   {% if not channels.email.on %}<p class="flash flash-info">{{ _("E-posta kapalı. Tercihiniz kanal açılınca geçerli olur.") }}</p>{% endif %}
   {% if user.email %}
   <p>{{ _("Bildirim adresiniz:") }} <code>{{ user.email }}</code></p>
-  <form data-guard method="post" action="/notifications/me" class="inline-fields">
+  {#- Olay basina kisisel secim (2026-12-25). Yoneticinin kapattigi olay pasif ve formda gonderilmez: kullanicinin
+      onceki secimi korunur, yonetici acinca gecerli olur. -#}
+  <form data-guard method="post" action="/notifications/me">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label class="checkbox-row"><input type="checkbox" name="notify_email" value="true" {% if user.notify_email %}checked{% endif %}> {{ _("Kritik bulguları ve günlük özeti e-postayla al") }}</label>
-    <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
+    <input type="hidden" name="events_submitted" value="true">
+    <fieldset class="checkbox-list">
+      <legend>{{ _("E-postayla almak istedikleriniz") }}</legend>
+      {% for e in my_status.events %}
+      <div class="pref-event">
+        {% if e.admin_on %}<input type="hidden" name="shown_event" value="{{ e.key }}">{% endif %}
+        <label class="checkbox-row"><input type="checkbox" name="event_{{ e.key }}" value="true" {% if e.on and e.admin_on %}checked{% endif %}{% if not e.admin_on %} disabled{% endif %}> {{ tr(e.label) }}{% if not e.admin_on %} <span class="badge badge-neutral">{{ _("Yönetici kapattı") }}</span>{% endif %}</label>
+        <div class="hint">{{ e.when }}</div>
+      </div>
+      {% endfor %}
+    </fieldset>
+    <div class="inline-fields">
+      {% if my_status.events | selectattr("key", "equalto", "daily_digest") | list %}
+      <div class="field">
+        <label for="digest_format">{{ _("Günlük özet biçimi") }}</label>
+        <select id="digest_format" name="digest_format" class="input-sm">
+          <option value="" {% if not my_status.digest_format %}selected{% endif %}>{{ _("Yöneticinin seçimi (%(f)s)", f=tr(email_format_labels[rules.email_format])) }}</option>
+          {% for key, label in email_format_labels.items() %}<option value="{{ key }}" {% if my_status.digest_format == key %}selected{% endif %}>{{ tr(label) }}</option>{% endfor %}
+        </select>
+      </div>
+      {% endif %}
+      <div class="field field-action"><button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button></div>
+    </div>
   </form>
   {% else %}
   <p class="muted">{{ _("Kişisel bildirim almak için profilinize e-posta adresi ekleyin.") }} <a href="/profile">{{ _("Profilim") }}</a></p>
@@ -46,7 +69,8 @@
 </div>
 {% endif %}
 
-{# ---- 1) Kanallar ---- #}
+{% if is_admin %}
+{# ---- 1) Kanallar (yalniz yonetici, 2026-12-25: goruntuleyiciye gereksiz) ---- #}
 <div class="channel-grid" id="channels">
   {% set email = channels.email %}
   <div class="card channel-card" id="channel-email">
@@ -221,6 +245,7 @@
   <p class="hint">{{ _("Kapalı kanallardan bildirim gitmez.") }} <a href="#channels">{{ _("Kanallar") }}</a></p>
   {% endif %}
 </div>
+{% endif %}
 
 {% if is_admin %}
 {# ---- Kaynak sahipleri: kisisel bildirim alicilari (2026-12-10) ---- #}
@@ -260,11 +285,18 @@
       {{ _("Özet %(every)s gönderilir ve son %(n)s saati kapsar; belirli bir saat seçilmedi.", every=digest_hours | every, n='%g' | format(digest_hours)) }}
     {% endif %}
   </p>
+  {% if is_admin %}
   <p>{{ _("Son çalışma:") }} {% if digest_last %}{{ digest_last | when }}{% else %}<span class="muted">{{ _("henüz yok") }}</span>{% endif %}
     · {{ _("Sonraki (yaklaşık):") }} {% if digest_next <= now %}<span class="badge badge-info">{{ _("Sırada") }}</span>{% else %}{{ digest_next | when }}{% endif %}</p>
   {% set digest_channels = events | selectattr("key", "equalto", "daily_digest") | first %}
   {% if not ((channels.email.on and digest_channels.email) or (channels.teams.on and digest_channels.teams)) %}
   <p class="hint">{{ _("Özet gönderimi kapalı.") }} <a href="#event-matrix">{{ _("Bildirim kuralları") }}</a></p>
+  {% endif %}
+  {% else %}
+  {% set my_digest = my_status.events | selectattr("key", "equalto", "daily_digest") | first %}
+  {% if not my_status.receives or not my_digest or not my_digest.on or not my_digest.admin_on %}
+  <p class="hint">{{ _("Günlük özet şu an size gönderilmiyor.") }} <a href="#my-notifications">{{ _("Tercihlerim") }}</a></p>
+  {% endif %}
   {% endif %}
 
   {% if is_admin %}

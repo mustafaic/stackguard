@@ -16,7 +16,8 @@ from starlette.requests import Request
 
 from app.auth_service import record_audit
 from app.csrf import require_csrf
-from app.deps import clamp_page, get_db, get_repo_names, render_page, require_admin, require_user, status_redirect
+from app.finding_status import can_set_status, check_owner_decision, statuses_for
+from app.deps import clamp_page, get_db, get_repo_names, render_page, require_user, status_redirect
 from app.finding_queries import secret_query
 from core.access import scope_for_user
 from core.models import SecretFinding, SecretFindingEvent, User
@@ -58,7 +59,8 @@ def secret_detail(request: Request, secret_id: int, db: DbSession = Depends(get_
     return render_page(
         request, "secret_finding_detail.html",
         {"secret": secret, "repo_name": repo_names.get(secret.repo_id, str(secret.repo_id)),
-         "events": events, "manual_statuses": sorted(_MANUAL_ALLOWED_STATUSES)},
+         "events": events, "manual_statuses": statuses_for(user, _MANUAL_ALLOWED_STATUSES),
+         "can_set_status": can_set_status(user, secret.lifecycle_status)},
         user=user,
     )
 
@@ -69,15 +71,17 @@ def update_secret_status(
     new_status: str = Form(""),
     note: str = Form(""),
     db: DbSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_user),
     _csrf: None = Depends(require_csrf),
     return_to: str = Form(""),
 ):
+    """Yonetici her secret'ta; goruntuleyici yalniz kendi repolarinda ve risk kabulu disinda (2026-12-25)."""
     if new_status not in _MANUAL_ALLOWED_STATUSES:
         raise HTTPException(status_code=400, detail="gecersiz durum")
     secret = db.get(SecretFinding, secret_id, with_for_update=True)
-    if secret is None:
+    if secret is None or not scope_for_user(db, user).can_repo(secret.repo_id):
         raise HTTPException(status_code=404, detail="secret bulgusu bulunamadi")
+    check_owner_decision(user, secret.lifecycle_status, new_status)
 
     if new_status == secret.lifecycle_status:
         return RedirectResponse(status_redirect(f"/secrets/{secret_id}", return_to), status_code=303)

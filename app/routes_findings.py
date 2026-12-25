@@ -14,8 +14,8 @@ from starlette.requests import Request
 
 from app.csrf import require_csrf
 from app.finding_queries import finding_query
-from app.finding_status import change_finding_status
-from app.deps import clamp_page, get_db, get_repo_names, render_page, require_admin, require_user, status_redirect
+from app.finding_status import can_set_status, change_finding_status, statuses_for
+from app.deps import clamp_page, get_db, get_repo_names, render_page, require_user, status_redirect
 from app.category_stats import DISPLAY_TZ
 from core.access import scope_for_user
 from core.digest import earliest_finding_due
@@ -116,7 +116,8 @@ def finding_detail(request: Request, finding_id: int, db: DbSession = Depends(ge
     return render_page(
         request, "finding_detail.html",
         {"finding": finding, "repo_name": repo_names.get(finding.repo_id, str(finding.repo_id)),
-         "events": events, "manual_statuses": sorted(_MANUAL_ALLOWED_STATUSES), "sla": sla,
+         "events": events, "manual_statuses": statuses_for(user, _MANUAL_ALLOWED_STATUSES), "sla": sla,
+         "can_set_status": can_set_status(user, finding.lifecycle_status),
          "source_runs": source_runs},
         user=user,
     )
@@ -128,10 +129,11 @@ def update_finding_status(
     new_status: str = Form(""),
     reason: str = Form(""),
     db: DbSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_user),
     _csrf: None = Depends(require_csrf),
     return_to: str = Form(""),
 ):
+    """Yonetici her bulguda; goruntuleyici yalniz kendi kaynaklarinda ve risk kabulu disinda (2026-12-25)."""
     if new_status not in _MANUAL_ALLOWED_STATUSES:
         raise HTTPException(status_code=400, detail="bu durum panelden elle ayarlanamaz")
     try:

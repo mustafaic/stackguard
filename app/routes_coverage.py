@@ -16,12 +16,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.requests import Request
 
-from app.i18n import N_
+from sqlalchemy.orm import defer
+
+from app.i18n import N_, gettext as _
 from app.deps import get_db, get_repo_names, render_page, require_user
-from app.infra_queries import host_coverage, image_coverage
+from app.finding_sources import image_names_in_scope
+from app.infra_queries import SCAN_STALE_HOURS, host_coverage, image_coverage
 from core.access import scope_for_user
 from core.config import load_settings
-from core.models import DEFAULT_REF, Repository, ScanRun, ScanTrigger, User
+from core.models import DEFAULT_REF, Image, Repository, ScanRun, ScanTrigger, User
 
 router = APIRouter()
 _settings = load_settings()
@@ -40,6 +43,78 @@ BLIND_SPOT_LABELS = {
     "unpinned_requirement": N_("requirements.txt'te sürümü sabitlenmemiş satırlar"),
     "manifest_spec_unparsed": N_("package.json'da sürüm aralığı olmayan şartnameler (dist-tag/git/URL/workspace) — aralık eşleşmesi yapılamaz"),
 }
+
+
+def _row(kind, name, href, last, tone, status, hint=""):
+    return {"kind": kind, "name": name, "href": href, "last": last, "tone": tone, "status": status, "hint": hint}
+
+
+def viewer_rows(db, scope, repos, latest_by_repo, stale_days, hcov, now):
+    """Goruntuleyicinin sade kapsam tablosu (2026-12-25, kullanici: "cok sade gosterelim"): sorumlu oldugu her
+    kaynak icin TEK satir ve TEK durum. Oncelik: tarama sorunu > bilgi > guncel. Sorunlu satirlar uste."""
+    rows = []
+    for repo in repos:
+        run = latest_by_repo.get(repo.github_repo_id)
+        last = (run.finished_at or run.started_at) if run else None
+        href = f"/repositories/{repo.github_repo_id}"
+        if repo.scan_excluded or not repo.is_active:
+            row = _row("repo", repo.full_name, href, last, "neutral", _("Taranmıyor"), _("Yönetici bu repoyu taramadan çıkardı."))
+        elif run is None:
+            row = _row("repo", repo.full_name, href, None, "warning", _("Henüz taranmadı"), _("İlk tarama bekleniyor."))
+        elif run.status in ("partial", "failed", "needs_review"):
+            row = _row("repo", repo.full_name, href, last, "warning", _("Son tarama tamamlanamadı"), _("Bulgular eksik olabilir."))
+        elif repo.archived:
+            row = _row("repo", repo.full_name, href, last, "neutral", _("Arşivlenmiş repo"))
+        elif repo.github_repo_id in stale_days:
+            row = _row("repo", repo.full_name, href, last, "warning", _("%(n)d gündür taranmadı") % {"n": stale_days[repo.github_repo_id]})
+        elif not (run.details or {}).get("files"):
+            row = _row("repo", repo.full_name, href, last, "neutral", _("Bağımlılık dosyası yok"), _("Taranacak bağımlılık bulunamadı."))
+        else:
+            row = _row("repo", repo.full_name, href, last, "success", _("Güncel"))
+        rows.append(row)
+
+    # Imajlar "Bana atananlar" ile ayni kural: ad basina tek satir, durum o adin en son taranan surumunden.
+    names = image_names_in_scope(db, scope)
+    by_digest = {i.digest: i for i in db.scalars(select(Image).options(defer(Image.sbom_gz)).where(
+        Image.digest.in_(sorted({d for ds in names.values() for d in ds})))).all()} if names else {}
+    epoch = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    for name, digests in names.items():
+        image = max((by_digest[d] for d in digests if d in by_digest), key=lambda i: i.last_matched_at or epoch, default=None)
+        if image is None:
+            continue
+        href, last = f"/infra/images/{image.digest}", image.last_matched_at
+        if image.status in ("not_assessed", "failed"):
+            row = _row("image", name, href, last, "warning", _("Taranamadı"), _("İmaj indirilemedi ya da içeriği okunamadı."))
+        elif image.status != "ready" or last is None:
+            row = _row("image", name, href, last, "warning", _("Henüz taranmadı"), _("İlk tarama bekleniyor."))
+        elif image.last_match_status != "success":
+            row = _row("image", name, href, last, "warning", _("Son tarama tamamlanamadı"), _("Bulgular eksik olabilir."))
+        elif (now - last).total_seconds() > SCAN_STALE_HOURS * 3600:
+            row = _row("image", name, href, last, "warning", _("Tarama gecikti"))
+        else:
+            row = _row("image", name, href, last, "success", _("Güncel"))
+        rows.append(row)
+
+    failed, never, stale, partial = ({h.id for h in hcov[k]} for k in ("collect_failed", "never", "stale", "partial"))
+    for host in hcov["hosts"]:
+        href, last = f"/infra/servers/{host.id}", host.last_success_scan_at
+        if not host.enabled:
+            row = _row("host", host.hostname, href, last, "neutral", _("Taranmıyor"), _("Yönetici bu sunucunun taramasını kapattı."))
+        elif host.id in failed:
+            hint = (_("Sunucunun SSH anahtarı değişmiş; yönetici onaylayana kadar toplama durur.")
+                    if host.last_collect_error == "host_key_mismatch" else _("Sunucuya bağlanılamadı ya da bilgi toplanamadı."))
+            row = _row("host", host.hostname, href, last, "warning", _("Son tarama başarısız"), hint)
+        elif host.id in never:
+            row = _row("host", host.hostname, href, None, "warning", _("Henüz taranmadı"), _("İlk tarama bekleniyor."))
+        elif host.id in partial:
+            row = _row("host", host.hostname, href, last, "warning", _("Son tarama tamamlanamadı"), _("Bulgular eksik olabilir."))
+        elif host.id in stale:
+            row = _row("host", host.hostname, href, last, "warning", _("Tarama gecikti"))
+        else:
+            row = _row("host", host.hostname, href, last, "success", _("Güncel"))
+        rows.append(row)
+    order = {"warning": 0, "neutral": 1, "success": 2}
+    return sorted(rows, key=lambda r: (order[r["tone"]], r["kind"], r["name"].lower()))
 
 
 @router.get("/coverage")
@@ -85,6 +160,12 @@ def coverage(request: Request, db: DbSession = Depends(get_db), user: User = Dep
         .order_by(ScanTrigger.created_at)
         .limit(200)
     ).scalars().all()
+
+    if user.role != "admin":
+        # Goruntuleyici: tek sade tablo; yoneticinin ayrintili kapsam bolumleri hesaplanmaz.
+        rows = viewer_rows(db, scope, repos, latest_by_repo, {run.repo_id: days for run, days in stale},
+                           host_coverage(db, _settings.rhel_validated, scope=scope), now)
+        return render_page(request, "coverage.html", {"rows": rows}, user=user)
 
     archived_or_fork = [r for r in repos if r.archived or r.fork]
 

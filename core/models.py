@@ -395,7 +395,10 @@ class User(Base):
     docs/ASSUMPTIONS.md #14) -- sadece parola ile giris yapilir."""
 
     __tablename__ = "users"
-    __table_args__ = (CheckConstraint("role in ('admin','viewer')", name="users_role_check"),)
+    __table_args__ = (
+        CheckConstraint("role in ('admin','viewer')", name="users_role_check"),
+        CheckConstraint("digest_format in ('text', 'both')", name="users_digest_format_check"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
@@ -417,6 +420,10 @@ class User(Base):
     # NULL = kisisel bildirim yok. `notify_email` kullanicinin kendi tercihidir (Bildirimler sayfasi).
     email: Mapped[Optional[str]] = mapped_column(String(254), nullable=True)
     notify_email: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
+    # Kisisel tercih (2026-12-25): olay -> acik/kapali; NULL ya da eksik anahtar = acik (core/access.py).
+    notify_events: Mapped[Optional[dict[str, bool]]] = mapped_column(JSONB, nullable=True)
+    # Kisisel gunluk ozet bicimi: "text" | "both"; NULL = yoneticinin bildirim kuralindaki bicim.
+    digest_format: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     # Otomatik sahip atama (2026-12-11): bu kullanicinin GitHub kullanici adi. Repoda en cok commit atan kisiyi
     # panel kullanicisina esler (core/owner_assignment.py). NULL = eslesmemis. Buyuk/kucuk harf ayrimi yok (benzersiz).
     github_login: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)

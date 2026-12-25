@@ -174,8 +174,9 @@
     {% else %}{{ _("İsteğe bağlıdır. Denetim kaydına yazılır.") }}{% endif %}</p>
 {%- endmacro %}
 
-{# A4: bulgu durumunu elle degistirme (yalniz admin). RESOLVED secenek degildir. #}
-{% macro status_form(action, statuses, current, csrf_token, return_to="", submitted=none) -%}
+{# A4: bulgu durumunu elle degistirme. Yonetici her bulguda; kaynak sahibi kendi kaynaginda, risk kabulu disinda
+   (2026-12-25, `owner=True` aciklama satiri ekler). RESOLVED secenek degildir. #}
+{% macro status_form(action, statuses, current, csrf_token, return_to="", submitted=none, owner=False) -%}
 <div class="card" id="status-change">
   <h2>{{ _("Durumu değiştir") }}</h2>
   <form method="post" action="{{ action }}" data-confirm="{{ _('Bulgunun durumu değiştirilsin mi?') }}" data-confirm-body="{{ _('Bu işlem aynı bulgunun bu kaynaktaki açık kayıtlarına uygulanır. Değişen her kayıt için gerekçe denetim kaydına yazılır.') }}" data-confirm-label="{{ _('Durumu değiştir') }}">
@@ -184,6 +185,7 @@
     {{ decision_fields(statuses, current, "infra", submitted) }}
   </form>
   <p class="hint">{{ _("Çözülen bulguları tarama motoru otomatik kapatır.") }}</p>
+  {% if owner %}<p class="hint">{{ _("Kendi kaynağınızın bulgusu: risk kabulünü yalnız yöneticiler verebilir.") }}</p>{% endif %}
 </div>
 {%- endmacro %}
 
@@ -402,12 +404,15 @@
    de BIREBIR tekrarlaniyordu (kullanici geri bildirimi: birlestirilebilecek
    birkac menu). Artik tek giris noktasi (sidebar'da sadece "Sistem sagligi"),
    sekmeler halinde; eski Altyapi "Genel bakis" (imaj/sunucu tarama sagligi) da burada. #}
-{% macro health_nav(active) -%}
+{#- Goruntuleyicide tek sayfa (Kapsam) kalir: sekme seridi gosterilmez (2026-12-25). -#}
+{% macro health_nav(active, admin=True) -%}
+{% if admin %}
 <nav class="subnav" aria-label="{{ _('Sistem sağlığı sayfaları') }}">
   <a href="/health" {% if active == "/health" %}class="active" aria-current="page"{% endif %}>{{ _("Sistem sağlığı") }}</a>
   <a href="/coverage" {% if active == "/coverage" %}class="active" aria-current="page"{% endif %}>{{ _("Kapsam (taranamayanlar)") }}</a>
   <a href="/infra" {% if active == "/infra" %}class="active" aria-current="page"{% endif %}>{{ _("Altyapı taraması") }}</a>
 </nav>
+{% endif %}
 {%- endmacro %}
 
 {% macro avatar(person, zoom=False) -%}

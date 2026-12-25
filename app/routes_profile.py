@@ -1,6 +1,7 @@
 """Member directory profiles. GitHub mappings grant access and stay admin-managed."""
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 from io import BytesIO
 from threading import BoundedSemaphore
@@ -18,10 +19,10 @@ from app.auth_service import record_audit
 from app.csrf import require_csrf
 from app.deps import SESSION_COOKIE_NAME, get_db, render_page, require_user
 from app.i18n import gettext as _
-from app.routes_users import _clean_email, _target_or_404
+from app.routes_users import _clean_email, _target_or_404, last_logins
 from core import auth
-from core.access import KIND_HOST, KIND_IMAGE, KIND_REPO, owned_keys, scope_for_user
-from core.models import Host, RepoContributor, Repository, Session as UserSession, User
+from core.access import KIND_HOST, KIND_IMAGE, KIND_REPO, AccessScope, owned_keys, scope_for_user
+from core.models import ApiToken, AuditLog, Host, RepoContributor, Repository, Session as UserSession, User
 
 router = APIRouter()
 register_heif_opener(thumbnails=False)
@@ -88,24 +89,64 @@ def _resource_links(db, keys) -> dict:
     return out
 
 
+def _shared_keys(keys: dict, scope: AccessScope) -> dict:
+    """Baskasinin kaynaklarindan yalniz bakan kisinin de sorumlu oldugu (ortak) olanlar."""
+    return {
+        KIND_REPO: {k for k in keys.get(KIND_REPO, ()) if k.isdigit() and int(k) in scope.repo_ids},
+        KIND_HOST: {k for k in keys.get(KIND_HOST, ()) if k.isdigit() and int(k) in scope.host_ids},
+        KIND_IMAGE: {k for k in keys.get(KIND_IMAGE, ()) if k in scope.image_names},
+    }
+
+
+def _account(db, target) -> dict:
+    """Yoneticinin baska bir kullanicinin profilinde gordugu hesap bilgileri (2026-12-25). Parola ve token
+    degerleri hicbir zaman donmez; token icin yalniz ad, kapsam ve zamanlar."""
+    from app.routes_audit import ACTION_LABELS
+    from app.routes_notifications import EMAIL_FORMAT_LABELS, delivery_status
+
+    now = dt.datetime.now(dt.timezone.utc)
+    sessions = db.scalar(select(func.count()).select_from(UserSession).where(
+        UserSession.user_id == target.id, UserSession.revoked_at.is_(None), UserSession.expires_at > now)) or 0
+    last_seen = db.scalar(select(func.max(UserSession.last_seen_at)).where(UserSession.user_id == target.id))
+    tokens = db.execute(select(ApiToken).where(ApiToken.user_id == target.id)
+                        .order_by(ApiToken.revoked_at.is_not(None), ApiToken.created_at.desc())).scalars().all()
+    actions = db.execute(select(AuditLog).where(AuditLog.actor_user_id == target.id)
+                         .order_by(AuditLog.id.desc()).limit(10)).scalars().all()
+    return {
+        "now": now, "last_login": last_logins(db, [target.id]).get(target.id), "last_seen": last_seen,
+        "sessions": sessions, "locked": bool(target.locked_until and target.locked_until > now),
+        "tokens": tokens, "actions": actions, "action_labels": ACTION_LABELS,
+        "delivery": delivery_status(db, [target])[target.id], "format_labels": EMAIL_FORMAT_LABELS,
+    }
+
+
 def _profile(request, db, user, target, *, error=None, saved=False, entered=None):
     self_view = user.id == target.id
-    can_follow = self_view or user.role == "admin"
+    admin = user.role == "admin"
+    if not (self_view or admin or target.is_active):
+        # Uye dizini (2026-12-25): goruntuleyici devre disi hesabin profilini acamaz.
+        raise HTTPException(status_code=404, detail="kullanici bulunamadi")
+    can_follow = self_view or admin
     keys = owned_keys(db, target.id)
+    viewer_scope = None if can_follow else scope_for_user(db, user)
+    if viewer_scope is not None:
+        # Goruntuleyici baskasinin profilinde yalniz ORTAK kaynaklari gorur; digerlerinin adi/sayisi gosterilmez.
+        keys = _shared_keys(keys, viewer_scope)
     repos = []
     if target.github_login:
-        # Other members' public summaries contain names and counts only.
         query = (
             select(Repository.github_repo_id, Repository.full_name, RepoContributor.contributions)
             .join(RepoContributor, RepoContributor.repo_id == Repository.github_repo_id)
             .where(func.lower(RepoContributor.login) == target.github_login.lower())
         )
-        if self_view:
+        if not admin:
+            # Kendi profili ya da baskasininki: yalniz bakan kisinin erisebildigi repolar.
             query = query.where(scope_for_user(db, user).clause(Repository))
         repos = db.execute(query.order_by(RepoContributor.contributions.desc(), Repository.full_name).limit(10)).all()
     return render_page(request, "profile.html", {
         "target": target, "self_view": self_view, "can_follow": can_follow, "resources": _resource_links(db, keys),
-        "repos": repos, "entered": entered or target, "flash_error": error,
+        "shared_only": viewer_scope is not None, "repos": repos, "entered": entered or target, "flash_error": error,
+        "account": _account(db, target) if admin and not self_view else None,
         "flash_ok": _("Değişiklikler kaydedildi.") if saved else None,
     }, user=user, status_code=400 if error else 200)
 

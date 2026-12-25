@@ -37,6 +37,9 @@ def _update_context(db: DbSession) -> dict:
 
 @router.get("/health")
 def health_page(request: Request, update: str = "", logs: str = "", db: DbSession = Depends(get_db), user: User = Depends(require_user)):
+    if user.role != "admin":
+        # Servis/dongu/kuyruk durumu operasyonel bilgi; goruntuleyici kendi kaynaklarinin kapsamini gorur (2026-12-25).
+        return RedirectResponse("/coverage", status_code=303)
     context = {"health": build_health(db, _settings, scope=scope_for_user(db, user)), "update": _update_context(db)}
     if user.role == "admin":
         context["retention_choices"] = diagnostics.RETENTION

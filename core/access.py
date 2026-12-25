@@ -383,6 +383,13 @@ class OwnerRecipient:
     username: str
     email: str
     scope: AccessScope
+    # Kisisel tercih (users.notify_events): olay -> acik/kapali; eksik anahtar = acik.
+    events: Optional[Dict[str, bool]] = None
+    # Kisisel gunluk ozet bicimi ("text" | "both"); None = yoneticinin kurali.
+    digest_format: Optional[str] = None
+
+    def wants(self, event_type: Optional[str]) -> bool:
+        return event_type is None or bool((self.events or {}).get(event_type, True))
 
 
 class Audience(list):
@@ -398,11 +405,12 @@ class Audience(list):
         return len(self) > 0 or bool(self.owners)
 
 
-def recipients_for(recipients: Any, kind: str, key: Any) -> List[str]:
-    """Bir kaynaga ait bildirimin alicilari: genel alicilar + o kaynagin kapsamindaki sahipler (tekrarsiz)."""
+def recipients_for(recipients: Any, kind: str, key: Any, event_type: Optional[str] = None) -> List[str]:
+    """Bir kaynaga ait bildirimin alicilari: genel alicilar + o kaynagin kapsamindaki, o olayi kapatmamis
+    sahipler (tekrarsiz)."""
     out: List[str] = list(recipients or [])
     for owner in getattr(recipients, "owners", ()):
-        if owner.scope.allows(kind, key) and owner.email not in out:
+        if owner.scope.allows(kind, key) and owner.wants(event_type) and owner.email not in out:
             out.append(owner.email)
     return out
 
@@ -424,7 +432,8 @@ def owner_recipients(session: Session, allowed_domains: Iterable[str]) -> List[O
         scope = scope_for_user(session, user)
         if scope.empty:
             continue
-        out.append(OwnerRecipient(user_id=user.id, username=user.username, email=user.email, scope=scope))
+        out.append(OwnerRecipient(user_id=user.id, username=user.username, email=user.email, scope=scope,
+                                  events=user.notify_events, digest_format=user.digest_format))
     return out
 
 

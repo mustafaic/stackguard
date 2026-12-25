@@ -735,9 +735,10 @@ def _send_daily_digest(
     # E-posta bicimi (Bildirimler sayfasi): yalniz ozet | ozet + ayrinti listesi eki (tek Excel dosyasi: sayilarin
     # arkasindaki bulgular, aciliyete gore sirali, core/digest_report.py). E-posta HTML + ayni icerikli duz metin;
     # Teams'e yalniz sayi giden metin.
-    def send_email_digest(digest_counts_: dict, recipients: List[str]) -> dict:
-        attachments = options.attachments(session, digest_counts_)
-        digest_ = options.render(digest_counts_)
+    def send_email_digest(digest_counts_: dict, recipients: List[str], email_format: Optional[str] = None) -> dict:
+        opts = options.with_format(email_format)
+        attachments = opts.attachments(session, digest_counts_)
+        digest_ = opts.render(digest_counts_)
         record_and_maybe_send(
             session, event_type=EVENT_DAILY_DIGEST, dedup_key=dedup_key, channel=CHANNEL_EMAIL,
             recipients=recipients, subject=digest_["subject"], body=digest_["body"], smtp_settings=smtp_settings,
@@ -753,12 +754,12 @@ def _send_daily_digest(
     # adres genel ozeti zaten aldi, tekrar gonderilmez).
     if smtp_settings and smtp_settings.wants(EVENT_DAILY_DIGEST):
         for owner in getattr(notify_recipients, "owners", ()):
-            if owner.email in general:
+            if owner.email in general or not owner.wants(EVENT_DAILY_DIGEST):
                 continue
             try:
                 with session.begin_nested():
                     owner_counts = options.counts(session, access=owner.scope)
-                    send_email_digest(owner_counts, [owner.email])
+                    send_email_digest(owner_counts, [owner.email], owner.digest_format)
             except Exception:  # noqa: BLE001 - bir sahibin ozeti digerlerini durdurmamali
                 LOG.exception("Kaynak sahibi ozeti gonderilemedi: user=%s", owner.username)
     if digest is None:
