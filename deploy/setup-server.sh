@@ -574,8 +574,19 @@ setup_env() {
 }
 
 # --- 6-7. baslatma ve saglik -------------------------------------------------------------------
+fix_gate_perms() {
+  # ssh-gate uid 13 ile, yetkisiz calisir: kisitli umask (027/077) ile klonlanan repoda bu dosyalari
+  # okuyamaz ve surekli yeniden baslar. Dosyalar sir icermez.
+  local d
+  d=$(env_get SSH_GATE_ALLOW_DIR)
+  chmod o+r "$DEPLOY/proxy/ssh-gate.conf" 2>/dev/null \
+    && chmod -R o+rX "$DEPLOY/proxy/ssh-gate-allow" 2>/dev/null \
+    || warn "ssh-gate dosyalarina okuma izni verilemedi: chmod -R o+rX '$DEPLOY/proxy'"
+  if [ -n "$d" ]; then info "SSH_GATE_ALLOW_DIR=$d: dizin ve dosyalari herkesce okunabilir olmali (ssh-gate uid 13)."; fi
+}
 start_stack() {
   step "6/8 Derleme ve baslatma"
+  fix_gate_perms
   if [ -n "$(dc ps -q postgres 2>/dev/null)" ]; then
     info "Calisan kurulum var: once sifreli yedek aliniyor (RUNBOOK 1.10)..."
     if dc run --rm -T backup < /dev/null; then ok "Guncelleme oncesi yedek alindi"; BACKUP_DONE=true
@@ -614,7 +625,7 @@ check_running() {
 }
 check_http() {
   local body
-  if body=$(curl -fsS --max-time 5 "http://127.0.0.1:$1/healthz" 2>&1) && printf '%s' "$body" | grep -q '"ok"'; then
+  if body=$(curl -fsS --noproxy '*' --max-time 5 "http://127.0.0.1:$1/healthz" 2>&1) && printf '%s' "$body" | grep -q '"ok"'; then
     ok "$2 /healthz (port $1): ok"
   else
     fail "$2 /healthz (port $1) yanit vermiyor: $body"
