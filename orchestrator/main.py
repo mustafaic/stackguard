@@ -732,8 +732,8 @@ def _send_daily_digest(
     dedup_key = f"daily_digest:{now.date().isoformat()}"
     if force:
         dedup_key += f":manual:{now.strftime('%H%M%S%f')}"
-    # E-posta bicimi (Bildirimler sayfasi): yalniz ozet | ozet + ayrinti listesi eki (tek Excel dosyasi: sayilarin
-    # arkasindaki bulgular, aciliyete gore sirali, core/digest_report.py). E-posta HTML + ayni icerikli duz metin;
+    # Excel eki bildirim esigi ve yama kosulundan bagimsiz tum aciklari icerir (core/digest_report.py).
+    # E-posta HTML + ayni icerikli duz metin;
     # Teams'e yalniz sayi giden metin.
     def send_email_digest(digest_counts_: dict, recipients: List[str], email_format: Optional[str] = None) -> dict:
         opts = options.with_format(email_format)

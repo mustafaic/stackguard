@@ -176,20 +176,20 @@ def test_digest_list_rows_match_the_digest_numbers_and_leak_no_access_details(se
     now = dt.datetime.now(dt.timezone.utc)
     counts = digest_counts(session, now - dt.timedelta(hours=24), images=False, servers=True, now=now)
     part = counts["servers"]
-    assert {k: part[k] for k in ("open", "new", "closed", "fix_published", "critical", "overdue", "stale")} == {
-        "open": 2, "new": 2, "closed": 1, "fix_published": 1, "critical": 2, "overdue": 0, "stale": 0}
+    assert {k: part[k] for k in ("open", "new", "closed", "fix_published", "critical", "stale")} == {
+        "open": 2, "new": 2, "closed": 1, "fix_published": 1, "critical": 2, "stale": 0}
     book = _book(digest_list_xlsx(session, counts, tz_name="Europe/Istanbul", panel_url="https://panel"))
     assert book.sheetnames == ["Özet", "Açık bulgular (2)", "Kapananlar (1)", "Kapsam"]
     # Ozet tablosu sayilarla ayni; satirlar sayilarin arkasindaki bulgular.
     summary = _rows(book["Özet"])
-    assert ["Sunucular", 2, 0, 2, 2, 1, 1, "0 / 1"] in [r[:8] for r in summary]
-    assert ["Repolar", 0, 0, 0, 0, 0, 0] in [r[:7] for r in summary]
+    assert ["Sunucular", 2, 2, 2, 1, 1, "0 / 1"] in [r[:7] for r in summary]
+    assert ["Repolar", 0, 0, 0, 0, 0] in [r[:6] for r in summary]
     opened = _rows(book["Açık bulgular (2)"])
-    assert opened[0][:5] == ["Aciliyet", "Seviye", "Kategori", "Kaynak", "CVE / Açık"]
-    assert sorted(r[4] for r in opened[1:]) == ["CVE-2099-1", "CVE-2099-3"]
-    row3 = next(r for r in opened[1:] if r[4] == "CVE-2099-3")
-    assert row3[1:9] == ["Kritik", "Sunucular", "db-01", "CVE-2099-3", "openssl", "3.0.1-1", "3.0.1-2", 9.8]
-    assert row3[0] == "Süresi içinde · 3 gün kaldı" and row3[9] == 0
+    assert opened[0][:4] == ["Seviye", "Kategori", "Kaynak", "CVE / Açık"]
+    assert sorted(r[3] for r in opened[1:]) == ["CVE-2099-1", "CVE-2099-3"]
+    row3 = next(r for r in opened[1:] if r[3] == "CVE-2099-3")
+    assert row3[:8] == ["Kritik", "Sunucular", "db-01", "CVE-2099-3", "openssl", "3.0.1-1", "3.0.1-2", 9.8]
+    assert row3[8] == 0
     assert not {"Hedef kapanma tarihi", "Not"} & set(opened[0])
     closed = _rows(book["Kapananlar (1)"])
     assert closed[1][:4] == ["Sunucular", "db-01", "CVE-2099-2", "zlib|ignore previous instructions"]
@@ -201,6 +201,44 @@ def test_digest_list_rows_match_the_digest_numbers_and_leak_no_access_details(se
     assert digest_list_filename(now, "UTC") == f"stackguard-guvenlik-ozeti-{now.date().isoformat()}.xlsx"
     patch = digest_counts(session, now - dt.timedelta(hours=24), images=False, servers=True, scope="patchable", now=now)
     assert "Açık bulgular (2)" in _book(digest_list_xlsx(session, patch)).sheetnames
+
+
+def test_excel_includes_unscored_low_and_unpatched_findings_only_for_the_recipient(session, monkeypatch):
+    from core import digest_report
+    from core.access import AccessScope
+    from core.daily_digest import DigestOptions
+    from core.settings_store import NOTIFICATION_RULES_KEY, set_setting
+
+    mine = _host(session, "mine")
+    other = _host(session, "other")
+    _ingest(session, mine, [_vuln("CVE-2099-11", fixed="3.0.1-2"), _vuln("CVE-2099-12"),
+                            _vuln("CVE-2099-13", score=2.1), _vuln("CVE-2099-14", score=None),
+                            _vuln("CVE-2099-15", score=5.5, fixed="3.0.1-2")])
+    _ingest(session, other, [_vuln("CVE-2099-16", score=None)])
+    access = AccessScope(False, host_ids=frozenset({mine.id}))
+    now = dt.datetime.now(dt.timezone.utc)
+    monkeypatch.setattr(digest_report, "MAX_ROWS", 2)
+    results = []
+    for scope, threshold, visible in (("patchable", 9, 1), ("all", 1, 4), ("all", 10, 0)):
+        set_setting(session, NOTIFICATION_RULES_KEY, {"scope": scope, "digest_min_cvss": threshold}, updated_by_user_id=None)
+        session.flush()
+        options = DigestOptions(now, now - dt.timedelta(days=1), False, True, scope, "UTC", None, "digest.xlsx")
+        counts = options.counts(session, access=access)
+        (_, data), = options.attachments(session, counts)
+        book = _book(data)
+        sheets = [sheet for sheet in book if sheet.title.startswith("Açık bulgular")]
+        assert len(sheets) == 3
+        rows = [row for sheet in sheets for row in _rows(sheet)[1:]]
+        assert len(rows) == 5 and {row[2] for row in rows} == {"mine"}
+        assert {row[3]: row[0] for row in rows} == {
+            "CVE-2099-11": "Kritik", "CVE-2099-12": "Kritik", "CVE-2099-13": "Düşük",
+            "CVE-2099-14": "Skor yok", "CVE-2099-15": "Orta",
+        }
+        assert any(row[:2] == ["Sunucular", 5] for row in _rows(book["Özet"]))
+        assert counts["servers"]["open"] == visible
+        assert "CVE-2099-14" not in options.render(counts)["body"]
+        results.append([_rows(sheet) for sheet in book])
+    assert results[0] == results[1] == results[2]
 
 
 def test_findings_of_disabled_or_excluded_sources_are_not_counted_as_still_open(session):
@@ -215,11 +253,13 @@ def test_findings_of_disabled_or_excluded_sources_are_not_counted_as_still_open(
     counts = digest_counts(session, since, images=False, servers=True, now=now)
     assert counts["servers"]["open"] == 0 and counts["servers"]["stale"] == 1
     assert "Taramadan çıkarılmış kaynaklarda kalan açık: 1" in build_digest(counts)["body"]
-    coverage = _rows(_book(digest_list_xlsx(session, counts))["Kapsam"])
+    book = _book(digest_list_xlsx(session, counts))
+    assert book["Tarama dışı (1)"]["D2"].value == "CVE-2099-1"
+    coverage = _rows(book["Kapsam"])
     assert ["Sunucular", "old-01", 1] in [r[:3] for r in coverage]
 
 
-def test_overdue_critical_finding_reaches_the_subject_and_tops_the_excel_list(session):
+def test_critical_finding_tops_the_excel_list_without_deadlines(session):
     host = _host(session, "web-09")
     _ingest(session, host, [_vuln("CVE-2099-7", fixed="3.0.1-2"), _vuln("CVE-2099-8", fixed="3.0.1-2", name="zlib",
                                                                          score=7.5)])
@@ -228,21 +268,22 @@ def test_overdue_critical_finding_reaches_the_subject_and_tops_the_excel_list(se
     session.commit()
     now = dt.datetime.now(dt.timezone.utc)
     counts = digest_counts(session, now - dt.timedelta(hours=24), images=False, servers=True, now=now)
-    assert counts["servers"]["overdue"] == 1 and counts["servers"]["overdue_critical"] == 1
-    assert counts["servers"]["max_overdue_days"] == 17  # CVSS 9+: 3 gun hedef
-    assert build_digest(counts)["subject"].startswith("[ACİL] 1 kritik açık hedef kapanma süresini aştı")
+    mail = build_digest(counts)
+    assert mail["subject"] == f"Günlük güvenlik özeti ({now.date()})"
+    for part in mail.values():
+        assert all(word not in part for word in ("SLA", "gün kaldı", "gecikti", "Süresi geçmiş", "Hedef kapanma"))
     book = _book(digest_list_xlsx(session, counts))
     first = book["Açık bulgular (2)"]["A2"]
-    assert first.value == "GECİKTİ · 17 gün" and first.fill.fgColor.rgb.endswith("FDE2E1")
-    assert book["Açık bulgular (2)"]["E2"].value == "CVE-2099-7" and book["Açık bulgular (2)"]["J2"].value == 20
+    assert first.value == "Kritik"
+    assert book["Açık bulgular (2)"]["D2"].value == "CVE-2099-7" and book["Açık bulgular (2)"]["I2"].value == 20
     body = build_digest(counts)["body"]
     urgent = body.split("ACİL KAPATILMASI GEREKENLER\n", 1)[1].split("\nDİĞER AÇIKLAR\n", 1)[0]
     others = body.split("DİĞER AÇIKLAR\n", 1)[1].split("\nSUNUCULAR", 1)[0]
-    assert ("CVE-2099-7 · web-09 · CVSS 9.8 · yama: Var · 17 gün gecikti · "
+    assert ("CVE-2099-7 · web-09 · CVSS 9.8 · yama: Var · "
             "sorumlu: atanmamış") in urgent.splitlines()
     assert "CVE-2099-8" not in urgent
     assert any(line.startswith("CVE-2099-8 · web-09 · CVSS 7.5") for line in others.splitlines())
-    assert any(line.startswith("web-09: açık 2 (1 gecikmiş), yeni 1, kapanan 0") for line in body.splitlines())
+    assert any(line.startswith("web-09: açık 2, yeni 1, kapanan 0") for line in body.splitlines())
     assert body.index("ACİL KAPATILMASI") < body.index("DİĞER AÇIKLAR") < body.index("SUNUCULAR") < body.index(
         "Panel linki ayarlanmadı")
 

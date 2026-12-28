@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 
 from core.models import Setting
 
-SLA_DAYS_KEY = "sla_days"
 NOTIFICATIONS_KEY = "notifications"
 VIEWER_TRIGGER_KEY = "viewer_manual_trigger"
 TEAMS_KEY = "teams"
@@ -81,7 +80,7 @@ DEFAULT_TEAMS: dict[str, Any] = {
 #                  olanlar + aktif istismar edilenler (KEV, yamasi olmasa da). Yamasi SONRADAN cikan bulgu, yama ciktigi turda bildirilir (FIX_AVAILABLE olayi).
 #                  Gunluk ozetteki acik/kapanan sayilari da ayni kapsamla sayilir. Secret ve host anahtari
 #                  olaylarinda yama kavrami yok: her zaman gonderilir.
-#   email_format : "text" = yalniz ozet metni | "both" = ozet metni + ayrinti listesi eki (tek .md dosyasi,
+#   email_format : "text" = yalniz ozet metni | "both" = ozet metni + tum aciklarin Excel eki (kapsam ve CVSS filtresi uygulanmaz,
 #                  core/digest_report.py). Eski "md" degeri "both" olarak okunur.
 #                  Teams webhook dosya eki tasiyamaz: Teams'e her zaman kisa metin gider.
 #   critical_min_cvss : ANINDA bildirim esigi (kritik repo / imaj / sunucu bulgusu): CVSS >= bu deger. Varsayilan 9.

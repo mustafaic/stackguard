@@ -8,19 +8,15 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any, Dict, List, Mapping, Optional
 
-from sqlalchemy import Date, and_, case, cast, func, not_, or_, select
+from sqlalchemy import Date, case, cast, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 
 from app.chart_helpers import bar_percentages, daily_open_counts, donut_segments, trend_polyline_points
 from app.i18n import N_
-from core.config import load_settings
 from core.finding_dedupe import (
     GROUP_FIELDS, OPEN_STATUSES, distinct_only, panel_clusters, repeats, shared_id_rows,
 )
 from core.view_policy import actionable_clause
-from core.sla import DEFAULT_SLA_DAYS, local_date, zone
-
-DISPLAY_TZ = load_settings().display_timezone
 
 TREND_DAYS = 90
 EPSS_HIGH = 0.10  # app/deps.py epss_badge ile ayni esik
@@ -49,50 +45,28 @@ def _open(model: Any, where: tuple) -> tuple:
     return (model.lifecycle_status.in_(OPEN_STATUSES), *where)
 
 
-def overdue_clause(model: Any, sla_days: Mapping[str, int], today: dt.date) -> Any:
-    """core.sla.compute_due_date + is_overdue ile AYNI kural: ilk gorulme gunu + hedef gun < bugun (yerel gun)."""
-    seen = cast(func.timezone(getattr(zone(DISPLAY_TZ), "key", "UTC"), model.first_seen_at), Date)
-
-    def older(tier: str) -> Any:
-        return seen < today - dt.timedelta(days=sla_days.get(tier, DEFAULT_SLA_DAYS[tier]))
-
-    score = model.severity_cvss_score
-    kev = model.kev.is_(True)
-    return or_(
-        and_(kev, older("kev")),
-        and_(not_(kev), score >= 9, older("cvss_9")),
-        and_(not_(kev), score >= 7, score < 9, older("cvss_7")),
-        and_(not_(kev), score >= 4, score < 7, older("cvss_4")),
-        and_(not_(kev), or_(score.is_(None), score < 4), older("default")),
-    )
-
-
-def totals(db: DbSession, model: Any, sla_days: Mapping[str, int], *where: Any, today: Optional[dt.date] = None) -> Dict[str, Any]:
-    """Acik bulgu ozeti: toplam, siddet dagilimi, KEV, EPSS, yama durumu, SLA. Ayni zafiyetin farkli kimlikli
+def totals(db: DbSession, model: Any, *where: Any) -> Dict[str, Any]:
+    """Acik bulgu ozeti: toplam, siddet dagilimi, KEV, EPSS, yama durumu. Ayni zafiyetin farkli kimlikli
     kayitlari bir kez sayilir (core/finding_dedupe.py); her sayi, bagli oldugu filtreli listenin satir sayisidir."""
-    today = today or local_date(tz_name=DISPLAY_TZ)
-    overdue = overdue_clause(model, sla_days, today)
     severity = severity_expr(model).label("severity")
     rows = db.execute(
-        select(severity, model.fix_status, func.count(), func.count().filter(overdue), func.count().filter(model.kev.is_(True)),
+        select(severity, model.fix_status, func.count(), func.count().filter(model.kev.is_(True)),
                func.count().filter(model.epss_score >= EPSS_HIGH), func.count().filter(actionable_clause(model)))
         .select_from(model).where(*_open(model, where)).group_by(severity, model.fix_status)
     ).all()
     out: Dict[str, Any] = {
-        "severity": {key: 0 for key in SEVERITIES}, "overdue_by_severity": {key: 0 for key in SEVERITIES},
-        "open": 0, "overdue": 0, "kev": 0, "epss_high": 0, "actionable": 0, "fix": {key: 0 for key in FIX_LABELS},
+        "severity": {key: 0 for key in SEVERITIES},
+        "open": 0, "kev": 0, "epss_high": 0, "actionable": 0, "fix": {key: 0 for key in FIX_LABELS},
     }
-    for key, status, count, late, kev, epss, actionable in rows:
+    for key, status, count, kev, epss, actionable in rows:
         out["severity"][key] += count
-        out["overdue_by_severity"][key] += late
         out["open"] += count
-        out["overdue"] += late
         out["kev"] += kev
         out["epss_high"] += epss
         out["actionable"] += actionable
         out["fix"][_FIX_BUCKETS.get(status, "unknown")] += count
     _drop_repeats(out, model, shared_id_rows(
-        db, model, *_open(model, where), severity=severity_expr(model), late=overdue, epss=model.epss_score >= EPSS_HIGH,
+        db, model, *_open(model, where), severity=severity_expr(model), epss=model.epss_score >= EPSS_HIGH,
         actionable=actionable_clause(model)))
     out["severity_pct"] = {k: round(v * 100 / (out["open"] or 1), 1) for k, v in out["severity"].items()}
     return out
@@ -100,27 +74,17 @@ def totals(db: DbSession, model: Any, sla_days: Mapping[str, int], *where: Any, 
 
 def _drop_repeats(out: Dict[str, Any], model: Any, rows: List[Any]) -> None:
     patched = [r for r in rows if r.fix_status == "PATCH_AVAILABLE"]
-    # The patch and SLA links filter before clustering. An excluded alias can
+    # The patch link filters before clustering. An excluded alias can
     # be the only link between two rows that both match the filter.
     out["patchable"] = out["fix"]["patch_available"] - len(repeats(model, patched))
-    # A group is overdue when any member is (its deadline is the earliest one); an on-time alias can link
-    # two overdue rows, so count from complete groups.
-    out["overdue"] -= sum(max(0, sum(bool(f.late) for f in group) - 1) for group in panel_clusters(model, rows))
     for key, flagged in (("kev", [r for r in rows if r.kev]), ("epss_high", [r for r in rows if r.epss]),
                          ("actionable", [r for r in rows if r.actionable])):
         out[key] -= len(repeats(model, flagged))
     for members in panel_clusters(model, rows):
-        rep, *duplicates = members
+        duplicates = members[1:]
         for f in duplicates:
             out["severity"][f.severity] -= 1
         out["open"] -= len(duplicates)
-        # The severity chart buckets the displayed findings. Assign a
-        # cluster with an overdue member to the representative's bucket.
-        for f in members:
-            if f.late:
-                out["overdue_by_severity"][f.severity] -= 1
-        if any(f.late for f in members):
-            out["overdue_by_severity"][rep.severity] += 1
         buckets = [_FIX_BUCKETS.get(f.fix_status, "unknown") for f in members]
         buckets.remove("patch_available" if "patch_available" in buckets else buckets[0])
         for bucket in buckets:  # bir kaydinin yamasi olan zafiyet "yamasi var" sayilir
@@ -167,19 +131,6 @@ def severity_donut(data: Mapping[str, Any]) -> Dict[str, Any]:
 
 def fix_donut(data: Mapping[str, Any]) -> Dict[str, Any]:
     return donut(data["fix"], FIX_COLORS, FIX_LABELS)
-
-
-def sla_rows(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    rows = []
-    for key in SEVERITIES:
-        total, late = data["severity"][key], data["overdue_by_severity"][key]
-        if not total:
-            continue
-        rows.append({
-            "label": SEVERITY_LABELS[key], "on_time": total - late, "overdue": late,
-            "on_time_pct": round((total - late) * 100 / total, 1), "overdue_pct": round(late * 100 / total, 1),
-        })
-    return rows
 
 
 def open_series(db: DbSession, model: Any, closed_column: Any, *where: Any, today: Optional[dt.date] = None) -> Dict[str, Any]:

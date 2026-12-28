@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_charts.html" import stat, donut, hbar_card, trend_card, sla_card, analytics_nav %}
+{% from "_charts.html" import stat, donut, hbar_card, trend_card, analytics_nav %}
 {% block content %}
 <div class="page-header">
   <h1>{{ _("Analiz") }}</h1>
@@ -14,7 +14,6 @@
   {{ stat(data.kev, _("KEV (aktif sömürülen)"), "alert", href="/infra/findings?view=all&kev=1") }}
   {{ stat(data.epss_high, _("Yüksek istismar olasılığı (EPSS ≥ %%10)"), "alert") }}
   {{ stat(data.patchable, _("Yeniden build ile kapanabilir")) }}
-  {{ stat(data.overdue, _("SLA'sı geçmiş bulgu"), "alert", href="/infra/findings?view=all&sla=overdue") }}
 </div>
 <div class="stat-grid">
   {{ stat(image_count, _("Kullanımdaki imaj")) }}
@@ -30,7 +29,6 @@
 </div>
 
 {{ trend_card(_("Son 90 günde açık imaj bulgusu"), trend, _("Henüz trend gösterecek kadar veri yok.")) }}
-{{ sla_card(sla_rows) }}
 
 <div class="card">
   <h2>{{ _("En riskli 10 imaj") }}</h2>

@@ -215,7 +215,7 @@ def test_list_downloads_share_filters_and_scope(db):
     assert {row["repo"] for row in own} == {"acme/mine"}
 
 
-def test_status_and_overdue_filters_drive_dashboard_destinations(db):
+def test_status_filter_excludes_closed_findings(db):
     _seed(db)
     stale = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=365)
     expired = _finding(1, "CVE-2099-0888")
@@ -229,10 +229,6 @@ def test_status_and_overdue_filters_drive_dashboard_destinations(db):
     client = _login("boss")
     assert "CVE-2099-0999" not in client.get("/findings?repo=1&view=all").text
     assert "CVE-2099-0999" in client.get("/findings?repo=1&status=all").text
-
-    link = _href(client.get("/"), r"/findings[?][^\"]+sla=overdue")
-    page = client.get(link)
-    assert "CVE-2099-0888" in page.text and "CVE-2099-0999" not in page.text
 
 
 def test_login_and_detail_keep_the_filtered_list_and_browser_errors_are_readable(db):

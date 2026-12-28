@@ -320,18 +320,6 @@ window.addEventListener('beforeunload', event => {
   }
 });
 
-const slaExample = document.querySelector('#sla-example');
-if (slaExample) {
-  const days = document.getElementById('kev');
-  function deadline() {
-    const date = new Date(Date.now() + days.valueAsNumber * 86400000);
-    slaExample.querySelector('output').value = days.valueAsNumber >= 1 && date.getUTCFullYear() < 10000
-      ? date.toLocaleDateString(document.documentElement.lang, {timeZone: slaExample.dataset.zone}) : '—';
-  }
-  days.addEventListener('input', deadline);
-  deadline();
-}
-
 const changes = document.querySelector('[data-changes]');
 if (changes) {
   changes.form.addEventListener('input', () => {

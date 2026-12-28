@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_charts.html" import stat, donut, hbar_card, trend_card, sla_card, analytics_nav %}
+{% from "_charts.html" import stat, donut, hbar_card, trend_card, analytics_nav %}
 {% block content %}
 <div class="page-header">
   <h1>{{ _("Analiz") }}</h1>
@@ -14,7 +14,6 @@
   {{ stat(data.kev, _("KEV (aktif sömürülen)"), "alert", href="/infra/host-findings?view=all&kev=1") }}
   {{ stat(data.epss_high, _("Yüksek istismar olasılığı (EPSS ≥ %%10)"), "alert") }}
   {{ stat(data.patchable, _("Yaması olan")) }}
-  {{ stat(data.overdue, _("SLA'sı geçmiş bulgu"), "alert", href="/infra/host-findings?view=all&sla=overdue") }}
 </div>
 <div class="stat-grid">
   {{ stat(host_count, _("Kayıtlı sunucu")) }}
@@ -30,7 +29,6 @@
 </div>
 
 {{ trend_card(_("Son 90 günde açık sunucu bulgusu"), trend, _("Henüz trend gösterecek kadar veri yok.")) }}
-{{ sla_card(sla_rows) }}
 
 <div class="card">
   <h2>{{ _("Sunucu bazında durum") }}</h2>

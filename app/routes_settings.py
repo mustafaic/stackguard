@@ -1,4 +1,4 @@
-"""Ayarlar (yalniz admin): entegrasyonlar (GitHub, NetBox) ve SLA hedef sureleri.
+"""Ayarlar (yalniz admin): entegrasyonlar (GitHub, NetBox).
 
 Tarama zamanlamasi `app/routes_schedule.py` ("Tarama plani"), bildirim kanallari/olaylari ve gunluk ozet
 `app/routes_notifications.py` ("Bildirimler") sayfalarina tasindi (2026-12-06). Form adresleri
@@ -27,11 +27,9 @@ from core.settings_store import (
     DEFAULT_NETBOX,
     GITHUB_KEY,
     NETBOX_KEY,
-    SLA_DAYS_KEY,
     get_setting,
     set_setting,
 )
-from core.sla import DEFAULT_SLA_DAYS, merged_sla_days
 
 LOG = logging.getLogger(__name__)
 router = APIRouter()
@@ -72,8 +70,6 @@ def _settings_context(db: DbSession) -> dict:
     netbox = {**DEFAULT_NETBOX, **(get_setting(db, NETBOX_KEY) or {})}
     github = {**DEFAULT_GITHUB, **(get_setting(db, GITHUB_KEY) or {})}
     return {
-        "sla_days": merged_sla_days(get_setting(db, SLA_DAYS_KEY)),
-        "default_sla_days": DEFAULT_SLA_DAYS,
         "netbox": {**netbox, "configured": bool(netbox.get("api_key_encrypted"))},
         "netbox_crypto_ready": _settings.netbox_encryption_key_path is not None,
         "github": github,
@@ -86,35 +82,6 @@ def _settings_context(db: DbSession) -> dict:
 @router.get("/settings")
 def settings_page(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_admin)):
     return render_page(request, "settings.html", _settings_context(db), user=user)
-
-
-@router.post("/settings/sla")
-def update_sla(
-    request: Request,
-    kev: int = Form(...),
-    cvss_9: int = Form(...),
-    cvss_7: int = Form(...),
-    cvss_4: int = Form(...),
-    default: int = Form(...),
-    db: DbSession = Depends(get_db),
-    user: User = Depends(require_admin),
-    _csrf: None = Depends(require_csrf),
-):
-    values = {"kev": kev, "cvss_9": cvss_9, "cvss_7": cvss_7, "cvss_4": cvss_4, "default": default}
-    for tier, days in values.items():
-        if days <= 0:
-            return render_page(
-                request, "settings.html",
-                {**_settings_context(db), "error": f"'{tier}' icin sure pozitif bir tam sayi olmali."},
-                user=user, status_code=400,
-            )
-    set_setting(db, SLA_DAYS_KEY, values, updated_by_user_id=user.id)
-    record_audit(db, user, "settings_sla_updated", "settings", SLA_DAYS_KEY, values)
-    return render_page(
-        request, "settings.html",
-        {**_settings_context(db), "sla_days": merged_sla_days(values), "flash_ok": "SLA ayarlari kaydedildi."},
-        user=user,
-    )
 
 
 @router.post("/settings/netbox")

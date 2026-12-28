@@ -441,7 +441,7 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
 - **Özet** — Giriş ekranı: repolar, Docker imajları ve sunucular için ayrı
   ayrı sayılar ve şiddet dağılımı.
 - **Repo / Docker / Sunucu analizi** — Her kategori için ayrı sayfa: şiddet ve
-  yama durumu, 90 günlük eğilim, SLA performansı, en riskli varlıklar ve
+  yama durumu, 90 günlük eğilim, en riskli varlıklar ve
   öncelikli bulgular. Repo sayfasında son bakıştan sonra gelenler "YENİ"
   etiketiyle gösterilir.
 - **Blast Radius** — "Şu CVE / şu paket hangi repolarımızı etkiliyor?"
@@ -486,17 +486,13 @@ kalmaz, ama yanlış da kapatmaz" ilkesiyle çalışır:
   İlk sırada eşleşme yoksa sıradaki kişiye geçme seçeneği kapatılabilir.
   Elle atanan sorumlular korunur. GitHub eşleştirmelerini
   *Kullanıcılar* ekranında yalnız yönetici değiştirebilir.
-- **SLA** — Şiddete göre hedef kapatma süreleri panelden ayarlanır
-  (kodda sabit değer yok). Gecikenler ayrıca listelenir. SLA hiçbir bulguyu
-  otomatik kapatmaz, yalnızca önceliklendirme göstergesidir.
 
 - **Yapay zeka giderme brifi** — Bulgu listelerindeki "Dışa aktar" menüsü,
   sunucu/imaj detayındaki "Yapay zeka brifi" butonu ve repo satırının `⋯`
   menüsü tek bir Markdown dosyası (`stackguard-giderme-brifi-...md`) indirir: başta yapay zekaya görev, kurallar
   ve beklenen çıktı (sıralı iş listesi, uygulama süreci, geri alma, geçici
   önlemler, doğrulama); altta açık bulgular **düzeltme işlemine göre
-  gruplanmış** hâlde ("lodash 4.17.15 → 4.17.21: 2 açık kapanır, KEV, SLA 9
-  gün gecikmiş"). Sunucularda komutlar kurulu ikili paket adlarıyla yazılır
+  gruplanmış** hâlde ("lodash 4.17.15 → 4.17.21: 2 açık kapanır, KEV"). Sunucularda komutlar kurulu ikili paket adlarıyla yazılır
   (kaynak paket `glibc` → `libc6`); aynı paketin yükseltmeyle kapanmayan
   açıkları ayrıca bağlanır; düzeltmesi olmayanlarda dağıtımın kararı
   (etkileniyor / erteledi / düzeltmeyecek / yalnız ESM) yazılır; prompt

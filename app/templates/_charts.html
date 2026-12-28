@@ -116,30 +116,6 @@
 </div>
 {% endmacro %}
 
-{% macro sla_card(rows) %}
-<div class="card">
-  <h2>{{ _("SLA performansı (önem derecesine göre)") }}</h2>
-  {% if rows %}
-  <div class="hbar-list">
-    {% for row in rows %}
-    <div>
-      <div class="sla-row-header">
-        <span>{{ tr(row.label) }}</span>
-        <span class="muted">{{ row.on_time | num }} {{ _("zamanında,") }} {{ row.overdue | num }} {{ _("gecikmiş") }}</span>
-      </div>
-      <div class="sev-bar">
-        <span class="seg-ontime" style="width:{{ row.on_time_pct }}%"></span>
-        <span class="seg-overdue" style="width:{{ row.overdue_pct }}%"></span>
-      </div>
-    </div>
-    {% endfor %}
-  </div>
-  {% else %}
-  <p class="donut-empty">{{ _("Açık bulgu yok.") }}</p>
-  {% endif %}
-</div>
-{% endmacro %}
-
 {% macro analytics_nav(active) %}
 <nav class="subnav" aria-label="{{ _('Analiz kategorileri') }}">
   {% for path, label in (("/analytics/repos", _("Repolar")), ("/analytics/images", _("Docker imajları")), ("/analytics/servers", _("Sunucular"))) %}

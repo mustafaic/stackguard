@@ -122,12 +122,11 @@ def test_patch_only_image_alert_shows_deployments_only_with_host_access(monkeypa
         assert all("private-host/private-container" in part for part in sent[recipient])
 
 
-def test_digest_uses_earliest_real_alias_deadline():
+def test_digest_uses_earliest_alias_first_seen():
     import datetime as dt
 
     from core.digest import dedupe_items
     from core.models import Finding
-    from core.sla import DEFAULT_SLA_DAYS
 
     now = dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc)
     common = dict(repo_id=1, lockfile_path="sample.lock", ecosystem="npm", package_name="sample", version="1",
@@ -135,8 +134,8 @@ def test_digest_uses_earliest_real_alias_deadline():
     older = Finding(id=1, canonical_vulnerability_id="GHSA-example-a", severity_cvss_score=7.0,
                     first_seen_at=now - dt.timedelta(days=6), **common)
     newer = Finding(id=2, canonical_vulnerability_id="GHSA-example-b", severity_cvss_score=9.2, first_seen_at=now, **common)
-    only, = dedupe_items("repos", [older, newer], now - dt.timedelta(days=1), set(), dict(DEFAULT_SLA_DAYS), now.date())
-    assert only.due == dt.date(2026, 12, 19) and only.days_left == 3 and not only.overdue
+    only, = dedupe_items("repos", [older, newer], now - dt.timedelta(days=1), set(), now.date())
+    assert only.days_open == 6 and only.cvss == 9.2 and not only.new
 
 
 def test_digest_patch_scope_partitions_shared_finding_clusters():
@@ -144,7 +143,6 @@ def test_digest_patch_scope_partitions_shared_finding_clusters():
 
     from core.digest import category_items
     from core.models import Finding
-    from core.sla import DEFAULT_SLA_DAYS
 
     now = dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc)
     common = dict(repo_id=1, lockfile_path="sample.lock", ecosystem="npm", package_name="sample", version="1",
@@ -163,12 +161,12 @@ def test_digest_patch_scope_partitions_shared_finding_clusters():
         opened.scalars.return_value.all.return_value = rows
         session.execute.side_effect = [opened, MagicMock(), MagicMock(), MagicMock()]
         return category_items(session, "repos", now - dt.timedelta(days=1), patchable,
-                              sla_days=dict(DEFAULT_SLA_DAYS), today=now.date())
+                              today=now.date())
 
     every, patched = items_for(False), items_for(True)
     assert len(every["open"]) == len(patched["open"]) + len(patched["hidden"]) == 3
     assert len(patched["open"]) == 2 and patched["hidden"][0].ids[0] == "GHSA-multi"
-    assert {item.ids[0]: item.days_left for item in patched["open"]} == {a: 4, b: 14}
+    assert {item.ids[0]: item.days_open for item in patched["open"]} == {a: 10, b: 0}
 
 
 @pytest.mark.parametrize("channel", ["infra", "repo"])
@@ -458,10 +456,8 @@ def test_daily_digest_is_one_simple_message_with_counts_period_and_scanned_sourc
         "Kapsanan dönem: 31.12.2025 09:00 – 01.01.2026 09:00",
         "Kapsam: CVSS 7 ve üzeri, yaması yayımlanmış ya da KEV açıklar.",
         "", "DİKKAT GEREKTİRENLER",
-        "  Hedef kapanma süresini aşan açık yok.",
         "  Kritik açık (CVSS 9+ ya da aktif istismar edilen): 0",
         "  Aktif istismar edildiği bilinen (CISA KEV): 0",
-        "  Hedef kapanma süreleri: KEV 1 gün · CVSS 9+ 3 gün · CVSS 7+ 14 gün (ilk görülmeden itibaren)",
         "", "Taranan kaynaklar (dönem içinde)",
         "  Repolar: 9 / 10 kontrol edildi · son: 01.01.2026 08:40",
         "  Sunucular: 5 / 6 toplandı",
@@ -472,7 +468,7 @@ def test_daily_digest_is_one_simple_message_with_counts_period_and_scanned_sourc
 
 
 def test_digest_email_lists_critical_findings_then_every_scanned_source_per_category():
-    """2026-12-09 kullanici istegi: ust bilgi (zaman, kapsam) -> KRITIK listesi (CVE - kaynak - CVSS - gecikme) ->
+    """2026-12-09 kullanici istegi: ust bilgi (zaman, kapsam) -> KRITIK listesi (CVE - kaynak - CVSS) ->
     Repolar / Sunucular / Docker basliklarinda taranan HER kaynak bir satir (hala acik / yeni / kapanan) -> panel."""
     import datetime as dt
 
@@ -480,14 +476,14 @@ def test_digest_email_lists_critical_findings_then_every_scanned_source_per_cate
 
     now = dt.datetime(2026, 1, 10, 6, 0, tzinfo=dt.timezone.utc)
 
-    def item(source, ids, cvss, days_left, *, kev=False, new=False):
+    def item(source, ids, cvss, *, kev=False, new=False):
         return DigestItem(source=source, ids=ids, package="p", version="1", where="-", fix_status="PATCH_AVAILABLE",
-                          fix_version="2", cvss=cvss, kev=kev, first_seen=now, new=new, days_left=days_left)
+                          fix_version="2", cvss=cvss, kev=kev, first_seen=now, new=new)
 
-    repos = {"open": [item(1, ["GHSA-x", "CVE-2026-1"], 9.8, -5, kev=True), item(1, ["GHSA-y"], 7.5, 9, new=True),
-                      item(2, ["CVE-2026-2"], 7.2, 1)],
-             "closed": [item(2, ["CVE-2026-9"], 8.0, None)], "stale": []}
-    servers = {"open": [item(7, ["CVE-2026-3"], 9.1, 2), item(7, ["CVE-2026-4"], 8.8, -12)], "closed": [], "stale": []}
+    repos = {"open": [item(1, ["GHSA-x", "CVE-2026-1"], 9.8, kev=True), item(1, ["GHSA-y"], 7.5, new=True),
+                      item(2, ["CVE-2026-2"], 7.2)],
+             "closed": [item(2, ["CVE-2026-9"], 8.0)], "stale": []}
+    servers = {"open": [item(7, ["CVE-2026-3"], 9.1), item(7, ["CVE-2026-4"], 8.8)], "closed": [], "stale": []}
     images = {"open": [], "closed": [], "stale": []}
     counts = {"repos": _high_counts(repos), "servers": _high_counts(servers), "images": _high_counts(images),
               "items": {"repos": repos, "servers": servers, "images": images},
@@ -500,39 +496,36 @@ def test_digest_email_lists_critical_findings_then_every_scanned_source_per_cate
                           "images": {"scanned": 0, "total": 0, "last": None}},
               "not_scanned": {}, "since": now - dt.timedelta(hours=24), "now": now, "scope": "patchable"}
     result = build_digest(counts, panel_url="https://secscan.corp.example", tz_name="Europe/Istanbul")
-    assert result["subject"].startswith("[ACİL] 1 kritik açık")
+    assert result["subject"] == "Günlük güvenlik özeti (2026-01-10)"
     assert result["body"].splitlines() == [
         "StackGuard · Günlük güvenlik özeti",
         "10.01.2026 09:00 (Türkiye saati) · son 24 saat",
         "Kapsam: CVSS 7 ve üzeri, yaması yayımlanmış ya da KEV açıklar",
         "", "DURUM",
-        "2 açık (1 kritik) hedef kapanma süresini geçti; en uzun gecikme 12 gün.",
-        "2 açığın süresi 2 gün içinde doluyor.",
         "Açıkların hepsinin yaması var.",
         "Açık: 5 · Yeni: 1 · Kapanan: 1",
         "", "ACİL KAPATILMASI GEREKENLER",
-        "CVE-2026-1 · acme/pay · CVSS 9.8, aktif istismar · yama: Var · 5 gün gecikti",
-        "CVE-2026-4 · db-01 · CVSS 8.8 · yama: Var · 12 gün gecikti",
-        "CVE-2026-3 · db-01 · CVSS 9.1 · yama: Var · 2 gün kaldı",
-        "CVE-2026-2 · acme/web · CVSS 7.2 · yama: Var · 1 gün kaldı",
+        "CVE-2026-1 · acme/pay · CVSS 9.8, aktif istismar · yama: Var",
+        "CVE-2026-3 · db-01 · CVSS 9.1 · yama: Var",
         "", "DİĞER AÇIKLAR",
-        "GHSA-y · acme/pay · CVSS 7.5 · yama: Var · 9 gün kaldı",
+        "CVE-2026-4 · db-01 · CVSS 8.8 · yama: Var",
+        "GHSA-y · acme/pay · CVSS 7.5 · yama: Var",
+        "CVE-2026-2 · acme/web · CVSS 7.2 · yama: Var",
         "", "REPOLAR · 2/3 kontrol edildi · son tarama 10.01.2026 09:00",
-        "acme/pay: açık 2 (1 gecikmiş), yeni 1, kapanan 0",
+        "acme/pay: açık 2, yeni 1, kapanan 0",
         "acme/web: açık 1, yeni 0, kapanan 1",
         "acme/ <script>x</script>: açık 0, yeni 0, kapanan 0 – bu dönem taranmadı, temiz sayılmaz",
         "", "SUNUCULAR · 1/1 tarandı · son tarama 10.01.2026 09:00",
-        "db-01: açık 2 (1 gecikmiş), yeni 0, kapanan 0",
+        "db-01: açık 2, yeni 0, kapanan 0",
         "", "DOCKER İMAJLARI · 0/0 tarandı",
         "Taramaya dahil kaynak yok.",
-        "", "Panel: https://secscan.corp.example/",
-        "Hedef kapanma süreleri: KEV 1 gün · CVSS 9+ 3 gün · CVSS 7+ 14 gün (ilk görülmeden itibaren)."]
+        "", "Panel: https://secscan.corp.example/"]
     page = result["html"]
     assert "&lt;script&gt;x&lt;/script&gt;" in page and "<script>" not in page, "kaynak adi HTML'e kacislanarak girer"
     assert 'href="https://secscan.corp.example/"' in page and "Panelde aç" in page
     assert page.index("Acil kapatılması gerekenler") < page.index("Repolar") < page.index("Sunucular") < page.index(
         "Docker imajları")
-    assert "5 gün gecikti" in page and "aktif istismar" in page
+    assert "gün gecikti" not in page and "aktif istismar" in page
     assert page.index("Acil kapatılması") < page.index("Diğer açıklar") < page.index("GHSA-y")
     from tests.unit.test_email_html import assert_outlook_safe  # Word motoru (masaustu Outlook) kurallari
 
@@ -550,56 +543,42 @@ def test_digest_email_joins_equal_packages_with_the_same_cve_and_counts_each():
 
     now = dt.datetime(2026, 1, 10, 6, 0, tzinfo=dt.timezone.utc)
     items = [DigestItem(source="sha256:abc", ids=["CVE-2024-37371"], package=p, version="1", where="debian",
-                        fix_status="PATCH_AVAILABLE", fix_version="2", cvss=9.1, kev=False, first_seen=now,
-                        days_left=-4) for p in ("libkrb5-3", "libk5crypto3", "libgssapi-krb5-2", "libkrb5support0")]
+                        fix_status="PATCH_AVAILABLE", fix_version="2", cvss=9.1, kev=False, first_seen=now)
+              for p in ("libkrb5-3", "libk5crypto3", "libgssapi-krb5-2", "libkrb5support0")]
     images = {"open": items, "closed": [], "stale": []}
     counts = {"repos": None, "servers": None, "images": _high_counts(images), "items": {"images": images},
               "names": {"images": {"sha256:abc": "nginx:1.24 (abc)"}}, "not_scanned": {}, "now": now,
               "since": now - dt.timedelta(hours=24), "scope": "all"}
     lines = build_digest(counts)["body"].splitlines()
     assert [line for line in lines if "CVE-2024-37371" in line] == [
-        "CVE-2024-37371 · nginx:1.24 (abc) (4 paket) · CVSS 9.1 · yama: Var · 4 gün gecikti"]
-    assert counts["images"]["overdue"] == 4
+        "CVE-2024-37371 · nginx:1.24 (abc) (4 paket) · CVSS 9.1 · yama: Var"]
+    assert counts["images"]["critical"] == 4
 
 
-def test_overdue_critical_findings_are_flagged_in_subject_and_on_top():
-    """2026-12-08: kritik acigin uzun sure kapanmamasi vurgulanir -- konu satiri [ACIL], en ustte gecikme sayisi;
-    gecikme yoksa konu sade kalir ("her gun acil" yazan rapor dikkat cekmez)."""
+def test_teams_keeps_critical_and_excluded_source_counts():
     import datetime as dt
 
     from core.digest import build_digest
 
     now = dt.datetime(2026, 1, 1, 6, 0, tzinfo=dt.timezone.utc)
-    base = {"new": 0, "fix_published": 0, "closed": 1, "kev": 0, "due_soon": 0, "stale": 0}
-    counts = {"repos": {**base, "open": 5, "critical": 3, "overdue": 2, "overdue_critical": 1, "max_overdue_days": 9},
-              "images": None, "servers": {**base, "open": 1, "critical": 0, "overdue": 1, "overdue_critical": 0,
-                                          "max_overdue_days": 4, "stale": 3, "due_soon": 1, "kev": 0},
-              "not_scanned": {}, "since": now - dt.timedelta(hours=24), "now": now, "scope": "all",
-              "sla_days": {"kev": 2}}
+    base = {"new": 0, "fix_published": 0, "closed": 1, "kev": 0, "stale": 0}
+    counts = {"repos": {**base, "open": 5, "critical": 3},
+              "images": None, "servers": {**base, "open": 1, "critical": 0, "stale": 3},
+              "not_scanned": {}, "since": now - dt.timedelta(hours=24), "now": now, "scope": "all"}
     result = build_digest(counts, tz_name="UTC")
-    assert result["subject"] == "[ACİL] 1 kritik açık hedef kapanma süresini aştı – Günlük güvenlik özeti (2026-01-01)"
+    assert result["subject"] == "Günlük güvenlik özeti (2026-01-01)"
     lines = result["teams"].splitlines()
     top = lines.index("DİKKAT GEREKTİRENLER")
     assert top < lines.index("Repolar"), "aciliyet en ustte"
-    assert lines[top + 1] == "  !! Hedef kapanma süresini aşan açık: 3, 1 tanesi kritik · en uzun gecikme: 9 gün"
-    assert "  Süresi 2 gün içinde dolacak açık: 1" in lines and "  Kritik açık (CVSS 9+ ya da aktif istismar edilen): 3" in lines
-    assert "KEV 2 gün · CVSS 9+ 3 gün" in result["teams"], "panel SLA ayari kullanilir"
-    assert lines[lines.index("Repolar") + 2] == "  Hedef süresi geçmiş: 2"
+    assert "  Kritik açık (CVSS 9+ ya da aktif istismar edilen): 3" in lines
     assert any(line.startswith("Taramadan çıkarılmış kaynaklarda kalan açık: 3") for line in lines)
 
-    counts["repos"]["overdue_critical"] = 0
-    assert build_digest(counts)["subject"].startswith("[DİKKAT] 3 açık hedef kapanma süresini aştı")
-    for part in ("repos", "servers"):
-        counts[part]["overdue"] = 0
-    assert build_digest(counts)["subject"] == "Günlük güvenlik özeti (2026-01-01)"
 
-
-def test_digest_items_carry_target_date_and_overdue_days_like_the_panel_sla():
+def test_digest_items_keep_severity_and_days_open():
     import datetime as dt
     from types import SimpleNamespace as F
 
     from core.digest import dedupe_items
-    from core.sla import DEFAULT_SLA_DAYS
 
     today = dt.date(2026, 12, 8)
     since = dt.datetime(2026, 12, 7, tzinfo=dt.timezone.utc)
@@ -612,20 +591,19 @@ def test_digest_items_carry_target_date_and_overdue_days_like_the_panel_sla():
 
     items = {i.ids[0]: i for i in dedupe_items("repos", [f(1, "CVE-A", 9.8, 10), f(2, "CVE-B", 7.5, 13),
                                                           f(3, "CVE-C", 7.5, 2, kev=True)],
-                                               since, set(), dict(DEFAULT_SLA_DAYS), today)}
+                                               since, set(), today)}
     a, b, c = items["CVE-A"], items["CVE-B"], items["CVE-C"]
-    assert a.critical and a.overdue and a.overdue_days == 7 and a.days_open == 10  # CVSS 9+: 3 gun
-    assert not b.critical and not b.overdue and b.due_soon and b.days_left == 1  # CVSS 7+: 14 gun
-    assert c.critical and c.overdue_days == 1, "KEV her zaman kritik, 1 gunluk hedef"
-    assert dedupe_items("repos", [f(1, "CVE-A", 9.8, 10)], since, set())[0].days_left is None, "SLA verilmezse hesap yok"
+    assert a.critical and a.days_open == 10
+    assert not b.critical and b.days_open == 13
+    assert c.critical and c.days_open == 2
 
 
-def test_digest_excel_cells_are_text_not_formulas_and_urgency_is_readable():
+def test_digest_excel_cells_are_text_not_formulas_and_ids_are_readable():
     from types import SimpleNamespace as F
 
     from openpyxl import Workbook
 
-    from core.digest_report import _fix, _ids, _put, _urgency, text
+    from core.digest_report import _fix, _ids, _put, text
 
     ws = Workbook().active
     for col, value in enumerate(["=HYPERLINK(\"http://x\")", "+1+1", "-2", "@SUM(1)", "a\x00b\x1fc"], start=1):
@@ -633,9 +611,6 @@ def test_digest_excel_cells_are_text_not_formulas_and_urgency_is_readable():
     assert [ws.cell(1, c).data_type for c in range(1, 5)] == ["s"] * 4, "kaynak metni formul olarak yazilmaz"
     assert ws.cell(1, 1).value == "=HYPERLINK(\"http://x\")" and ws.cell(1, 5).value == "a b c"
     assert text(None) == "-" and len(text("x" * 999)) == 300
-    assert _urgency(F(days_left=-5, overdue=True, overdue_days=5, due_soon=False)) == "GECİKTİ · 5 gün"
-    assert _urgency(F(days_left=1, overdue=False, overdue_days=0, due_soon=True)) == "Süre doluyor · 1 gün kaldı"
-    assert _urgency(F(days_left=9, overdue=False, overdue_days=0, due_soon=False)) == "Süresi içinde · 9 gün kaldı"
     assert _ids(F(ids=["GHSA-a", "PYSEC-1", "CVE-2024-1"])) == ("CVE-2024-1", "GHSA-a, PYSEC-1")
     assert _ids(F(ids=["GHSA-b"])) == ("GHSA-b", "")
     assert _fix(F(fix_status="PATCH_AVAILABLE", fix_version="1.2.3")) == "1.2.3"
@@ -697,7 +672,7 @@ def test_digest_email_says_which_findings_have_a_patch():
 
     def mail(*specs):
         items = [DigestItem(source=1, ids=[cve], package=f"p{n}", version="1", where="-", fix_status=fix, fix_version=None,
-                            cvss=9.1, kev=False, first_seen=now, days_left=1) for n, (cve, fix) in enumerate(specs)]
+                            cvss=9.1, kev=False, first_seen=now) for n, (cve, fix) in enumerate(specs)]
         repos = {"open": items, "closed": [], "stale": []}
         return build_digest({"repos": _high_counts(repos), "images": None, "servers": None, "items": {"repos": repos},
                              "names": {"repos": {1: "acme/pay"}}, "not_scanned": {}, "now": now,
@@ -726,8 +701,8 @@ def test_patch_blocked_by_a_version_constraint_is_var_in_rows_summary_and_alerts
 
     now = dt.datetime(2026, 1, 10, 6, 0, tzinfo=dt.timezone.utc)
     items = [DigestItem(source=1, ids=[f"CVE-2026-{n}"], package="p", version="1", where="-", fix_status=fix, fix_version=None,
-                        cvss=8.1, kev=False, first_seen=now, days_left=days)
-             for n, (fix, days) in enumerate((("CONSTRAINT_BLOCKED", 1), ("CONSTRAINT_BLOCKED", 9), ("NO_FIX_YET", 9)))]
+                        cvss=score, kev=False, first_seen=now)
+             for n, (fix, score) in enumerate((("CONSTRAINT_BLOCKED", 9.1), ("CONSTRAINT_BLOCKED", 8.1), ("NO_FIX_YET", 8.1)))]
     repos = {"open": items, "closed": [], "stale": []}
     mail = build_digest({"repos": _high_counts(repos), "images": None, "servers": None, "items": {"repos": repos},
                          "names": {"repos": {1: "acme/pay"}}, "not_scanned": {}, "now": now,
@@ -746,7 +721,7 @@ def test_patch_blocked_by_a_version_constraint_is_var_in_rows_summary_and_alerts
     assert _severity(finding).endswith("yama: Var")
 
 
-def test_overdue_card_is_red_above_zero_and_neutral_at_zero():
+def test_new_card_is_neutral_at_zero():
     """2026-12-15 kullanici sorusu: yesil 0, hep yesil olan "Kapanan"in yaninda basari sayisi gibi okunuyordu."""
     import datetime as dt
 
@@ -755,16 +730,15 @@ def test_overdue_card_is_red_above_zero_and_neutral_at_zero():
 
     now = dt.datetime(2026, 1, 1, 6, 0, tzinfo=dt.timezone.utc)
 
-    def card(overdue, label):
-        part = {"open": 4, "new": 0, "closed": 0, "fix_published": 0, "overdue": overdue, "max_overdue_days": overdue}
+    def card(new, label):
+        part = {"open": 4, "new": new, "closed": 0, "fix_published": 0}
         page = build_digest({"repos": part, "images": None, "servers": None, "not_scanned": {}, "now": now,
                              "since": now - dt.timedelta(hours=24), "scope": "all"})["html"]
         cell = page[:page.index(f">{label}</span></td>")].rsplit("<td ", 1)[1]
         return re.search(r'bgcolor="([^"]+)"', cell).group(1), re.search(r"font-weight:700;color:([^;]+);", cell).group(1)
 
     c = eh.C
-    assert card(2, "Süresi geçmiş") == (c["red_bg"], c["red"])
-    assert card(0, "Süresi geçmiş") == (c["head"], c["text"]) == card(0, "Yeni")
+    assert card(0, "Yeni") == (c["head"], c["text"])
     assert card(2, "Kapanan") == card(0, "Kapanan") == (c["green_bg"], c["green"])
 
 

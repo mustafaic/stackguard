@@ -18,7 +18,7 @@ from starlette.requests import Request
 
 from app.i18n import N_
 from app.category_stats import (
-    OPEN_STATUSES, bars, donut, engine_split, fix_donut, open_series, priority_findings, severity_donut, sla_rows,
+    OPEN_STATUSES, bars, donut, engine_split, fix_donut, open_series, priority_findings, severity_donut,
     top_values, totals, trend_chart,
 )
 from app.deps import get_db, get_repo_names, render_page, require_user
@@ -29,19 +29,13 @@ from core.access import scope_for_user
 from core.config import load_settings
 from core.eol import eol_status
 from core.models import Finding, Host, HostFinding, Image, ImageFinding, SecretFinding, User
-from core.settings_store import SLA_DAYS_KEY, get_setting
 from core.finding_dedupe import distinct_only, grouped_counts
-from core.sla import merged_sla_days
 
 router = APIRouter()
 _settings = load_settings()
 
 _TOP = 10
 _PRIORITY_LIMIT = 20
-
-
-def _sla_days(db: DbSession) -> dict:
-    return merged_sla_days(get_setting(db, SLA_DAYS_KEY))
 
 
 @router.get("/analytics")
@@ -54,7 +48,7 @@ def repo_analytics(request: Request, db: DbSession = Depends(get_db), user: User
     scope = scope_for_user(db, user)
     where: tuple = (scope.clause(Finding),)
     secret_where: tuple = (scope.clause(SecretFinding),)
-    data = totals(db, Finding, _sla_days(db), *where)
+    data = totals(db, Finding, *where)
     open_secrets = db.execute(
         select(func.count()).select_from(SecretFinding).where(SecretFinding.lifecycle_status == "OPEN", *secret_where)
     ).scalar_one()
@@ -89,7 +83,7 @@ def repo_analytics(request: Request, db: DbSession = Depends(get_db), user: User
     return render_page(
         request, "analytics_repos.html",
         {"data": data, "open_secrets": open_secrets, "needs_review": needs_review,
-         "severity_donut": severity_donut(data), "fix_donut": fix_donut(data), "sla_rows": sla_rows(data), "trend": trend,
+         "severity_donut": severity_donut(data), "fix_donut": fix_donut(data), "trend": trend,
          "top_repos": top_repos, "ecosystems": top_values(db, Finding, Finding.ecosystem, 8, *where),
          "secret_rules": bars([{"label": rule, "count": count} for rule, count in rules]),
          "priority": priority, "priority_repo_names": get_repo_names(db, [f.repo_id for f in priority]),
@@ -119,7 +113,7 @@ def _image_labels(db: DbSession, digests: list) -> dict:
 def image_analytics(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     scope = scope_for_user(db, user)
     in_scope = scope.clause(ImageFinding)
-    data = totals(db, ImageFinding, _sla_days(db), in_scope)
+    data = totals(db, ImageFinding, in_scope)
     images = db.execute(select(Image.os_family, Image.os_name, Image.eosl, Image.status)
                         .where(images_in_use(scope))).all()
     containers, missing = container_counts(db, scope)
@@ -146,7 +140,7 @@ def image_analytics(request: Request, db: DbSession = Depends(get_db), user: Use
         request, "analytics_images.html",
         {"data": data, "image_count": len(images), "ready": sum(1 for i in images if i.status == "ready"),
          "eosl": sum(1 for i in images if i.eosl), "containers": containers, "not_assessed": len(not_assessed),
-         "severity_donut": severity_donut(data), "fix_donut": fix_donut(data), "sla_rows": sla_rows(data), "trend": trend,
+         "severity_donut": severity_donut(data), "fix_donut": fix_donut(data), "trend": trend,
          "image_rows": image_rows,
          "packages": top_values(db, ImageFinding, ImageFinding.package_name, _TOP, in_scope),
          "os_dist": bars([{"label": k, "count": v} for k, v in os_counts.most_common(_TOP)]),
@@ -161,7 +155,7 @@ def image_analytics(request: Request, db: DbSession = Depends(get_db), user: Use
 def server_analytics(request: Request, db: DbSession = Depends(get_db), user: User = Depends(require_user)):
     scope = scope_for_user(db, user)
     in_scope = scope.clause(HostFinding)
-    data = totals(db, HostFinding, _sla_days(db), in_scope)
+    data = totals(db, HostFinding, in_scope)
     hosts = db.execute(select(Host).where(scope.clause(Host)).order_by(Host.hostname)).scalars().all()
     score = HostFinding.severity_cvss_score
     open_in_scope = (HostFinding.lifecycle_status.in_(OPEN_STATUSES), in_scope)
@@ -195,7 +189,7 @@ def server_analytics(request: Request, db: DbSession = Depends(get_db), user: Us
          "collect_failed": sum(1 for h in hosts if h.enabled and h.last_collect_status == "failed"),
          "never": sum(1 for h in hosts if h.enabled and h.last_success_scan_at is None),
          "eol": sum(1 for r in host_rows if r["eol"]),
-         "severity_donut": severity_donut(data), "fix_donut": fix_donut(data), "sla_rows": sla_rows(data), "trend": trend,
+         "severity_donut": severity_donut(data), "fix_donut": fix_donut(data), "trend": trend,
          "kernel_donut": donut({"kernel": kernel[0], "other": kernel[1]},
                                {"kernel": "var(--chart-secret)", "other": "var(--chart-sca)"},
                                {"kernel": N_("Çekirdek (linux*) paketleri"), "other": N_("Diğer paketler")}),

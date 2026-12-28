@@ -21,7 +21,6 @@
   </div>
   <div class="sev-block">{{ severity_bar(d) }}</div>
   <ul class="cat-notes">
-    {% if d.overdue and id == "summary-repos" %}<li><a href="/findings?view=all&amp;sla=overdue">{{ _("%(n)s bulgu gecikti", n=d.overdue | num) }}</a></li>{% endif %}
     {% if d.patchable %}<li><a href="{{ findings_href }}?view=all&amp;fix=PATCHED">{{ _("%(n)s bulgunun yaması hazır", n=d.patchable | num) }}</a></li>{% endif %}
     {% if caller is defined %}{{ caller() }}{% endif %}
   </ul>

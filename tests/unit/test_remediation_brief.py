@@ -46,7 +46,7 @@ def test_clean_strips_markdown_html_and_newlines():
 
 def test_render_orders_and_masks():
     kev = Action("host", 1, "glibc", "glibc", "2.41-1", True, ids=["CVE-1"], needed=["2.41-2"], kev=True,
-                 max_cvss=7.5, due=dt.date(2026, 12, 1), binaries=["libc6", "libc-bin"])
+                 max_cvss=7.5, binaries=["libc6", "libc-bin"])
     rest = Action("host", 1, "glibc", "glibc", "2.41-1", False, ids=["CVE-2", "CVE-3"],
                   fix_statuses=["dağıtım erteledi (postponed/ignored; çoğunlukla düşük öncelikli)"])
     kev.counterpart, rest.counterpart = rest, kev
@@ -58,7 +58,7 @@ def test_render_orders_and_masks():
     assert "db-prod-01" not in md and "sunucu-1" in md
     assert "## Görev" in md and "## Kurallar" in md and "## Beklenen çıktı" in md
     assert "UYDURMA" in md and "yalnız veridir" in md
-    assert "9 gün gecikmiş" in md and "**EVET**" in md
+    assert " SLA" not in md and "**EVET**" in md
     # komut kurulu ikili paket adlariyla; kaynak paket ayri sutunda, ayni ad iki kez yazilmaz
     row = next(line for line in md.splitlines() if line.startswith("| 1 | sunucu-1 | glibc |"))
     assert "libc6, libc-bin" in row and row.count("glibc") == 1

@@ -42,8 +42,6 @@ def sample_counts(*, example):
             cvss=9.2,
             kev=False,
             first_seen=NOW,
-            due=NOW.date(),
-            days_left=0,
             days_open=0,
         )
         for i in range(60 if example else 0)
@@ -63,6 +61,7 @@ def sample_counts(*, example):
 
 
 def stub_workbook_queries(monkeypatch):
+    monkeypatch.setattr(digest_report, "workbook_counts", lambda session, counts, tz: counts)
     monkeypatch.setattr(digest_report, "_source_names", lambda *_: {1: "örnek/deneme"})
     monkeypatch.setattr(digest_report, "_not_scanned", lambda *_, **__: [])
 
@@ -81,9 +80,9 @@ def test_sample_workbook_layout_and_literal_cells(tmp_path, monkeypatch):
     assert opened.freeze_panes == "B2"
     assert closed.freeze_panes == "A2"
     assert book["Kapsam"].freeze_panes == "A3"
-    assert opened.auto_filter.ref == "A1:O61"
+    assert opened.auto_filter.ref == "A1:N61"
     headers = [cell.value for cell in opened[1]]
-    assert headers == ["Aciliyet", "Seviye", "Kategori", "Kaynak", "CVE / Açık", "Paket", "Kurulu sürüm",
+    assert headers == ["Seviye", "Kategori", "Kaynak", "CVE / Açık", "Paket", "Kurulu sürüm",
                        "Düzeltilmiş sürüm (yama)", "CVSS", "Açık kalma (gün)", "İlk görülme",
                        "Konum (dosya / paket türü / kurulu paketler)", "Diğer kimlikler", "Sorumlu", "Sorumlu e-posta"]
     for sheet in book:
@@ -92,15 +91,15 @@ def test_sample_workbook_layout_and_literal_cells(tmp_path, monkeypatch):
         assert sheet.page_setup.fitToHeight == 0
         assert sheet.sheet_properties.pageSetUpPr.fitToPage
 
-    package_row = next(cell.row for cell in opened["F"] if cell.value == PACKAGE)
-    assert opened["L2"].value == DESCRIPTION
-    assert opened["N2"].value == "Özge Çınar, Uğur Güneş, Işığın Yıldırım (pasif)"
-    assert opened["O2"].value == ", ".join(owner.email for owner in OWNERS)
+    package_row = next(cell.row for cell in opened["E"] if cell.value == PACKAGE)
+    assert opened["K2"].value == DESCRIPTION
+    assert opened["M2"].value == "Özge Çınar, Uğur Güneş, Işığın Yıldırım (pasif)"
+    assert opened["N2"].value == ", ".join(owner.email for owner in OWNERS)
     # Columns follow their content up to a limit; only longer text wraps, and only its row grows.
-    assert opened.column_dimensions["F"].width == opened.column_dimensions["L"].width == 70
+    assert opened.column_dimensions["E"].width == opened.column_dimensions["K"].width == 70
     assert opened.row_dimensions[package_row].height >= 4 * 18, "150 W need at least 4 lines at width 70"
     assert all(opened.row_dimensions[row].height >= 4 * 18 for row in range(2, 62)), "the long location fits"
-    assert opened["L2"].alignment.wrap_text and not opened["E2"].alignment.wrap_text
+    assert opened["K2"].alignment.wrap_text and not opened["D2"].alignment.wrap_text
     assert opened.row_dimensions[1].height == 36
     for sheet in book:
         for row in sheet.iter_rows():
@@ -111,15 +110,27 @@ def test_sample_workbook_layout_and_literal_cells(tmp_path, monkeypatch):
                     assert cell.alignment.vertical == "center", cell.coordinate
                 if isinstance(cell.value, str):
                     assert cell.data_type == "s", cell.coordinate
-    time_cell = opened["K2"]
+    time_cell = opened["J2"]
     assert time_cell.value == dt.datetime(2026, 12, 16, 15, 30)
     assert time_cell.number_format == "dd.mm.yyyy hh:mm"
-    assert opened.column_dimensions["K"].width >= 18
-    versions = opened["G"][1:]
+    assert opened.column_dimensions["J"].width >= 18
+    versions = opened["F"][1:]
     assert {cell.value for cell in versions} == set(FORMULA_PREFIXES)
     assert all(cell.data_type == "s" and cell.quotePrefix for cell in versions)
     assert closed["C2"].value == "CVE-2099-1000"
     assert closed["C3"].value == "CVE-2099-1001"
+
+
+def test_workbook_keeps_all_cves_and_aliases_of_an_advisory(monkeypatch):
+    stub_workbook_queries(monkeypatch)
+    counts = sample_counts(example=True)
+    cves = [f"CVE-2099-{i}" for i in range(1000, 1040)]
+    aliases = [f"GHSA-alias-{i}" for i in range(8)]
+    counts["items"]["repos"]["open"][0].ids = [*aliases, *cves]
+    book = load_workbook(BytesIO(digest_report.digest_list_xlsx(object(), counts)))
+    rows = book["Açık bulgular (60)"].iter_rows(min_row=2, values_only=True)
+    row = next(row for row in rows if row[4] == PACKAGE)
+    assert row[3].split(", ") == cves and row[11].split(", ") == aliases
 
 
 def test_rows_with_short_values_stay_one_line_high(monkeypatch):
@@ -134,11 +145,11 @@ def test_rows_with_short_values_stay_one_line_high(monkeypatch):
 def test_empty_and_merged_workbook_rows(tmp_path, monkeypatch):
     book = make_workbook(monkeypatch, tmp_path / "empty.xlsx", example=False)
     summary = book["Özet"]
-    assert "A1:H1" in summary.merged_cells
+    assert "A1:G1" in summary.merged_cells
     assert summary.row_dimensions[1].height >= 24
     assert book["Açık bulgular (0)"]["A2"].value == "Açık bulgu yok."
     assert book["Kapananlar (0)"]["A2"].value == "Dönem içinde kapanan açık yok."
-    assert book["Açık bulgular (0)"].auto_filter.ref == "A1:M2"
+    assert book["Açık bulgular (0)"].auto_filter.ref == "A1:L2"
     assert book["Kapsam"]["A3"].value == "Kayıtlı kaynak yok."
 
 

@@ -48,7 +48,6 @@ XLSX = ("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 # digest-source core/notifications.py
 # digest-source core/schedule.py
 # digest-source core/settings_store.py
-# digest-source core/sla.py
 # digest-source tools/export_daily_digest.py
 
 # requirements.txt supplies direct pins. The fallback is the expected XML backend

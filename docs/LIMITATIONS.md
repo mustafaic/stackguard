@@ -172,7 +172,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
     mirror'daki GERÇEK DB'nin bozuk olduğunu yakalamaz (izole DB kullanır; onu B3 kapısı
     ve Coverage tazelik tablosu izler).
 30. **KEV'e sonradan girme bildirim üretmez:** `KEV_ADDED` olayı kaydedilir ve bulgunun
-    öncelik/SLA'sı güncellenir, ama "kritik anlık bildirim" yalnız YENİ oluşan bulgu için
+    önceliği güncellenir, ama "kritik anlık bildirim" yalnız YENİ oluşan bulgu için
     tetiklenir (v2 davranışı korundu).
 31. **R1 ikinci eşleştirme motoru (Trivy) etkin DEĞİL.** Trivy yalnız envanter için
     kullanılıyor; iki motorun birleştirilmesi (`scan_sources.engine`, confidence,
@@ -292,7 +292,7 @@ noktalardır. Her madde, ilgili kod/karar kaydına referans verir.
 81. Bir mesajda en çok 50 satır listelenir; kalanı "panelde" olarak sayılır ve tekrar gönderilmez.
 82. **Elle durum** tek tek bulgu içindir (toplu işlem yok); `ACCEPTED_RISK` süresizdir. İmaj bulgusunda durum
     digest'e bağlıdır: yeni imaj aynı zafiyeti taşıyorsa yeni, açık bulgu oluşur.
-83. İmaj/sunucu bulgularında **SLA tarihi ve sahip bazlı yönlendirme yok** (yalnız repo bulgularında).
+83. Günlük özetin Excel ekinde CVSS ve yama filtreleri uygulanmaz. Alıcı yalnızca yetkili olduğu kaynakları görür.
 84. Dışa aktarma 20 000, API 1 000 satırla sınırlıdır (sayfalama yok).
 85. Aksiyon grupları ("X→Y N bulguyu kapatır") eklenmedi. **Karar (2026-12-01):** K2 eklenmeyecek (özellik
     2026-11-11'de kullanıcı isteğiyle kaldırılmıştı; istenirse ayrıca ele alınır).

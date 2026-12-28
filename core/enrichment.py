@@ -1,8 +1,8 @@
 """KEV / EPSS zenginlestirmesi (V3-0 B1).
 
 v2'de `kev_entries` / `epss_scores` tablolari dolduruluyordu ama HICBIR kod
-bunlari `findings.kev/epss_*` kolonlarina baglamiyordu; varsayilan gorunum,
-anlik kritik bildirim ve SLA "KEV"e bakiyordu ama kolon hep False kaliyordu.
+bunlari `findings.kev/epss_*` kolonlarina baglamiyordu; varsayilan gorunum ve
+anlik kritik bildirim "KEV"e bakiyordu ama kolon hep False kaliyordu.
 
 Eslestirme CVE ile yapilir ama bulgunun canonical ID'si GHSA/GO-/RUSTSEC
 olabilir; bu yuzden `canonical_id` + `aliases` icindeki TUM CVE kimlikleri

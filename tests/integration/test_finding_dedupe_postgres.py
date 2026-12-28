@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from core.access import AccessScope
 from core.finding_dedupe import GROUP_FIELDS, clusters, distinct_only, grouped_counts, panel_clusters, shared_id_rows
 from core.models import AuditLog, Finding, FindingEvent, HostFinding, HostFindingEvent, ImageFinding, ImageFindingEvent, Repository, User
-from core.sla import DEFAULT_SLA_DAYS
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="DATABASE_URL ayarli degil (gercek Postgres gerekir)")
@@ -82,7 +81,7 @@ def test_sql_matches_mail_clusters_in_scope_and_filters_before_matching(db, mode
     assert mail == {a.id, b.id, bridge.id, other_component.id, json_null.id}
     assert set(db.scalars(select(model.id).where(*open_where, distinct_only(db, model, *open_where)))) == mail
 
-    stats = totals(db, model, DEFAULT_SLA_DAYS, access, today=dt.date(2026, 3, 1))
+    stats = totals(db, model, access)
     assert (stats["open"], stats["actionable"], stats["patchable"], stats["kev"]) == (5, 3, 4, 1)
     for params, expected in [
         ({"view": "all"}, mail),
@@ -256,35 +255,7 @@ def test_panel_benchmark_50000_synthetic_findings(db, monkeypatch, record_proper
     assert all(seconds < 1.0 for seconds in measurements.values()), measurements
 
 
-def test_panel_shows_and_filters_by_the_group_deadline_of_the_mail():
-    from app.category_stats import DISPLAY_TZ, totals
-    from app.finding_queries import finding_query
-    from app.routes_findings import _sla_by_id
-    from core.digest import earliest_finding_due
-    from core.sla import compute_due_date
-
-    engine = create_engine(DATABASE_URL)
-    now = dt.datetime.now(dt.timezone.utc)
-    with Session(engine) as db:
-        try:
-            # Same group: a low score seen long ago (far deadline) and a high score seen today (near deadline).
-            slow = _finding(Finding, "TEST-SLOW", ["CVE-2099-70431"], severity_cvss_score=7.0, first_seen_at=now - dt.timedelta(days=6))
-            fast = _finding(Finding, "TEST-FAST", ["CVE-2099-70431"], severity_cvss_score=9.2, first_seen_at=now)
-            db.add_all([slow, fast])
-            db.flush()
-            scope = AccessScope(False, repo_ids=frozenset({OWN}), host_ids=frozenset(), image_digests=frozenset())
-            sla = _sla_by_id(db, [slow, fast], scope, DEFAULT_SLA_DAYS)
-            want = earliest_finding_due([slow, fast], sla_days=DEFAULT_SLA_DAYS, tz_name=DISPLAY_TZ)
-            own = [compute_due_date(kev=f.kev, cvss_score=f.severity_cvss_score, first_seen_at=f.first_seen_at,
-                                    sla_days=DEFAULT_SLA_DAYS, tz_name=DISPLAY_TZ) for f in (slow, fast)]
-            assert want == min(own) and min(own) != max(own)
-            assert sla[slow.id]["due_date"] == sla[fast.id]["due_date"] == want
-        finally:
-            db.rollback()
-    engine.dispose()
-
-
-def test_overdue_tile_and_list_count_a_group_once_when_an_on_time_alias_links_two_late_rows():
+def test_tile_and_list_count_a_group_once_when_an_alias_links_two_rows():
     from app.category_stats import totals
     from app.finding_queries import finding_query
 
@@ -298,9 +269,9 @@ def test_overdue_tile_and_list_count_a_group_once_when_an_on_time_alias_links_tw
             db.add_all([late_a, late_b, bridge])
             db.flush()
             scope = AccessScope(False, repo_ids=frozenset({OWN}), host_ids=frozenset(), image_digests=frozenset())
-            stats = totals(db, Finding, DEFAULT_SLA_DAYS, scope.clause(Finding))
-            assert (stats["open"], stats["overdue"]) == (1, 1)
-            query, filters, *_ = finding_query(db, Finding, scope, {"sla": "overdue", "view": "all"})
+            stats = totals(db, Finding, scope.clause(Finding))
+            assert stats["open"] == 1
+            query, filters, *_ = finding_query(db, Finding, scope, {"view": "all"})
             assert db.scalars(query).all() and len(db.scalars(query).all()) == 1
         finally:
             db.rollback()

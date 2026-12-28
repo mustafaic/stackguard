@@ -9,7 +9,7 @@ from app.list_sort import resolve_sort
 from core.finding_dedupe import distinct_only
 from core.models import Finding, HostFinding, ImageFinding, SecretFinding
 
-_FILTER_KEYS = ("view", "show", "q", "sev", "fix", "kev", "cvss", "sla", "sort", "dir", "repo", "image", "host")
+_FILTER_KEYS = ("view", "show", "q", "sev", "fix", "kev", "cvss", "sort", "dir", "repo", "image", "host")
 
 
 def finding_query(db, model, scope, params, *, export=False):
@@ -40,7 +40,7 @@ def finding_query(db, model, scope, params, *, export=False):
     filters = parse_filters(
         view, params.get("show", ""), params.get("sev", ""), params.get("fix", ""),
         params.get("kev", ""), params.get("q", ""), SCA_FIX_VALUES if model is Finding else INFRA_FIX_VALUES,
-        cvss=params.get("cvss", ""), source=source, sla=params.get("sla", ""),
+        cvss=params.get("cvss", ""), source=source,
     )
     chosen = source_clause(source, source_column, digests=digests)
     if chosen is not None:

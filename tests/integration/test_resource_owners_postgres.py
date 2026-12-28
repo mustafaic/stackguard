@@ -425,9 +425,9 @@ def test_admin_digest_names_the_owner_of_every_resource(db):
     book = load_workbook(BytesIO(digest_list_xlsx(db, counts)))
     sheet = next(book[n] for n in book.sheetnames if n.startswith("Açık bulgular"))
     header = [c.value for c in sheet[1]]
-    assert header[:5] == ["Aciliyet", "Seviye", "Kategori", "Kaynak", "CVE / Açık"]  # mevcut konumlar degismez
+    assert header[:4] == ["Seviye", "Kategori", "Kaynak", "CVE / Açık"]
     assert header[-2:] == ["Sorumlu", "Sorumlu e-posta"]
-    rows = {r[3]: (r[-2], r[-1]) for r in sheet.iter_rows(min_row=2, values_only=True)}
+    rows = {r[2]: (r[-2], r[-1]) for r in sheet.iter_rows(min_row=2, values_only=True)}
     assert rows["acme/mine"] == ("Alice Yilmaz, bob", "alice@corp.example, bob@corp.example")
     assert rows["acme/theirs"] == ("atanmamış", "-")
 
@@ -485,7 +485,7 @@ def test_patch_only_digest_keeps_owners_of_sources_with_and_without_visible_find
     assert "1 açık kapsam ayarı nedeniyle listede yok." in mail["body"]
 
 
-def test_digest_days_left_at_istanbul_midnight(db):
+def test_digest_days_open_at_istanbul_midnight(db):
     from core.digest import build_digest
 
     _seed(db)
@@ -496,8 +496,8 @@ def test_digest_days_left_at_istanbul_midnight(db):
     counts = digest_counts(db, now - dt.timedelta(days=1), images=False, servers=False, now=now,
                            tz_name="Europe/Istanbul")
     item = next(i for i in counts["items"]["repos"]["open"] if i.source == 1)
-    assert item.due == dt.date(2026, 1, 24) and item.days_left == 13
-    assert "13 gün kaldı" in build_digest(counts, tz_name="Europe/Istanbul")["body"]
+    assert item.days_open == 1
+    assert "gün kaldı" not in build_digest(counts, tz_name="Europe/Istanbul")["body"]
 
 
 def test_infra_alerts_go_to_owners_only_for_their_resources(db, monkeypatch):

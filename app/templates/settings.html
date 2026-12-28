@@ -61,23 +61,4 @@
     {% endif %}
   </div>
 </div>
-
-<div class="card" id="other">
-  <h2>{{ _("SLA hedef süreleri (gün)") }}</h2>
-  <form data-guard="manual" method="post" action="/settings/sla" data-confirm="{{ _('SLA hedef süreleri değiştirilsin mi?') }}" data-confirm-body="{{ _('Tüm bulguların gecikme göstergesi ve sıralaması yeni sürelere göre yeniden hesaplanır.') }}" data-confirm-label="{{ _('Kaydet') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="field-grid sla-fields">
-      {% for key, label in [("kev", _("KEV")), ("cvss_9", _("CVSS ≥ 9")), ("cvss_7", _("CVSS ≥ 7")), ("cvss_4", _("CVSS ≥ 4")), ("default", _("Diğerleri"))] %}
-      <div>
-        <label for="{{ key }}">{{ label }}</label>
-        <input type="number" id="{{ key }}" name="{{ key }}" min="1" value="{{ sla_days[key] }}" required>
-      </div>
-      {% endfor %}
-    </div>
-    <div class="form-actions">
-      <button class="btn btn-primary" type="submit">{{ _("SLA'yı kaydet") }}</button>
-      <span class="hint" id="sla-example" data-zone="{{ display_zone() }}">{{ _("Bugün görülen KEV için son gün") }} <output for="kev"></output></span>
-    </div>
-  </form>
-</div>
 {% endblock %}

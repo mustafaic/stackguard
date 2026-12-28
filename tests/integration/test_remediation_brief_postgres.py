@@ -163,7 +163,7 @@ def test_admin_repo_brief_groups_findings_and_never_contains_secret_values(db):
     # secret: tur + konum var, deger/hash yok
     assert "aws-access-key" in md and "config/prod.env:7" in md
     assert "HASHVALUE-NEVER-EXPORTED" not in md
-    assert "gün gecikmiş" in md  # KEV SLA'si (1 gun) coktan gecti
+    assert " SLA" not in md and "gün gecikmiş" not in md
 
     audit = db.execute(select(AuditLog).where(AuditLog.action == "remediation_brief_exported")).scalars().one()
     assert audit.actor_username == "boss" and audit.detail["findings"] == 4

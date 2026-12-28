@@ -72,7 +72,6 @@ ACTION_LABELS = {
     "settings_panel_url_updated": N_("Panel adresi değişti"),
     "settings_repo_scan_policy_updated": N_("Repo tarama politikası değişti"),
     "settings_scan_schedule_updated": N_("Tarama planı değişti"),
-    "settings_sla_updated": N_("SLA ayarları değişti"),
     "settings_smtp_cleared": N_("E-posta ayarları temizlendi"),
     "settings_smtp_updated": N_("E-posta ayarları değişti"),
     "settings_teams_test_sent": N_("Teams test mesajı gönderildi"),

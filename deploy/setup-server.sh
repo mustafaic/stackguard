@@ -726,7 +726,7 @@ report() {
          for k in backup teams repo_token netbox; do echo "\$k: \$(cat deploy/secrets/\${k}_encryption_key)"; done
   [ ] 2. Panele girin: ${url:-http://$(hostname -f 2>/dev/null || hostname):8081}  ->  Repolar > GitHub baglantisi ekle (token, RUNBOOK 2b)
          ya da GitHub App ile "Sistem sagligi" yesil ve repo listesi doluyor mu bakin.
-  [ ] 3. Bildirim ayarlari (RUNBOOK 1.7b): kapsam, CVSS esikleri, panel adresi, Ayarlar > SLA;
+  [ ] 3. Bildirim ayarlari (RUNBOOK 1.7b): kapsam, CVSS esikleri, panel adresi;
          Bildirimler > E-posta > Kanal ayarlari: SMTP sunucusu, gonderen, parola; Teams webhook (istege bagli).
   [ ] 4. Deneme gonderimi:
          docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_test_email.py --to <ad@alan>

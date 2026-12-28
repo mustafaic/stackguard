@@ -381,15 +381,6 @@
           {% if order and order not in filters.sort_options | map("first") | list %}<option value="{{ order }}" selected>{{ _("Sütun başlığına göre") }}</option>{% endif %}
         </select>
       </div>
-      {% if statuses is not none %}
-      <div class="filter-field">
-        <label for="sla">SLA</label>
-        <select name="sla" id="sla">
-          <option value="">{{ _("Tümü") }}</option>
-          <option value="overdue" {% if filters.sla %}selected{% endif %}>{{ _("Süresi geçmiş") }}</option>
-        </select>
-      </div>
-      {% endif %}
     </div>
     <div class="filter-submit">
       <button class="btn" type="submit">{{ _("Filtreleri uygula") }}</button>

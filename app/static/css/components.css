@@ -736,7 +736,7 @@ form p:has(> .btn), form p.auth-submit-row { margin-top: 1rem; }
 .stat:has(a):hover .go { opacity: 1; }
 /* Deger 0 ve iyi haber: gorsel agirligi dusuk. */
 .stat-zero .n { color: var(--muted); font-weight: 600; }
-/* Deger >0 VE gercek problem sinyali (SLA gecti, KEV, acik secret): kirmizi
+/* Deger >0 VE gercek problem sinyali (KEV, acik secret): kirmizi
    sayi + ikon (renk tek basina anlam tasimaz). */
 .stat-alert .n { color: var(--danger-text); }
 .stat-alert .l .icon { color: var(--danger-text); }
@@ -819,8 +819,6 @@ form p:has(> .btn), form p.auth-submit-row { margin-top: 1rem; }
 .sev-bar .seg-medium { background: var(--sev-medium); }
 .sev-bar .seg-low { background: var(--sev-low); }
 .sev-bar .seg-none { background: var(--sev-none); }
-.sev-bar .seg-ontime { background: var(--success-text); }
-.sev-bar .seg-overdue { background: var(--danger-text); }
 .sev-legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.3rem 0.9rem; margin-top: 0.55rem; font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
 .sev-legend b { color: var(--text); font-weight: 600; }
 .sev-legend .dot { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 2px; margin-right: 0.35rem; vertical-align: 0; }
@@ -952,7 +950,6 @@ code.secret {
 .hbar-row .hbar-count { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .analytics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: var(--gap-section); }
-.sla-row-header { display: flex; justify-content: space-between; gap: 0.5rem; font-size: var(--fs-sm); margin-bottom: 0.3rem; }
 
 /* ---- Giris sayfasi ---- */
 .auth-brand {
@@ -1720,7 +1717,6 @@ dialog.photo-viewer::backdrop { backdrop-filter: blur(8px); -webkit-backdrop-fil
   .integration-grid .card, .field-grid > *, .channel-card { min-width: 0; overflow-wrap: anywhere; }
   .integration-grid .card { margin: 0; }
   .integration-grid .form-actions:has(details[open]) details { flex: 1 0 100%; }
-  .sla-fields { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .rule-fields { grid-template-columns: minmax(0, 1.4fr) minmax(8rem, .75fr) minmax(8rem, .75fr) minmax(15rem, 1.5fr); }
   .field-grid :is(input, select), .integration-grid input, .channel-grid :is(input[type=password], textarea),
   #panel-url input, #email-settings :is(input, select) { max-width: 100%; width: 100%; }

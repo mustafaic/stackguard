@@ -9,13 +9,6 @@
      {% if finding.verification_status == "NEEDS_REVIEW" %}<span class="badge badge-NEEDS_REVIEW" title="NEEDS_REVIEW">{{ _("İnceleme gerekli") }}</span>{% endif %}</p>
   <table class="detail-fields">
     <tr><th>{{ _("Yama") }}</th><td>{{ finding.fix_status | fix_status_label(finding.fix_version) }}</td></tr>
-    {% if sla %}
-    <tr><th>{{ _("SLA") }}</th><td>
-      {% if sla.overdue %}<span class="badge badge-danger">{{ -sla.days_remaining }} {{ _("gün gecikmiş") }}</span> {{ _("(hedef:") }} {{ sla.due_date }})
-      {% else %}{{ sla.days_remaining }} {{ _("gün kaldı (hedef:") }} {{ sla.due_date }}){% endif %}
-    </td></tr>
-    {% endif %}
-
     <tr><th>{{ _("Repo") }}</th><td><a href="/repositories/{{ finding.repo_id }}">{{ repo_name }}</a></td></tr>
   </table>
   <details class="disclosure"><summary>{{ _("Teknik bilgiler") }}</summary>

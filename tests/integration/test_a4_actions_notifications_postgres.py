@@ -379,7 +379,7 @@ def test_digest_counts_only_cvss_7_and_above_closed_in_window_and_still_open(ses
     urgent = digest["body"].split("ACİL KAPATILMASI GEREKENLER")[1].split("DİĞER AÇIKLAR")[0]
     others = digest["body"].split("DİĞER AÇIKLAR")[1].split("REPOLAR")[0]
     assert "GHSA-1 · acme/web · CVSS 9.8 · yama: Belirsiz · " in urgent
-    assert "GHSA-2" not in urgent, "CVSS 7.0, yeni: kritik / gecikmis degil -> acil listede yok"
+    assert "GHSA-2" not in urgent, "CVSS 7.0, yeni: kritik degil -> acil listede yok"
     assert "GHSA-2 · acme/web · CVSS 7.0" in others, "ama kapsamdaki diger acik olarak govdede adiyla listelenir"
     assert any(line.startswith("acme/web: açık 2, yeni ") and ", kapanan 1" in line for line in body)
     assert "Açık: 3 · " in digest["body"] and "SUNUCULAR" in digest["body"] and "DOCKER İMAJLARI" in digest["body"]
@@ -445,6 +445,7 @@ def test_daily_digest_goes_to_email_and_teams_once_per_day_unless_forced(session
         monkeypatch.setattr(orchestrator_main.settings, name, value)
     teams = TeamsSettings("https://teams.example/x", {"daily_digest": True})
     _repo_finding(session, "GHSA-1", 9.8)
+    _repo_finding(session, "GHSA-unscored", None)
     send = lambda **kw: (orchestrator_main._send_daily_digest(session, SMTP, ["sec@corp.example"], teams, **kw), session.commit())
 
     send()
@@ -465,8 +466,10 @@ def test_daily_digest_goes_to_email_and_teams_once_per_day_unless_forced(session
     from io import BytesIO
 
     from openpyxl import load_workbook
-    sheet = load_workbook(BytesIO(listing))["Açık bulgular (1)"]
-    assert sheet.cell(2, 5).value == "GHSA-1" and sheet.cell(2, 4).value == "acme/web"
+    assert "GHSA-unscored" not in mails[0][2] and "GHSA-unscored" not in page
+    sheet = load_workbook(BytesIO(listing))["Açık bulgular (2)"]
+    rows = list(sheet.iter_rows(min_row=2, values_only=True))
+    assert [(row[2], row[3]) for row in rows] == [("acme/web", "GHSA-1"), ("acme/web", "GHSA-unscored")]
     send(force=True)
     send(force=True)
     assert len(mails) == 3 and len(teams_msgs) == 3  # elle gonderim her seferinde ayri mesaj
@@ -699,9 +702,8 @@ def test_empty_category_pages_render(session):
         assert client.get(path).status_code == 200, path
 
 
-def test_sql_totals_match_the_python_sla_rule_and_trend_ends_at_open_count(session):
-    from app.category_stats import DISPLAY_TZ, open_series, totals
-    from core.sla import DEFAULT_SLA_DAYS, compute_due_date, is_overdue, local_date
+def test_sql_totals_match_severity_and_trend_ends_at_open_count(session):
+    from app.category_stats import open_series, totals
 
     host = _host(session)
     cases = [(True, 9.8, 0), (True, 9.8, 5), (False, 9.8, 2), (False, 9.0, 4), (False, 8.9, 14), (False, 7.0, 15),
@@ -712,54 +714,17 @@ def test_sql_totals_match_the_python_sla_rule_and_trend_ends_at_open_count(sessi
         row = rows[f"pkg{i}"]
         row.kev, row.severity_cvss_score, row.first_seen_at = kev, score, NOW - dt.timedelta(days=age)
     session.commit()
-    today = local_date(NOW, DISPLAY_TZ)
-    data = totals(session, HostFinding, DEFAULT_SLA_DAYS, today=today)
-    expected = sum(is_overdue(compute_due_date(kev=k, cvss_score=s, first_seen_at=NOW - dt.timedelta(days=a),
-                                               sla_days=DEFAULT_SLA_DAYS, tz_name=DISPLAY_TZ), today) for k, s, a in cases)
-    assert data["open"] == len(cases) and data["overdue"] == expected and 0 < expected < len(cases)
+    data = totals(session, HostFinding)
+    assert data["open"] == len(cases)
     assert data["severity"] == {"critical": 4, "high": 2, "medium": 2, "low": 1, "none": 2}
-    assert data["kev"] == 2 and sum(data["overdue_by_severity"].values()) == expected
+    assert data["kev"] == 2
     rows["pkg0"].lifecycle_status = "ACCEPTED_RISK"  # elle kapatma: seriye girmez
     rows["pkg1"].lifecycle_status, rows["pkg1"].resolved_at = "RESOLVED", NOW - dt.timedelta(days=1)
     session.commit()
     series = open_series(session, HostFinding, HostFinding.resolved_at)
-    assert series["values"][-1] == totals(session, HostFinding, DEFAULT_SLA_DAYS)["open"] == len(cases) - 2
+    assert series["values"][-1] == totals(session, HostFinding)["open"] == len(cases) - 2
     # iki gun once: o gune kadar gorulenler, elle kapatilan pkg0 haric (pkg1 o gun henuz acik)
     assert series["values"][-3] == sum(1 for i, (_, _, age) in enumerate(cases) if age >= 2 and i != 0)
-
-
-def test_local_midnight_changes_panel_sla_status_in_detail_and_filtered_list(session, monkeypatch):
-    from app import category_stats, list_filters, routes_findings
-    from app.finding_queries import finding_query
-    from core.access import AccessScope
-    from core.settings_store import SLA_DAYS_KEY, set_setting
-    from core.sla import DEFAULT_SLA_DAYS, local_date
-
-    tz_name = "Europe/Istanbul"
-    for module in (category_stats, list_filters, routes_findings):
-        monkeypatch.setattr(module, "DISPLAY_TZ", tz_name)
-    finding = Finding(repo_id=70421, lockfile_path="demo.lock", ecosystem="npm", package_name="demo",
-                      version="1", canonical_vulnerability_id="CVE-2099-70421", verification_status="VERIFIED",
-                      kev=True, first_seen_at=dt.datetime(2026, 1, 1, 22, tzinfo=dt.timezone.utc))
-    session.add(finding)
-    set_setting(session, SLA_DAYS_KEY, DEFAULT_SLA_DAYS)
-    session.flush()
-    scope = AccessScope(False, repo_ids=frozenset({finding.repo_id}))
-    for hour, minute, remaining in ((20, 59, 0), (21, 0, -1)):
-        now = dt.datetime(2026, 1, 3, hour, minute, tzinfo=dt.timezone.utc)
-
-        def frozen_date(*, tz_name="UTC"):
-            return local_date(now, tz_name)
-
-        for module in (category_stats, list_filters, routes_findings):
-            monkeypatch.setattr(module, "local_date", frozen_date)
-        detail = routes_findings._sla_info(finding, DEFAULT_SLA_DAYS)
-        assert detail == {"due_date": dt.date(2026, 1, 3), "days_remaining": remaining, "overdue": remaining < 0}
-        totals = category_stats.totals(session, Finding, DEFAULT_SLA_DAYS, scope.clause(Finding))
-        query, filters, *_ = finding_query(session, Finding, scope, {"view": "all", "sla": "overdue"})
-        expected = [finding.id] if remaining < 0 else []
-        assert [row.id for row in session.scalars(query)] == expected
-        assert filters.counts["all"] == totals["overdue"] == len(expected)
 
 
 def test_server_risk_bar_deduplicates_across_severity_bands(session, monkeypatch):
@@ -947,7 +912,7 @@ def test_finding_totals_combine_fix_statuses_without_losing_scope(session):
                                  severity_cvss_score=score, fix_status=fix))
     session.flush()
     scope = ImageFinding.image_digest == DIGEST
-    counts = totals(session, ImageFinding, {}, scope)
+    counts = totals(session, ImageFinding, scope)
     assert counts["severity"]["critical"] == 2 and counts["severity"]["none"] == 1
     assert counts["patchable"] == 2 and counts["open"] == 4 and counts["actionable"] == 1
     filters = parse_filters()

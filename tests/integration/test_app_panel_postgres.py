@@ -428,7 +428,6 @@ def test_viewer_can_only_reach_own_token_write_endpoints_all_other_writes_blocke
         ("post", "/users", {"username": "sneaky", "password": "DoesntMatter!123", "csrf_token": csrf}),
         ("post", "/users/1/toggle-active", {"csrf_token": csrf}),
         ("post", "/users/1/reset-password", {"new_password": "DoesntMatter!123", "csrf_token": csrf}),
-        ("post", "/settings/sla", {"kev": "1", "cvss_9": "3", "cvss_7": "14", "cvss_4": "60", "default": "90", "csrf_token": csrf}),
         ("post", "/settings/notifications", {"email_enabled": "true", "recipients": "x@internal", "csrf_token": csrf}),
     ]
     for method, path, data in write_requests:
@@ -673,47 +672,19 @@ def test_audit_log_export_is_admin_only(client, engine):
     assert resp.status_code == 403
 
 
-# --- Stage 4 part 3: A10 settings (SLA + notifications) + A8 SLA display ---
+# --- Settings and notifications ---
 
 def test_settings_page_shows_defaults_when_unset(client, engine):
     _make_admin(engine)
     _login(client, "admin", ADMIN_PASSWORD)
     resp = client.get("/settings")
     assert resp.status_code == 200
-    assert 'value="1"' in resp.text  # kev varsayilani
+    assert "SLA" not in resp.text and "/settings/sla" not in resp.text
     assert 'href="/schedule"' in resp.text and 'href="/notifications"' in resp.text
     # Gunluk ozet onizlemesi "Bildirimler" sayfasinda: ayni core/digest.py, yalniz CVSS >= 7 sayilari
     notifications = client.get("/notifications").text
     assert 'id="digest-preview"' in notifications and "Kapsam: CVSS 7 ve üzeri açıklar." in notifications
     assert "Kapanan: 0" in notifications and "Hâlâ açık:" in notifications
-
-
-def test_update_sla_settings_persists_and_is_audited(client, engine):
-    admin_id = _make_admin(engine)
-    _login(client, "admin", ADMIN_PASSWORD)
-    csrf = _csrf_token(client)
-
-    resp = client.post(
-        "/settings/sla", data={"kev": "2", "cvss_9": "5", "cvss_7": "20", "cvss_4": "70", "default": "100", "csrf_token": csrf},
-    )
-    assert resp.status_code == 200
-    assert "kaydedildi" in resp.text
-
-    with engine.begin() as conn:
-        value = conn.execute(text("SELECT value FROM settings WHERE key='sla_days'")).scalar_one()
-        action = conn.execute(text("SELECT action FROM audit_log WHERE action='settings_sla_updated'")).scalar_one()
-    assert value["kev"] == 2
-    assert action == "settings_sla_updated"
-
-
-def test_update_sla_settings_rejects_non_positive_values(client, engine):
-    _make_admin(engine)
-    _login(client, "admin", ADMIN_PASSWORD)
-    csrf = _csrf_token(client)
-    resp = client.post(
-        "/settings/sla", data={"kev": "0", "cvss_9": "5", "cvss_7": "20", "cvss_4": "70", "default": "100", "csrf_token": csrf},
-    )
-    assert resp.status_code == 400
 
 
 def test_notification_recipients_outside_allowed_domains_are_rejected(client, engine, monkeypatch):
@@ -751,18 +722,16 @@ def test_update_notification_settings_persists_recipients_and_is_audited(client,
     assert action == "settings_notifications_updated"
 
 
-def test_findings_list_shows_overdue_sla_badge_with_custom_settings(client, engine):
-    """Kritik senaryo: SLA 1 gune ayarlanmis + bulgu 10 gun once gorulmus
-    -> 'gecikmis' rozeti gorunmeli (master_prompt.md 6 A8 'gecikenler listesi')."""
-    admin_id = _make_admin(engine)
+def test_panel_has_no_sla_controls_or_deadlines(client, engine):
+    _make_admin(engine)
     from sqlalchemy.orm import sessionmaker
 
     Session = sessionmaker(bind=engine, future=True)
     with Session() as session:
-        session.add(Repository(github_repo_id=40, full_name="acme/sla-check", owner="acme", name="sla-check", default_branch="main", visibility="private"))
+        session.add(Repository(github_repo_id=40, full_name="acme/old-check", owner="acme", name="old-check", default_branch="main", visibility="private"))
         finding = Finding(
             repo_id=40, lockfile_path="package-lock.json", ecosystem="npm", package_name="lodash",
-            version="4.17.15", canonical_vulnerability_id="GHSA-sla-1", verification_status="VERIFIED",
+            version="4.17.15", canonical_vulnerability_id="GHSA-old-1", verification_status="VERIFIED",
             lifecycle_status="OPEN", severity_cvss_score=9.5,
         )
         session.add(finding)
@@ -779,15 +748,12 @@ def test_findings_list_shows_overdue_sla_badge_with_custom_settings(client, engi
 
     _login(client, "admin", ADMIN_PASSWORD)
     csrf = _csrf_token(client)
-    # SLA'yi KEV disinda herkes icin 1 gune cekiyoruz -- CVSS 9.5 "cvss_9" dilimine girer.
-    client.post("/settings/sla", data={"kev": "1", "cvss_9": "1", "cvss_7": "14", "cvss_4": "60", "default": "90", "csrf_token": csrf})
-
-    resp = client.get("/findings?view=all")
-    assert resp.status_code == 200
-    assert "gün gecikmiş" in resp.text
-
-    detail_resp = client.get(f"/findings/{finding_id}")
-    assert "gün gecikmiş" in detail_resp.text
+    assert client.post("/settings/sla", data={"csrf_token": csrf}).status_code == 404
+    for path in ("/findings?view=all", f"/findings/{finding_id}", "/", "/analytics/repos",
+                 "/analytics/images", "/analytics/servers", "/notifications"):
+        page = client.get(path)
+        assert page.status_code == 200
+        assert all(term not in page.text for term in ("SLA", "gün kaldı", "gün gecikmiş", "sla=overdue"))
 
 
 # --- Stage 4 part 5: A6 "Bugun" ekrani -------------------------------------

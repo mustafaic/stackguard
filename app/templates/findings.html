@@ -21,7 +21,6 @@
       {{ sort_th(_("Zafiyet"), "cve", "", sort, dir) }}
       {{ sort_th(_("Önem"), "severity", "", sort, dir, default_dir="desc") }}
       {{ sort_th(_("Yapılacak"), "fix", "", sort, dir) }}
-      <th>{{ _("SLA") }}</th>
     </tr>
   </thead>
   <tbody>
@@ -33,16 +32,9 @@
       <td>{{ vuln_cell(f) }}</td>
       <td>{{ severity_cell(f) }}</td>
       <td>{{ action_cell(f) }}</td>
-      <td class="nowrap">
-        {% set sla = sla_by_id.get(f.id) %}
-        {% if sla %}
-          {% if sla.overdue %}<span class="badge badge-danger">{{ -sla.days_remaining }} {{ _("gün gecikmiş") }}</span>
-          {% else %}<span class="muted">{{ sla.days_remaining }} {{ _("gün kaldı") }}</span>{% endif %}
-        {% else %}<span class="muted">-</span>{% endif %}
-      </td>
     </tr>
     {% else %}
-    <tr><td colspan="7">{{ _("Bu filtreye uyan bulgu yok.") }} {{ empty_search(filters.q, filters.view != "all") }}</td></tr>
+    <tr><td colspan="6">{{ _("Bu filtreye uyan bulgu yok.") }} {{ empty_search(filters.q, filters.view != "all") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

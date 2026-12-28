@@ -137,23 +137,21 @@ Panel → *Bildirim ayarları*:
   bildir" işaretliyse aktif sömürülen açık skorundan bağımsız gider. Kaynak sahiplerine giden bildirimler de aynı
   eşikleri kullanır.
 - **E-posta biçimi:** "Özet metni + açık listesi eki (Excel)". Ek tek bir `.xlsx` dosyasıdır
-  (`stackguard-guvenlik-ozeti-YYYY-AA-GG.xlsx`; Windows ve Mac'te açılır): *Özet*, *Açık bulgular* (en acil olan
-  en üstte; kırmızı = hedef kapanma süresi geçmiş, turuncu = 2 gün içinde doluyor), *Kapananlar*, *Kapsam* (taranan / taranamayan / taramadan çıkarılmış kaynaklar).
+  (`stackguard-guvenlik-ozeti-YYYY-AA-GG.xlsx`). Alıcının yetkili olduğu kaynaklardaki tüm açıklar,
+  CVSS puanı veya yaması bulunmayanlar dahil, Excel'de yer alır. Bildirim eşikleri ve yama filtresi
+  dosyayı etkilemez. Taramadan çıkarılmış kaynakların açıkları varsa *Tarama dışı* sayfasında gösterilir.
+  Bir listede 20.000'den fazla bulgu varsa liste ek sayfalarda devam eder.
 - **Panel adresi** (*Bildirimler → Günlük özet → Bildirimlerdeki panel linki*): e-postalardaki link. Çalışanların
   panele tarayıcıdan girdiği adresi yazın. HTTPS ve alan adı yoksa geçici olarak `http://<sunucu-adı-ya-da-IP>:8081`
   (bu durumda §1.7'deki `DOCKER-USER` kuralları 8081'i dışarıya kapatır; ya kuralı ofis ağına açın ya da proxy
   kurulunca adresi güncelleyin). Proxy kurulunca `https://secscan.sirket.local` yapın. Boş bırakılırsa `.env`
   `PANEL_BASE_URL` kullanılır; o da boşsa e-postalarda link yer almaz.
-- **E-posta metni:** üstte rapor / son tarama zamanı ve kapsam → *KRİTİK* listesi (hedef süresi geçmiş, 2 gün içinde
-  dolacak ya da KEV / CVSS 9+ her açık: CVE – kaynak – CVSS – gecikme; en çok 50 satır, gerisi ekte) → *Repolar*,
-  *Sunucular*, *Docker imajları* başlıklarında taranan her kaynak bir satır (hâlâ açık · yeni · kapanan) → uyarılar →
-  panel linki. Teams'e aynı özetin yalnız sayıları gider. HTML e-postanın üstündeki kartlarda *Süresi geçmiş* 0'dan
-  büyükse kırmızı, 0 iken nötr (gri); *Kapanan* her zaman yeşildir.
+- **E-posta metni** rapor zamanını ve kapsamını, kritik açıkları (KEV veya CVSS 9+) ve bildirim
+  kapsamındaki diğer açıkları gösterir. Ardından *Repolar*,
+  *Sunucular* ve *Docker imajları* için kaynak bazında açık, yeni ve kapanan bulgu sayıları gelir.
+  Uyarılar ve panel bağlantısı en sonda yer alır. Teams'e aynı özetin yalnız sayıları gider.
 - **Uygulama adı:** e-postalar "StackGuard" gönderen adıyla, Teams mesajları "StackGuard: ..." başlığıyla gider.
   E-posta konuları adı içermez (posta kuralları bozulmasın); kural için gönderen adresini de kullanabilirsiniz.
-- **Hedef kapanma süreleri:** *Ayarlar → SLA* (varsayılan KEV 1, CVSS 9+ 3, CVSS 7+ 14 gün). Kritik bir açık bu
-  süreyi aşarsa özetin konusu `[ACİL] ...`, başka bir açık aşarsa `[DİKKAT] ...` ile başlar. Şirket politikasına
-  göre bu değerleri ilk gün ayarlayın.
 - Deneme: `docker compose -f deploy/docker-compose.yml exec orchestrator python tools/send_daily_digest.py --send`
   → e-posta + Excel eki ve Teams mesajı gelmeli.
 
@@ -841,7 +839,7 @@ Teams bildirimleri*: webhook'u kaydedin, "Günlük özet" olayını açın, "Tes
 | Sayfa | İçerik |
 |---|---|
 | `/` Özet | Repo, Docker imajı ve sunucu için ayrı özet; sağlık sorunu varsa uyarı |
-| `/analytics/repos`, `/images`, `/servers` | Ayrıntılı analiz, 90 günlük eğilim, SLA, öncelikli bulgular |
+| `/analytics/repos`, `/images`, `/servers` | Ayrıntılı analiz, 90 günlük eğilim, öncelikli bulgular |
 | `/health` Sistem sağlığı | Servis / döngü durumu, veri tazeliği, iş kuyruğu, kill-switch, tanılama günlükleri, *Güncellemeleri denetle* |
 | `/my-resources` Kaynaklarım | Sorumlu olunan repo / imaj / sunucu başına açık bulgu sayıları; satır = o kaynağın tüm bulguları |
 | `/notifications` Bildirim ayarları | Olay × kanal seçimi, kapsam, CVSS eşikleri, kaynak sahipleri, günlük özet |

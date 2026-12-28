@@ -603,12 +603,12 @@ class SecretFindingEvent(Base):
     )
 
 
-# --- Asama 4: ayarlar (SLA/bildirim) + bildirim idempotency ------------------
+# --- Asama 4: ayarlar (bildirim) + bildirim idempotency ------------------
 
 
 class Setting(Base):
     """Admin'in panelden degistirdigi ayarlar (master_prompt.md 6 A10):
-    SLA hedef sureleri, bildirim kanali aç/kapat + alici listesi. SMTP
+    Bildirim kanali aç/kapat + alici listesi. SMTP
     sunucu parametreleri BURADA DEGIL -- sunucu config'inde (core/config.py,
     env) kalir (master_prompt.md 5: "SMTP sunucu parametreleri sunucu
     config'inde kalir"). Secret iceren degerler (ör. Teams webhook URL'si)
