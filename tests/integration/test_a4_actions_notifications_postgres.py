@@ -195,9 +195,14 @@ def test_status_rules(session, kind, data, code):
 def test_viewer_and_missing_csrf_cannot_change_status(session, kind):
     base, model, _, f = kind
     viewer = _client(session, "viewer")
-    grant_everything(session, "a4-viewer")  # goruntuleyici yalniz sahibi oldugu kaynaklari gorur
-    assert 'id="status-change"' not in viewer.get(f"{base}/{f.id}").text
-    assert _post(viewer, base, f.id, new_status="IN_PROGRESS").status_code == 403
+    # Kaynagi atanmamis goruntuleyici bulguyu ne gorur ne degistirir: varligi da gizlenir.
+    assert viewer.get(f"{base}/{f.id}").status_code == 404
+    assert _post(viewer, base, f.id, new_status="IN_PROGRESS", csrf_token=_csrf(viewer)).status_code == 404
+    # Kaynak sahibi kendi kaynaginda durumu degistirebilir (2026-12-25); risk kabulu yalniz yoneticide.
+    grant_everything(session, "a4-viewer")
+    page = viewer.get(f"{base}/{f.id}").text
+    assert 'id="status-change"' in page and '<option value="ACCEPTED_RISK"' not in page
+    assert _post(viewer, base, f.id, new_status="ACCEPTED_RISK", reason="x").status_code == 403
     admin = _client(session)
     assert 'id="status-change"' in admin.get(f"{base}/{f.id}").text
     assert admin.post(f"{base}/{f.id}/status", data={"new_status": "IN_PROGRESS"}, follow_redirects=False).status_code in (400, 403, 422)

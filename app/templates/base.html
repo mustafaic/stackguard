@@ -1,6 +1,7 @@
 {% from "_macros.html" import avatar, owner_button -%}
 <!doctype html>
-<html lang="{{ current_lang() }}">
+{#- data-post-result: bu sayfa bir form gonderiminin (POST) sonucu; history.js gecmiste GET adresine cevirir. -#}
+<html lang="{{ current_lang() }}"{% if request.method == "POST" %} data-post-result{% if page_path %} data-page-path="{{ page_path }}"{% endif %}{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,6 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="{{ asset_url('css/tokens.css') }}">
   <link rel="stylesheet" href="{{ asset_url('css/components.css') }}">
+  <script src="{{ asset_url('history.js') }}"></script>
   <script src="{{ asset_url('theme.js') }}"></script>
   <script src="{{ asset_url('toast.js') }}"></script>
   <script src="{{ asset_url('nav.js') }}"></script>

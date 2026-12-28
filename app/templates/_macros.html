@@ -314,6 +314,14 @@
    arama, onem, CVSS alt siniri (ör. 7.5), yama var/yok, KEV var/yok ve siralama. Ayni parametreler tum bulgu
    listelerinde gecerli (app/list_filters.py). Gorunum gizli alan olarak korunur. `statuses`: None ise durum
    secimi yok (detay sayfalari). Arama ve ayrıntılı filtreler aynı GET formunu kullanır. #}
+{#- Arama dugmesi (2026-12-28): buyutec ikonlu "Ara"; filtre cubuklarinin EN SONUNDA durur. Secim kutulari
+    secilir secilmez uygulanir (app/static/nav.js), dugme yalniz yazilan aramayi gonderir. -#}
+{% macro search_button(primary=false) -%}
+<button class="btn btn-search{% if primary %} btn-primary{% endif %}" type="submit"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>{{ _("Ara") }}</button>
+{%- endmacro %}
+
+{#- Bulgu filtreleri: secim kutulari ve "Filtreler" icindeki alanlar degisince hemen uygulanir (ayri "uygula"
+    dugmesi yok, 2026-12-28); "Ara" en sagda, "Filtreler" onun solunda. -#}
 {% macro finding_filter_bar(filters, action, statuses=none, status_filter="", sort="", dir="desc", status_default=_("Açık bulgular")) -%}
 {% set order = (sort ~ ":" ~ dir) if sort else "" %}
 <form method="get" action="{{ action }}" class="filter-bar filter-bar-findings" role="search" aria-label="{{ _('Bulgu filtreleri') }}">
@@ -348,8 +356,8 @@
         {% for value, text in filters.sev_options %}<option value="{{ value }}" {% if filters.sev == value %}selected{% endif %}>{{ tr(text) }}</option>{% endfor %}
       </select>
     </div>
-    <button class="btn" type="submit">{{ _("Ara") }}</button>
   </div>
+  {{ search_button() }}
   <details class="advanced-filters">
     <summary class="btn">{{ _("Filtreler") }}</summary>
     <div class="filter-row">
@@ -381,9 +389,6 @@
           {% if order and order not in filters.sort_options | map("first") | list %}<option value="{{ order }}" selected>{{ _("Sütun başlığına göre") }}</option>{% endif %}
         </select>
       </div>
-    </div>
-    <div class="filter-submit">
-      <button class="btn" type="submit">{{ _("Filtreleri uygula") }}</button>
     </div>
   </details>
   {% if filters.view_explicit %}<input type="hidden" name="view" value="{{ filters.view }}">{% endif %}
@@ -471,7 +476,7 @@
     <option value="{{ key }}"{% if key == running %} selected{% endif %}>{{ label }}</option>
     {% endfor %}
   </select>
-  <button class="btn btn-primary">{{ _("Ara") }}</button>
+  {{ search_button(true) }}
   {% if query or state or running %}<a href="{{ path }}#image-list">{{ _("Temizle") }}</a>{% endif %}
 </form>
 {{ section_pages(page, "image-list", _("İmajlar")) }}

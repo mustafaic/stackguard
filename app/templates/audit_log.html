@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import search_button %}
 {% block content %}
 <div class="page-header">
   <h1>{{ _("Denetim kaydı") }}</h1>
@@ -16,7 +17,7 @@
   </select>
   <label for="date">{{ _("Tarih") }}</label>
   <input type="date" id="date" name="date" value="{{ params.get('date', '') }}">
-  <button class="btn btn-primary">{{ _("Ara") }}</button><a href="/audit-log">{{ _("Temizle") }}</a>
+  {{ search_button(true) }}<a href="/audit-log">{{ _("Temizle") }}</a>
 </form>
 <p class="hint">{{ _("CSV seçilen filtrelerdeki en yeni 5.000 kaydı içerir.") }}</p>
 <div class="table-wrap">

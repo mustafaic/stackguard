@@ -187,7 +187,8 @@ def test_viewer_cannot_change_finding_status_admin_can(client, engine):
         f"/findings/{finding_id}/status",
         data={"new_status": "FALSE_POSITIVE", "reason": "test", "csrf_token": token},
     )
-    assert resp.status_code == 403
+    # Kaynak atanmamis goruntuleyici icin bulgu kapsam disi: varligi da gizlenir (2026-12-25).
+    assert resp.status_code == 404
 
     client.post("/logout", data={"csrf_token": token})
     _login(client, "admin", ADMIN_PASSWORD)
@@ -416,14 +417,20 @@ def test_viewer_can_only_reach_own_token_write_endpoints_all_other_writes_blocke
         session.add_all([finding, sf])
         session.commit()
         finding_id, secret_id = finding.id, sf.id
-    grant_everything(engine, "viewer")  # sahibi oldugu kaynakta bile yazamaz
+    grant_everything(engine, "viewer")  # sahibi oldugu kaynakta bile yonetici islemlerini yapamaz
 
     _login(client, "viewer", VIEWER_PASSWORD)
     csrf = _csrf_token(client)
 
+    # Kaynak sahibi kendi kaynaginin bulgu durumunu degistirebilir (2026-12-25); risk kabulu yalniz yoneticide.
+    assert client.post(f"/findings/{finding_id}/status", data={"new_status": "ACCEPTED_RISK", "reason": "x",
+                                                               "csrf_token": csrf}, follow_redirects=False).status_code == 403
+    assert client.post(f"/findings/{finding_id}/status", data={"new_status": "FALSE_POSITIVE", "reason": "x",
+                                                               "csrf_token": csrf}, follow_redirects=False).status_code == 303
+    assert client.post(f"/secrets/{secret_id}/status", data={"new_status": "ROTATED", "note": "x", "csrf_token": csrf},
+                       follow_redirects=False).status_code == 303
+
     write_requests = [
-        ("post", f"/findings/{finding_id}/status", {"new_status": "FALSE_POSITIVE", "reason": "x", "csrf_token": csrf}),
-        ("post", f"/secrets/{secret_id}/status", {"new_status": "ROTATED", "note": "x", "csrf_token": csrf}),
         ("post", "/repositories/4/trigger", {"csrf_token": csrf}),
         ("post", "/users", {"username": "sneaky", "password": "DoesntMatter!123", "csrf_token": csrf}),
         ("post", "/users/1/toggle-active", {"csrf_token": csrf}),
@@ -454,8 +461,8 @@ def test_viewer_can_only_reach_own_token_write_endpoints_all_other_writes_blocke
     with engine.begin() as conn:
         status_after = conn.execute(text("SELECT lifecycle_status FROM findings WHERE id=:i"), {"i": finding_id}).scalar_one()
         secret_status_after = conn.execute(text("SELECT lifecycle_status FROM secret_findings WHERE id=:i"), {"i": secret_id}).scalar_one()
-    assert status_after == "OPEN"
-    assert secret_status_after == "OPEN"
+    assert status_after == "FALSE_POSITIVE"  # sahibin kendi kaynagindaki karari
+    assert secret_status_after == "ROTATED"
 
 
 # --- Stage 4 part 1: A10 kullanici yonetimi (admin-only, viewer-only olusturma) ---

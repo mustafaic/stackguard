@@ -393,9 +393,10 @@ class OwnerRecipient:
 
 
 class Audience(list):
-    """Bildirim alicilari. Liste ogeleri = Bildirimler sayfasindaki GENEL alicilar (her seyi alir);
-    `owners` = kaynak sahipleri (yalniz kendi kaynaklariyla ilgili bildirim). Duz liste bekleyen eski kod
-    degismeden calisir; `bool` sahip varsa da dogrudur."""
+    """Bildirim alicilari. Liste ogeleri = Bildirimler sayfasindaki EK alicilar (hesabi olmayan adresler, her seyi
+    alir); `owners` = hesap sahipleri: yonetici tam yetkiyle her seyi, goruntuleyici yalniz kendi kaynaklariyla
+    ilgili bildirimi alir (ikisi de kisisel tercihiyle). Duz liste bekleyen eski kod degismeden calisir; `bool`
+    sahip varsa da dogrudur."""
 
     def __init__(self, everyone: Iterable[str] = (), owners: Iterable[OwnerRecipient] = ()):
         super().__init__(everyone)
@@ -416,14 +417,15 @@ def recipients_for(recipients: Any, kind: str, key: Any, event_type: Optional[st
 
 
 def owner_recipients(session: Session, allowed_domains: Iterable[str]) -> List[OwnerRecipient]:
-    """E-posta adresi olan, aktif, bildirim almayi kapatmamis ve en az bir kaynagi olan goruntuleyiciler.
-    Yonetici hesaplari burada YOK: tum bildirimler icin genel alici listesine eklenirler."""
+    """E-posta adresi izinli alan adinda olan, aktif ve bildirim almayi kapatmamis hesaplar (2026-12-28):
+    yoneticiler TUM kaynaklar icin (tam yetki), goruntuleyiciler en az bir kaynagi varsa yalniz kendi kaynaklari
+    icin. Yoneticinin adresi artik ek alici listesine yazilmaz; hesabindaki adrese kendiliginden gider."""
     from core.notifications import split_recipients  # dongusel import olmasin
 
     domains = list(allowed_domains)
     users = session.execute(
-        select(User).where(User.role == "viewer", User.is_active.is_(True), User.email.is_not(None),
-                           User.notify_email.is_(True)).order_by(User.username)
+        select(User).where(User.role.in_(("admin", "viewer")), User.is_active.is_(True), User.email.is_not(None),
+                           User.notify_email.is_(True)).order_by(User.role, User.username)
     ).scalars().all()
     out: List[OwnerRecipient] = []
     for user in users:
@@ -435,6 +437,23 @@ def owner_recipients(session: Session, allowed_domains: Iterable[str]) -> List[O
         out.append(OwnerRecipient(user_id=user.id, username=user.username, email=user.email, scope=scope,
                                   events=user.notify_events, digest_format=user.digest_format))
     return out
+
+
+def account_emails(session: Session) -> Dict[str, User]:
+    """Kucuk harfli e-posta -> hesap. Bir hesabin adresi ek alici olarak KULLANILMAZ (2026-12-28): yonetici kendi
+    tercihiyle tum bildirimleri zaten alir, goruntuleyici yalniz kendi kaynaklarinin bildirimini alabilir."""
+    out: Dict[str, User] = {}
+    for user in session.execute(select(User).where(User.email.is_not(None)).order_by(User.id)).scalars():
+        address = (user.email or "").strip().lower()
+        if address:
+            out.setdefault(address, user)
+    return out
+
+
+def extra_recipients(session: Session, addresses: Iterable[str]) -> List[str]:
+    """Ek alici listesinden hesaplara ait adresler cikmis hali (gonderimde kullanilan liste)."""
+    accounts = account_emails(session)
+    return [a for a in addresses if a.strip().lower() not in accounts]
 
 
 def resource_options(session: Session, kind: str) -> List[Dict[str, str]]:
@@ -472,5 +491,6 @@ __all__ = [
     "AccessScope", "Audience", "FULL_ACCESS", "KINDS", "KIND_HOST", "KIND_IMAGE", "KIND_REPO", "OwnerRecipient",
     "delete_resource_owners", "image_digests_for", "image_name_index", "image_owner_name", "known_image_names", "owned_keys",
     "owner_counts", "owner_labels", "owner_recipients", "owners_of", "recipients_for", "resource_choices", "resource_options",
+    "account_emails", "extra_recipients",
     "SourceOwner", "scope_for_user", "set_owned", "set_resource_owners", "source_owners",
 ]

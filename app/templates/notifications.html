@@ -15,22 +15,28 @@
   {% if not is_admin %}<a href="#my-notifications">{{ _("Tercihlerim") }}</a>{% endif %}
   {% if is_admin %}<a href="#channels">{{ _("Kanallar") }}</a>
   <a href="#event-matrix">{{ _("Bildirim kuralları") }}</a>{% endif %}
-  {% if is_admin %}<a href="#owner-recipients">{{ _("Kaynak sahipleri") }}</a>{% endif %}
+  {% if is_admin %}<a href="#owner-recipients">{{ _("Kimler alır") }}</a>
+  <a href="#my-notifications">{{ _("Tercihlerim") }}</a>{% endif %}
   <a href="#digest-preview">{{ _("Günlük özet") }}</a>
   {% if is_admin %}<a href="#email-settings">{{ _("E-posta sunucusu (SMTP)") }}</a>{% endif %}
 </nav>
 {% if error %}<div class="flash flash-error" role="alert" data-toast>{{ tr(error) }}</div>{% endif %}
 
-{% if not is_admin %}
-{# ---- Kisisel: sahip olunan kaynaklarin bildirimleri (2026-12-10) ---- #}
+{#- Kisisel tercihler (2026-12-10; 2026-12-28 yoneticiler de): goruntuleyicide sayfanin basinda, yoneticide
+    "Kimler alır" kartindan sonra. Yonetici tum kaynaklarin bildirimini hesabindaki adrese alir. -#}
+{% set my_card %}
 <div class="card" id="my-notifications">
   <h2>{{ _("Kişisel bildirimleriniz") }}</h2>
+  {% if is_admin %}
+  <p>{{ _("Yönetici olarak tüm kaynakların bildirimlerini hesabınızdaki adrese alırsınız.") }}</p>
+  {% else %}
   <p><a href="/my-resources">{{ _("Bana atananlar") }}</a> · {{ _("%(r)d repo, %(h)d sunucu, %(i)d imaj", r=my_counts.repo, h=my_counts.host, i=my_counts.image) }}</p>
   {% if my_counts.image %}
   <details class="inline-disclosure">
     <summary>{{ _("İmaj dağılımı") }}</summary>
     <p>{{ _("Doğrudan atanan imajlar") }} {{ my_counts.direct }} · {{ _("İlişkili imajlar") }} {{ my_counts.related }}</p>
   </details>
+  {% endif %}
   {% endif %}
   {% if not channels.email.on %}<p class="flash flash-info">{{ _("E-posta kapalı. Tercihiniz kanal açılınca geçerli olur.") }}</p>{% endif %}
   {% if user.email %}
@@ -67,7 +73,8 @@
   <p class="muted">{{ _("Kişisel bildirim almak için profilinize e-posta adresi ekleyin.") }} <a href="/profile">{{ _("Profilim") }}</a></p>
   {% endif %}
 </div>
-{% endif %}
+{% endset %}
+{% if not is_admin %}{{ my_card }}{% endif %}
 
 {% if is_admin %}
 {# ---- 1) Kanallar (yalniz yonetici, 2026-12-25: goruntuleyiciye gereksiz) ---- #}
@@ -81,10 +88,11 @@
       <form data-guard method="post" action="/settings/notifications"
             data-confirm="{{ _('E-posta kanalı ayarları kaydedilsin mi?') }}" data-confirm-body="{{ _('Kanal kapatılırsa hiçbir olay e-postayla gitmez; alıcı listesi değişirse bildirimler yeni listeye gider.') }}" data-confirm-label="{{ _('Kaydet') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <label class="checkbox-row"><input type="checkbox" name="email_enabled" value="true" {% if notifications.email_enabled %}checked{% endif %}> {{ _("E-posta bildirimlerini etkinleştir") }}</label>
-        <label for="recipients">{{ _("Alıcılar") }}</label>
+        <label class="switch-row"><input type="checkbox" class="switch" role="switch" name="email_enabled" value="true" {% if notifications.email_enabled %}checked{% endif %}> <span>{{ _("E-posta bildirimlerini etkinleştir") }}</span></label>
+        <label for="recipients">{{ _("Ek alıcılar") }}</label>
         <textarea id="recipients" name="recipients" rows="2" placeholder="{{ _('Virgül veya yeni satırla ayırın') }}">{{ notifications.recipients | join(", ") }}</textarea>
-        {% if email.domains %}<p class="hint">{{ _("İzinli alan adları: %(d)s.", d=email.domains | join(", ")) }}</p>{% endif %}
+        <p class="hint">{{ _("Yalnız panelde hesabı olmayan adresler (ör. ekip listesi); tüm bildirimleri alır. Yöneticiler ve kaynak sahipleri hesaplarındaki adrese kendiliğinden alır, buraya yazmayın.") }}{% if email.domains %} {{ _("İzinli alan adları: %(d)s.", d=email.domains | join(", ")) }}{% endif %}</p>
+        {% if email.viewer_extras %}<div class="flash flash-error">{{ _("Şu adresler görüntüleyici hesabına ait ve ek alıcı olarak kullanılmıyor (yalnız kendi kaynaklarını alırlar): %(a)s. Listeden çıkarıp kaydedin.", a=email.viewer_extras | join(", ")) }}</div>{% endif %}
         <div class="form-actions">
           <button class="btn btn-primary" type="submit">{{ _("Kaydet") }}</button>
           {% if not email.smtp_ok %}<a href="#email-settings">{{ _("SMTP ayarla") }}</a>{% endif %}
@@ -105,7 +113,7 @@
             data-confirm="{{ _('Teams kanalı ayarları kaydedilsin mi?') }}" data-confirm-label="{{ _('Kaydet') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="events_submitted" value="false">
-        <label class="checkbox-row"><input type="checkbox" name="enabled" value="true" {% if teams.enabled %}checked{% endif %}> {{ _("Teams bildirimlerini etkinleştir") }}</label>
+        <label class="switch-row"><input type="checkbox" class="switch" role="switch" name="enabled" value="true" {% if teams.enabled %}checked{% endif %}> <span>{{ _("Teams bildirimlerini etkinleştir") }}</span></label>
         <label for="webhook_url">{{ _("Webhook URL") }}</label>
         <input type="password" id="webhook_url" name="webhook_url" placeholder="{% if teams.webhook_configured %}{{ _('Kayıtlı · Boşsa değişmez') }}{% else %}https://...webhook.office.com/...{% endif %}" autocomplete="off">
         <p class="hint">{{ _("Teams’e yalnız sayılar ve panel bağlantısı gider.") }}</p>
@@ -248,29 +256,40 @@
 {% endif %}
 
 {% if is_admin %}
-{# ---- Kaynak sahipleri: kisisel bildirim alicilari (2026-12-10) ---- #}
+{#- Kimler alir (2026-12-10 kaynak sahipleri; 2026-12-28 tum alicilar): yoneticiler tum kaynaklari, goruntuleyiciler
+    yalniz atanan kaynaklari kendi tercihleriyle alir; ek alicilar (hesabi olmayan adresler) her seyi alir. -#}
 <div class="card" id="owner-recipients">
-  <h2>{{ _("Kaynak sahipleri") }}</h2>
-  <p class="hint">{{ _("Kişisel bildirimler yalnız atanan kaynakları kapsar.") }} <a href="/users">{{ _("Kullanıcılar") }}</a></p>
+  <h2>{{ _("Kimler alır") }}</h2>
+  <p class="hint">{{ _("Yöneticiler tüm kaynakların, görüntüleyiciler yalnız atanan kaynakların bildirimlerini hesaplarındaki adrese alır; her kişi olayları kendi tercihiyle seçer.") }} <a href="/users">{{ _("Kullanıcılar") }}</a></p>
   <div class="table-wrap">
   <table data-responsive>
     <thead><tr><th class="col-num">#</th><th>{{ _("Kullanıcı") }}</th><th>{{ _("E-posta") }}</th><th>{{ _("Kaynaklar") }}</th><th>{{ _("Durum") }}</th></tr></thead>
     <tbody>
-      {% for row in owner_rows %}
-      <tr class="row-link" data-href="/users/{{ row.user.id }}/resources">
+      {% for row in recipient_rows %}
+      {% if row.user %}
+      {% set href = "/users/" ~ row.user.id ~ ("/profile" if row.user.role == "admin" else "/resources") %}
+      <tr class="row-link" data-href="{{ href }}">
         <td class="col-num">{{ loop.index }}</td>
-        <td><a class="row-link-target" href="/users/{{ row.user.id }}/resources">{{ row.user.username }}</a></td>
+        <td><a class="row-link-target" href="{{ href }}">{{ row.user.username }}</a>{% if row.user.role == "admin" %} <span class="hint">{{ _("Yönetici") }}</span>{% endif %}</td>
         <td>{% if row.user.email %}{{ row.user.email }}{% else %}<span class="muted">-</span>{% endif %}</td>
-        <td>{{ _("%(r)d repo, %(h)d sunucu, %(i)d imaj", r=row.counts.repo, h=row.counts.host, i=row.counts.image) }}</td>
+        <td>{% if row.counts is none %}{{ _("Tüm kaynaklar") }}{% else %}{{ _("%(r)d repo, %(h)d sunucu, %(i)d imaj", r=row.counts.repo, h=row.counts.host, i=row.counts.image) }}{% endif %}</td>
+      {% else %}
+      <tr>
+        <td class="col-num">{{ loop.index }}</td>
+        <td><span class="muted">{{ _("Ek alıcı") }}</span></td>
+        <td>{{ row.address }}</td>
+        <td>{{ _("Tüm kaynaklar") }}</td>
+      {% endif %}
         <td>{% if row.problems %}<span class="badge badge-neutral">{{ _("Gönderilmez") }}</span> <span class="hint">{% for p in row.problems %}{{ tr(p) }}{% if not loop.last %} {% endif %}{% endfor %}</span>{% else %}<span class="badge badge-success">{{ _("Alır") }}</span>{% endif %}</td>
       </tr>
       {% else %}
-      <tr><td colspan="5">{{ _("Görüntüleyici hesabı yok.") }}</td></tr>
+      <tr><td colspan="5">{{ _("Alıcı yok.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
 </div>
+{{ my_card }}
 {% endif %}
 
 {# ---- 3) Gunluk ozet ---- #}
@@ -343,7 +362,7 @@
         <label for="digest_preview_user">{{ _("Kime göre") }}</label>
         <select id="digest_preview_user" name="user_id" class="input-sm">
           <option value="">{{ _("Yönetici özeti (tüm kaynaklar)") }}</option>
-          {% for row in owner_rows %}
+          {% for row in recipient_rows if row.user and row.user.role == "viewer" %}
           <option value="{{ row.user.id }}">{{ row.user.full_name or row.user.username }}{% if row.user.full_name %} ({{ row.user.username }}){% endif %}</option>
           {% endfor %}
         </select>

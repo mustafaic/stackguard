@@ -5,6 +5,39 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 
+  /* Liste filtreleri (2026-12-28): GET filtre cubugunda bir secim yapilinca filtre hemen uygulanir, ayri
+     "uygula" dugmesi yok. Sayi alani (en az CVSS) yazmayi bitirince (kisa bekleme) uygulanir. Yazilan arama
+     (metin) ve tarih alanlari Enter ya da "Ara" ile gonderilir: tarih yazilirken yarim deger gonderilmesin.
+     "Filtreler" panelinden yapilan secimden sonra panel acik kalir. */
+  var OPEN_KEY = 'sg-advanced-filters-open';
+  function remember(form) {
+    try { sessionStorage.setItem(OPEN_KEY, form.getAttribute('action') || location.pathname); } catch (e) { /* yok */ }
+  }
+  document.querySelectorAll('form.filter-bar').forEach(function (form) {
+    if (String(form.getAttribute('method') || 'get').toLowerCase() !== 'get') return;
+    var timer = null;
+    function apply(field) {
+      if (!field.checkValidity || field.checkValidity()) {
+        if (field.closest('.advanced-filters')) remember(form);
+        if (typeof form.requestSubmit === 'function') form.requestSubmit(); else form.submit();
+      }
+    }
+    form.querySelectorAll('select:not(.auto-submit), input[type=number]').forEach(function (field) {
+      field.addEventListener('change', function () {
+        clearTimeout(timer);
+        if (field.tagName === 'SELECT') apply(field);
+        else timer = setTimeout(function () { apply(field); }, 600);
+      });
+    });
+    var panel = form.querySelector('details.advanced-filters');
+    if (!panel) return;
+    form.addEventListener('submit', function () { if (panel.open) remember(form); });
+    try {
+      if (sessionStorage.getItem(OPEN_KEY) === (form.getAttribute('action') || location.pathname)) panel.open = true;
+      sessionStorage.removeItem(OPEN_KEY);
+    } catch (e) { /* sessionStorage yok */ }
+  });
+
   var toggle = document.getElementById('sidebar-toggle');
   var sidebar = document.getElementById('sidebar');
   var backdrop = document.getElementById('sidebar-backdrop');

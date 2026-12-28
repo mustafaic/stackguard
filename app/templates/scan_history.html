@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import cycle_text, result_pagination %}
+{% from "_macros.html" import cycle_text, result_pagination, search_button %}
 {% block content %}
 <div class="page-header"><h1>{{ _("Tarama geçmişi") }}</h1></div>
 <p class="hint">{{ _("Sonuçları görmek için bir tarama açın.") }}</p>
@@ -39,7 +39,7 @@
   </select>
   <label for="date">{{ _("Tarih") }}</label>
   <input type="date" name="date" id="date" value="{{ filters.date }}">
-  <button class="btn btn-primary">{{ _("Ara") }}</button>
+  {{ search_button(true) }}
   <a href="{{ url_with(q=none, date=none, status=none) }}">{{ _("Temizle") }}</a>
 </form>
 <div class="table-wrap">

@@ -36,6 +36,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()"
+        if not request.url.path.startswith("/static/") and response.headers.get("content-type", "").startswith("text/html"):
+            # Sayfalar tarayici onbellegine / geri-ileri bellegine yazilmaz (2026-12-28): cikistan sonra geri tusu
+            # oturum acik bir sayfa gostermesin, geri gelinen sayfa guncel veriyle sunucudan gelsin (app/static/history.js).
+            response.headers["Cache-Control"] = "no-store"
         if request.url.path.startswith("/static/"):
             # Surumlu adres (?v=<icerik ozeti>, app/deps.py asset_url) degismez: uzun onbellek guvenli. Surumsuz
             # istek her seferinde sunucuya sorulur (ETag ile 304) -- tarayici eski CSS/JS'i sezgisel olarak gunlerce

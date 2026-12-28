@@ -150,7 +150,11 @@ def test_row_opens_detail_for_admin_and_owner_only(db):
         assert 'href="/findings?repo=1&amp;view=all"' in listing
         page = client.get("/repositories/1")
         assert page.status_code == 200 and "<h1>acme/mine</h1>" in page.text
-        assert 'href="/repositories" class="active"' in page.text
+        # Goruntuleyicinin menusunde "Tum varliklar" yok; varlik sayfasinda "Bana atananlar" etkin (2026-12-25).
+        if client is admin:
+            assert 'href="/repositories" class="active"' in page.text
+        else:
+            assert re.search(r'href="/my-resources"[^>]*class="active"', page.text)
     assert 'data-href="/repositories/2"' not in viewer.get("/repositories").text
     assert admin.get("/repositories/2").status_code == 200
     # Yetkisiz, bilinmeyen ve BigInteger'a sigmayan kimlik ayirt edilemez.

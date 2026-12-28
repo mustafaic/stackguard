@@ -28,7 +28,9 @@ from app.i18n import N_, gettext as _
 from app.routes_settings import _settings
 from app.time_display import local_hour_to_utc, utc_hour_to_local
 from app.finding_sources import image_names_in_scope
-from core.access import AccessScope, FULL_ACCESS, owner_counts, owner_recipients, scope_for_user
+from core.access import (
+    AccessScope, FULL_ACCESS, account_emails, extra_recipients, owner_counts, owner_recipients, scope_for_user,
+)
 from core.daily_digest import make_digest_options
 from core.backup_crypto import InvalidToken, decrypt_bytes, encrypt_bytes, load_fernet_key
 from core.digest import build_digest, digest_counts
@@ -197,10 +199,12 @@ _EVENT_KINDS = {
 }
 
 
-def personal_event_rows(user: User, counts: Dict[str, int], email_events: Dict[str, bool],
+def personal_event_rows(user: User, counts: Optional[Dict[str, int]], email_events: Dict[str, bool],
                         rules: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Kullanicinin kendi bildirim secenekleri: ilgili kaynagi olan olaylar (kaynagi yoksa hepsi), yoneticinin
-    kapattigi olay `admin_on=False` (kutu pasif). `on` = kullanicinin secimi (eksik = acik)."""
+    """Kullanicinin kendi bildirim secenekleri: ilgili kaynagi olan olaylar (kaynagi yoksa ya da yoneticide --
+    `counts` None -- hepsi), yoneticinin kapattigi olay `admin_on=False` (kutu pasif). `on` = kullanicinin secimi
+    (eksik = acik)."""
+    counts = counts or {}
     owned_any = any(counts.get(k) for k in ("repo", "host", "image"))
     choices = user.notify_events or {}
     rows = []
@@ -214,14 +218,13 @@ def personal_event_rows(user: User, counts: Dict[str, int], email_events: Dict[s
 
 
 def delivery_status(db: DbSession, users: Optional[List[User]] = None) -> Dict[int, Dict[str, Any]]:
-    """Kullanici -> e-posta bildirimi alip almadigi ve nedenleri (Bildirimler "Kaynak sahipleri", Kullanicilar
-    listesi ve profil ayni sonucu gosterir). Goruntuleyici: kendi kaynaklarinin bildirimleri (kisisel tercih);
-    yonetici: genel alici listesindeyse tum bildirimler."""
+    """Kullanici -> e-posta bildirimi alip almadigi ve nedenleri (Bildirimler "Kimler alır", Kullanicilar ve profil
+    ayni sonucu gosterir). 2026-12-28: yonetici de hesabindaki adrese kisisel tercihiyle alir (tum kaynaklar);
+    goruntuleyici yalniz kendi kaynaklarinin bildirimlerini."""
     notifications = {**DEFAULT_NOTIFICATIONS, **(get_setting(db, NOTIFICATIONS_KEY) or {})}
     email_on = bool(notifications.get("email_enabled"))
     email_events = {**DEFAULT_NOTIFICATIONS["events"], **(notifications.get("events") or {})}
     domains = parse_domains(_settings.smtp_allowed_recipient_domains)
-    general = set(split_recipients([r for r in notifications.get("recipients") or [] if r], domains)[0]) if domains else set()
     reachable = {o.user_id for o in owner_recipients(db, domains)} if domains else set()
     counts = owner_counts(db)
     rules = notification_rules(db)
@@ -230,28 +233,18 @@ def delivery_status(db: DbSession, users: Optional[List[User]] = None) -> Dict[i
     out: Dict[int, Dict[str, Any]] = {}
     for u in users:
         problems: List[str] = []
-        if u.role == "admin":
-            c = None
-            events: List[Dict[str, Any]] = []
-            if not u.is_active:
-                problems.append(N_("Hesap devre dışı."))
-            if not u.email:
-                problems.append(N_("E-posta adresi yok."))
-            elif u.email not in general:
-                problems.append(N_("Genel alıcı listesinde değil."))
-        else:
-            c = counts.get(u.id, {"repo": 0, "host": 0, "image": 0})
-            events = personal_event_rows(u, c, email_events, rules)
-            if not u.is_active:
-                problems.append(N_("Hesap devre dışı."))
-            if not (c["repo"] or c["host"] or c["image"]):
-                problems.append(N_("Kaynak atanmadı."))
-            if not u.email:
-                problems.append(N_("E-posta adresi yok."))
-            elif not u.notify_email or not any(e["on"] and e["admin_on"] for e in events):
-                problems.append(N_("Kullanıcı kişisel bildirimleri kapattı."))
-            elif u.id not in reachable and not problems:
-                problems.append(N_("Adres izinli alan adlarında değil."))
+        c = None if u.role == "admin" else counts.get(u.id, {"repo": 0, "host": 0, "image": 0})
+        events = personal_event_rows(u, c, email_events, rules)
+        if not u.is_active:
+            problems.append(N_("Hesap devre dışı."))
+        if c is not None and not (c["repo"] or c["host"] or c["image"]):
+            problems.append(N_("Kaynak atanmadı."))
+        if not u.email:
+            problems.append(N_("E-posta adresi yok."))
+        elif not u.notify_email or not any(e["on"] and e["admin_on"] for e in events):
+            problems.append(N_("Kullanıcı kişisel bildirimleri kapattı."))
+        elif u.id not in reachable and not problems:
+            problems.append(N_("Adres izinli alan adlarında değil."))
         if not email_on:
             problems.append(N_("E-posta kanalı kapalı."))
         out[u.id] = {"user": u, "counts": c, "problems": problems, "receives": not problems, "events": events,
@@ -259,11 +252,29 @@ def delivery_status(db: DbSession, users: Optional[List[User]] = None) -> Dict[i
     return out
 
 
-def _owner_rows(db: DbSession, email_on: bool) -> List[Dict[str, Any]]:
-    """Kaynak sahipleri (goruntuleyiciler): adres, kendi tercihi, kaynak sayilari ve bildirim alip alamayacagi."""
-    viewers = list(db.execute(select(User).where(User.role == "viewer").order_by(User.username)).scalars())
-    status = delivery_status(db, viewers)
-    return [status[u.id] for u in viewers]
+def _recipient_rows(db: DbSession, notifications: dict) -> List[Dict[str, Any]]:
+    """Kimler alir (2026-12-28): yoneticiler (tum kaynaklar), goruntuleyiciler (kendi kaynaklari), sonra ek alicilar
+    (hesabi olmayan adresler, tum bildirimler). Hesaba ait bir adres ek alici olarak kullanilmaz: satirda nedeni."""
+    users = list(db.execute(select(User).order_by(User.role, User.username)).scalars())
+    status = delivery_status(db, users)
+    rows: List[Dict[str, Any]] = [status[u.id] for u in users]
+    email_on = bool(notifications.get("email_enabled"))
+    domains = parse_domains(_settings.smtp_allowed_recipient_domains)
+    accounts = account_emails(db)
+    for address in [r for r in notifications.get("recipients") or [] if r]:
+        problems: List[str] = []
+        owner = accounts.get(address.strip().lower())
+        if owner is not None:
+            problems.append(N_("Bir görüntüleyici hesabına ait: ek alıcı olarak kullanılmaz, yalnız kendi kaynaklarını alır.")
+                            if owner.role != "admin" else
+                            N_("Bir yönetici hesabına ait: ek alıcı olarak kullanılmaz, hesabından alır."))
+        elif not domains or not split_recipients([address], domains)[0]:
+            problems.append(N_("Adres izinli alan adlarında değil."))
+        if not email_on:
+            problems.append(N_("E-posta kanalı kapalı."))
+        rows.append({"user": None, "address": address, "account": owner, "counts": None, "problems": problems,
+                     "receives": not problems, "events": [], "digest_format": None})
+    return rows
 
 
 def next_digest_at(last: Optional[dt.datetime], interval_hours: float, send_hour_utc: Optional[int],
@@ -290,13 +301,17 @@ def _channel_states(db: DbSession, notifications: dict, teams: dict) -> Dict[str
         smtp_ok = True
     domains = parse_domains(_settings.smtp_allowed_recipient_domains)
     recipients = [r for r in notifications.get("recipients") or [] if r]
-    allowed = split_recipients(recipients, domains)[0] if domains else []
+    allowed = extra_recipients(db, split_recipients(recipients, domains)[0]) if domains else []
+    accounts = account_emails(db)
+    viewer_extras = [r for r in recipients if getattr(accounts.get(r.strip().lower()), "role", None) == "viewer"]
+    # Yoneticiler ve goruntuleyiciler hesaplarindaki adrese kendi tercihleriyle alir (2026-12-28).
+    account_count = len(owner_recipients(db, domains)) if domains else 0
     email_problems: List[str] = []
     if smtp_ok is False:
         email_problems.append(N_("E-posta sunucusu (SMTP) tanımlı değil: aşağıdaki Kanal ayarlarından girin."))
     if not domains:
         email_problems.append(N_("Sunucuda izinli alıcı alan adı (SMTP_ALLOWED_RECIPIENT_DOMAINS) tanımlı değil."))
-    if not allowed:
+    if not allowed and not account_count:
         email_problems.append(N_("Geçerli alıcı yok."))
     teams_problems: List[str] = []
     if not teams.get("webhook_url_encrypted"):
@@ -305,7 +320,8 @@ def _channel_states(db: DbSession, notifications: dict, teams: dict) -> Dict[str
         teams_problems.append(N_("Sunucuda TEAMS_ENCRYPTION_KEY_PATH yapılandırılmamış."))
     return {
         "email": {"on": bool(notifications.get("email_enabled")), "problems": email_problems,
-                  "recipients": allowed, "recipient_count": len(allowed), "domains": domains, "smtp_ok": smtp_ok},
+                  "recipients": allowed, "recipient_count": len(allowed) + account_count, "domains": domains,
+                  "smtp_ok": smtp_ok, "viewer_extras": viewer_extras},
         "teams": {"on": bool(teams.get("enabled")), "problems": teams_problems,
                   "webhook_configured": bool(teams.get("webhook_url_encrypted"))},
     }
@@ -363,8 +379,8 @@ def _notifications_context(db: DbSession, user: Optional[User] = None) -> dict:
         "digest_next": next_digest_at(last_digest, digest_hours, None if send_hour_utc is None else int(send_hour_utc), now),
         "digest_schedule": digest_schedule,
         "digest_preview": _digest_preview(db, digest_hours, access),
-        "owner_rows": _owner_rows(db, bool(notifications.get("email_enabled"))) if is_admin else [],
-        "my_status": None if is_admin else delivery_status(db, [user])[user.id],
+        "recipient_rows": _recipient_rows(db, notifications) if is_admin else [],
+        "my_status": delivery_status(db, [user])[user.id] if user is not None else None,
         "my_counts": None if is_admin else {
             "repo": len(access.repo_ids), "host": len(access.host_ids), "image": len(visible_names),
             "direct": len(visible_names & access.image_names), "related": len(visible_names - access.image_names)},
@@ -449,6 +465,16 @@ def update_notifications(
             return _page(request, db, user, status_code=400,
                          error=_("İzinli alan adı dışında ya da geçersiz alıcı: {rejected}. İzinli: {allowed}").format(
                              rejected=", ".join(rejected[:5]), allowed=", ".join(domains)))
+    # Ek alicilar yalniz hesabi olmayan adreslerdir (2026-12-28): goruntuleyici adresi reddedilir (yalniz kendi
+    # kaynaklarini alabilir), yonetici adresi listeden cikarilir (hesabindan zaten alir).
+    accounts = account_emails(db)
+    viewer_hits = [r for r in recipient_list if getattr(accounts.get(r.lower()), "role", None) == "viewer"]
+    if viewer_hits:
+        return _page(request, db, user, status_code=400,
+                     error=_("Görüntüleyici hesabına ait adres ek alıcıya yazılamaz: {addresses}. Görüntüleyici yalnız "
+                             "kendi kaynaklarının bildirimini alır.").format(addresses=", ".join(viewer_hits[:5])))
+    admin_hits = [r for r in recipient_list if r.lower() in accounts]
+    recipient_list = [r for r in recipient_list if r not in admin_hits]
     existing = {**DEFAULT_NOTIFICATIONS, **(get_setting(db, NOTIFICATIONS_KEY) or {})}
     if events_submitted:
         flags = {"event_critical_sca": event_critical_sca, "event_new_secret": event_new_secret,
@@ -461,7 +487,11 @@ def update_notifications(
     set_setting(db, NOTIFICATIONS_KEY, value, updated_by_user_id=user.id)
     record_audit(db, user, "settings_notifications_updated", "settings", NOTIFICATIONS_KEY,
                  {"email_enabled": email_enabled, "recipient_count": len(recipient_list), "events": events})
-    return _page(request, db, user, flash_ok=_("E-posta bildirim ayarları kaydedildi."))
+    flash = _("E-posta bildirim ayarları kaydedildi.")
+    if admin_hits:
+        flash += " " + _("Yönetici adresleri ek alıcılardan çıkarıldı, hesaplarından zaten alıyorlar: {addresses}.").format(
+            addresses=", ".join(admin_hits[:5]))
+    return _page(request, db, user, flash_ok=flash)
 
 
 def _encrypt_smtp_password(password: str) -> str:

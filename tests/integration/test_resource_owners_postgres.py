@@ -361,8 +361,39 @@ def test_owner_recipients_need_email_preference_domain_and_resources(db, monkeyp
     _user(db, "empty", email="empty@corp.example")  # kaynak yok
     foreign = _user(db, "foreign", email="x@other.example")
     _assign(db, foreign, mine)
+    # Yonetici (2026-12-28): kaynak atamasi gerekmez, hesabindaki adrese tam yetkiyle alir; tercihi kapaliysa almaz.
+    _user(db, "boss", "admin", email="boss@corp.example")
+    quiet = _user(db, "quiet", "admin", email="quiet@corp.example")
+    quiet.notify_email = False
     db.commit()
-    assert [o.email for o in owner_recipients(db, ["corp.example"])] == ["ok@corp.example"]
+    got = owner_recipients(db, ["corp.example"])
+    assert [o.email for o in got] == ["boss@corp.example", "ok@corp.example"]
+    assert got[0].scope.unrestricted and not got[1].scope.unrestricted
+
+
+def test_extra_recipients_take_no_account_address(db, monkeypatch):
+    import app.routes_settings as routes_settings
+    from core.access import extra_recipients
+    from core.settings_store import NOTIFICATIONS_KEY, get_setting
+
+    monkeypatch.setattr(routes_settings._settings, "smtp_allowed_recipient_domains", "corp.example")
+    mine, _ = _seed(db)
+    viewer = _user(db, "v", email="dev@corp.example")
+    _assign(db, viewer, mine)
+    _user(db, "a", "admin", email="boss@corp.example")
+    assert extra_recipients(db, ["team@corp.example", "Boss@corp.example", "dev@corp.example"]) == ["team@corp.example"]
+    c = _login("a")
+    tok = _csrf(c)
+    bad = c.post("/settings/notifications", data={"csrf_token": tok, "email_enabled": "true",
+                                                  "recipients": "team@corp.example, dev@corp.example"})
+    assert bad.status_code == 400 and "dev@corp.example" in bad.text
+    ok = c.post("/settings/notifications", data={"csrf_token": tok, "email_enabled": "true",
+                                                 "recipients": "team@corp.example, boss@corp.example"})
+    assert ok.status_code == 200 and "boss@corp.example" in ok.text
+    db.expire_all()
+    assert get_setting(db, NOTIFICATIONS_KEY)["recipients"] == ["team@corp.example"]
+    page = c.get("/notifications").text
+    assert "Kimler alır" in page and "team@corp.example" in page and 'id="my-notifications"' in page
 
 
 def test_owner_digest_covers_only_owned_resources(db):
@@ -772,13 +803,16 @@ def test_directory_respects_resource_scope_and_profile_privacy(db):
     client = _login(alice.username)
     directory = client.get("/users").text
     path = f"/users/{bob.id}/profile"
-    assert path in directory and "bob@corp.example" not in directory and "new-user" not in directory
+    # E-posta uye dizininde ve profilde gorunur (2026-12-25 karari: ad, rol, e-posta).
+    assert path in directory and "bob@corp.example" in directory and "new-user" not in directory
     page = client.get(path).text
-    assert "acme/mine" in page and "1 commit" in page and "Bob-Dev" in page
-    assert "web-theirs" in page and "acme/theirs" in page and "reg.corp/team/api" in page
-    assert page.index("42 commit") < page.index("1 commit")
-    for private in ("bob@corp.example", "current_password", 'href="/findings?repo=',
-                    'href="/infra/host-findings?host=', 'href="/infra/findings?image='):
+    # GitHub eslesmesi yalniz kendi profilinde ve yoneticide gorunur (2026-12-25).
+    assert "acme/mine" in page and "1 commit" in page and "@Bob-Dev" not in page
+    # Baskasinin profilinde yalniz ORTAK kaynaklar ve bakan kisinin erisebildigi repolardaki katkilar (2026-12-25).
+    assert "reg.corp/team/api" in page and "web-theirs" not in page and "acme/theirs" not in page and "42 commit" not in page
+    assert "bob@corp.example" in page
+    # Linkler yalniz bakan kisinin de erisebildigi kaynaklara gider (2026-12-25); digerlerine link yok.
+    for private in ("current_password", 'href="/findings?repo=2', f'href="/infra/host-findings?host={other}'):
         assert private not in page
     assert client.get(f"/users/{admin.id}/resources").status_code == 403
     assert client.get("/users/9999999/profile").status_code == 404

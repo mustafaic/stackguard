@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import search_button %}
 {% block content %}
 <div class="page-header">
   <h1>{{ _("NetBox'tan sunucu ara") }}</h1>
@@ -11,7 +12,7 @@
   <form method="get" action="/infra/servers/new/netbox" class="filter-bar">
     <label for="q">{{ _("Ad") }}</label>
     <input type="text" name="q" id="q" value="{{ q }}" placeholder="{{ _('ör. web-prod-01') }}">
-    <button class="btn" type="submit">{{ _("Ara") }}</button>
+    {{ search_button() }}
   </form>
   <div class="table-wrap">
   <table data-responsive>

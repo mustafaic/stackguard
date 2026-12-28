@@ -58,16 +58,7 @@ def last_logins(db: DbSession, user_ids) -> dict:
         AuditLog.action == "login_success", AuditLog.actor_user_id.in_(ids)).group_by(AuditLog.actor_user_id)).all())
 
 
-def active_token_counts(db: DbSession, now: dt.datetime) -> dict:
-    """Kullanici -> iptal edilmemis ve suresi dolmamis API token sayisi."""
-    return dict(db.execute(select(ApiToken.user_id, func.count()).where(
-        ApiToken.revoked_at.is_(None), (ApiToken.expires_at.is_(None)) | (ApiToken.expires_at > now),
-    ).group_by(ApiToken.user_id)).all())
-
-
 def _users_page(request: Request, db: DbSession, user: User, error=None, status_code: int = 200, *, entered=None):
-    from app.routes_notifications import delivery_status  # dongusel import olmasin
-
     admin = user.role == "admin"
     query = select(User).order_by(User.username)
     if not admin:
@@ -84,9 +75,6 @@ def _users_page(request: Request, db: DbSession, user: User, error=None, status_
     return render_page(request, "users.html", {
         "users": users, "error": error, "now": now,
         "owned": owner_counts(db) if admin else {}, "entered": entered or {},
-        "logins": last_logins(db, (u.id for u in users)) if admin else {},
-        "tokens": active_token_counts(db, now) if admin else {},
-        "delivery": delivery_status(db, users) if admin else {},
         "create_open": entered is not None, "admin": admin,
         "unmapped": authors[(page - 1) * 40:page * 40], "unmapped_total": len(authors),
         "author_page": page, "author_pages": pages,

@@ -50,10 +50,10 @@
         <span class="badge badge-neutral">{{ _("Durduruldu (kill-switch)") if row.stopped else _("Servis kapalı") }}</span>
         {% if admin %}<input type="hidden" name="{{ row.key }}_state" value="{{ 'active' if row.enabled else 'paused' }}">{% endif %}
       {% elif admin %}
-        <select class="input-sm calendar-state" name="{{ row.key }}_state" aria-label="{{ name }} · {{ _('Durum') }}">
+        <span class="state-select"><select class="input-sm calendar-state" name="{{ row.key }}_state" aria-label="{{ name }} · {{ _('Durum') }}">
           <option value="active"{% if row.enabled %} selected{% endif %}>{{ _("Aktif") }}</option>
           <option value="paused"{% if not row.enabled %} selected{% endif %}>{{ _("Duraklatıldı") }}</option>
-        </select>
+        </select></span>
       {% else %}<span class="badge {{ 'badge-success' if row.enabled else 'badge-danger' }}">{{ _("Aktif") if row.enabled else _("Duraklatıldı") }}</span>{% endif %}
       </td>
       <td>

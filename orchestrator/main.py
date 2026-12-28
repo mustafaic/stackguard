@@ -22,7 +22,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.config import Settings, load_settings
 from core.db import init_engine, session_scope
-from core.access import Audience, owner_recipients
+from core.access import Audience, extra_recipients, owner_recipients
 from core.daily_digest import make_digest_options
 from core.enrichment import enrich_findings
 from core.infra_notifications import notify_infra, notify_sca_fix_published
@@ -233,8 +233,12 @@ def _build_notification_config(session: Any) -> tuple[Optional[SmtpSettings], Au
     if rejected:
         LOG.warning(
             "%d e-posta alicisi SMTP_ALLOWED_RECIPIENT_DOMAINS disinda: gonderilmeyecek", len(rejected))
-    # Kaynak sahipleri (core/access.py): yalniz kendi kaynaklariyla ilgili bildirimleri alir.
-    recipients = Audience(recipients, owner_recipients(session, domains))
+    # Ek alicilar yalniz hesabi olmayan adreslerdir: hesaba ait adres buradan cikar (yonetici kendi tercihiyle
+    # her seyi, goruntuleyici yalniz kendi kaynaklarini alir -- core/access.py, 2026-12-28).
+    extras = extra_recipients(session, recipients)
+    if len(extras) != len(recipients):
+        LOG.info("%d ek alici bir hesaba ait: hesabin kendi tercihiyle gonderilecek", len(recipients) - len(extras))
+    recipients = Audience(extras, owner_recipients(session, domains))
     if not recipients:
         return None, []
     smtp_settings.events = {**DEFAULT_NOTIFICATIONS["events"], **(notif.get("events") or {})}
@@ -750,8 +754,8 @@ def _send_daily_digest(
     general = [r for r in notify_recipients or []]
     if smtp_settings and general:
         digest = send_email_digest(counts, general)
-    # Kaynak sahipleri: her biri YALNIZ kendi kaynaklarini kapsayan ayri bir ozet alir (genel listede de olan
-    # adres genel ozeti zaten aldi, tekrar gonderilmez).
+    # Hesap sahipleri: her biri kendi kapsamindaki ozeti alir -- yonetici tum kaynaklari, goruntuleyici YALNIZ
+    # kendi kaynaklarini (ek alici listesinde de olan adres genel ozeti zaten aldi, tekrar gonderilmez).
     if smtp_settings and smtp_settings.wants(EVENT_DAILY_DIGEST):
         for owner in getattr(notify_recipients, "owners", ()):
             if owner.email in general or not owner.wants(EVENT_DAILY_DIGEST):

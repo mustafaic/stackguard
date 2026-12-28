@@ -2250,5 +2250,18 @@
  "Sorumlu olduğunuz %(total)d kaynaktan %(num)d tanesi düzgün taranamıyor; bunların bulguları eksik olabilir.": "%(num)d of the %(total)d resources you are responsible for cannot be scanned properly; their findings may be incomplete.",
  "Sorumlu olduğunuz %(total)d kaynağın hepsi düzenli taranıyor.": "All %(total)d resources you are responsible for are scanned regularly.",
  "Docker imajı": "Docker image",
- "Taranamayan bir kaynak varsa yöneticinize haber verin.": "If a resource cannot be scanned, let your admin know."
+ "Taranamayan bir kaynak varsa yöneticinize haber verin.": "If a resource cannot be scanned, let your admin know.",
+ "Kimler alır": "Who receives",
+ "Yönetici olarak tüm kaynakların bildirimlerini hesabınızdaki adrese alırsınız.": "As an admin you get notifications for all resources at your account's email address.",
+ "Ek alıcılar": "Additional recipients",
+ "Yalnız panelde hesabı olmayan adresler (ör. ekip listesi); tüm bildirimleri alır. Yöneticiler ve kaynak sahipleri hesaplarındaki adrese kendiliğinden alır, buraya yazmayın.": "Only addresses without a panel account (e.g. a team list); they get every notification. Admins and resource owners receive at their account's address automatically, do not add them here.",
+ "Şu adresler görüntüleyici hesabına ait ve ek alıcı olarak kullanılmıyor (yalnız kendi kaynaklarını alırlar): %(a)s. Listeden çıkarıp kaydedin.": "These addresses belong to viewer accounts and are not used as additional recipients (they only get their own resources): %(a)s. Remove them from the list and save.",
+ "Yöneticiler tüm kaynakların, görüntüleyiciler yalnız atanan kaynakların bildirimlerini hesaplarındaki adrese alır; her kişi olayları kendi tercihiyle seçer.": "Admins get notifications for all resources and viewers only for their assigned resources, at their account's address; each person picks the events in their own preferences.",
+ "Ek alıcı": "Additional recipient",
+ "Alıcı yok.": "No recipients.",
+ "Yönetici: tüm kaynakların bildirimlerini hesabındaki adrese alır.": "Admin: gets notifications for all resources at the account's address.",
+ "Bir görüntüleyici hesabına ait: ek alıcı olarak kullanılmaz, yalnız kendi kaynaklarını alır.": "Belongs to a viewer account: not used as an additional recipient, gets only their own resources.",
+ "Bir yönetici hesabına ait: ek alıcı olarak kullanılmaz, hesabından alır.": "Belongs to an admin account: not used as an additional recipient, receives through the account.",
+ "Görüntüleyici hesabına ait adres ek alıcıya yazılamaz: {addresses}. Görüntüleyici yalnız kendi kaynaklarının bildirimini alır.": "An address of a viewer account cannot be an additional recipient: {addresses}. Viewers only get notifications for their own resources.",
+ "Yönetici adresleri ek alıcılardan çıkarıldı, hesaplarından zaten alıyorlar: {addresses}.": "Admin addresses were removed from additional recipients; they already receive through their accounts: {addresses}."
 }

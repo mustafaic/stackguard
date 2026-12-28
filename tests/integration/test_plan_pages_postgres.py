@@ -78,7 +78,13 @@ def test_section_links_resolve_for_each_role(session, role):
         html = response.text
         if path == "/schedule":
             assert "data-sections" not in html
-            assert 'id="plan-advanced"' in html and ('id="viewer-trigger"' in html) == (role == "admin")
+            # Gelismis ayarlar yalniz yoneticide (2026-12-25).
+            assert ('id="plan-advanced"' in html) == (role == "admin")
+            assert ('id="viewer-trigger"' in html) == (role == "admin")
+            continue
+        if role == "viewer" and path in ("/health", "/coverage"):
+            # Goruntuleyici sistem sagligi yerine sade kapsam ozetini gorur (2026-12-25): bolum menusu yok.
+            assert "data-sections" not in html and 'href="/coverage"' in html
             continue
         navigation = html.split("data-sections", 1)[1].split("</nav>", 1)[0]
         targets = re.findall(r'href="#([^"]+)"', navigation)
@@ -101,7 +107,8 @@ def test_viewer_sees_current_plan_but_no_forms(session):
     assert "/settings/scan-schedule" not in schedule.text and "Planı yalnız yöneticiler değiştirebilir." in schedule.text
     notifications = viewer.get("/notifications")
     assert notifications.status_code == 200
-    assert 'id="event-matrix"' in notifications.text and "Kritik repo bulgusu" in notifications.text
+    # Kanallar ve bildirim kurallari yalniz yoneticide (2026-12-25); goruntuleyici kendi tercihlerini gorur.
+    assert 'id="event-matrix"' not in notifications.text and 'id="my-notifications"' in notifications.text
     assert "/settings/notifications" not in notifications.text and "/settings/teams" not in notifications.text
     token = _csrf(viewer, "/schedule")
     for path in ("/settings/asset-plan", "/settings/scan-schedule", "/settings/host-schedule", "/settings/digest-schedule", "/settings/teams",
@@ -241,3 +248,36 @@ def test_one_calendar_form_is_atomic_and_round_trips_across_midnight(session):
     assert host_plan(session)["anchor_date"] == date
     schedule = effective_scan_schedule(session, _settings)
     assert not schedule["image_cycle_interval_hours"].enabled and not schedule["repo_cycle_interval_hours"].enabled
+
+
+def test_pages_are_not_cached_and_post_results_return_to_their_page(session):
+    """Geri/ileri (2026-12-28): HTML sayfalari tarayici onbellegine yazilmaz (cikistan sonra geri tusu oturum acik
+    sayfa gostermez); POST sonucu sayfasi isaretlenir, history.js onu formun gonderildigi GET adresine cevirir."""
+    admin = _client(session, "admin")
+    page = admin.get("/notifications")
+    assert page.headers["cache-control"] == "no-store"
+    assert "data-post-result" not in page.text and "/static/history.js" in page.text
+    assert admin.get("/static/history.js").headers["cache-control"] == "no-cache"
+    # Kanal ac/kapat kutulari anahtar (switch) gorunumunde.
+    assert page.text.count('class="switch" role="switch"') == 2
+    token = _csrf(admin, "/notifications")
+    saved = admin.post("/settings/notifications", data={"csrf_token": token, "email_enabled": "true", "recipients": ""})
+    assert saved.status_code == 200 and saved.headers["cache-control"] == "no-store"
+    assert 'data-post-result data-page-path="/notifications"' in saved.text
+    from app.main import app
+
+    with TestClient(app, base_url="https://testserver") as anonymous:
+        assert anonymous.get("/login").headers["cache-control"] == "no-store"
+
+
+def test_finding_filters_apply_on_change_and_search_button_is_last(session):
+    admin = _client(session, "admin")
+    html = admin.get("/findings").text
+    bar = html.split('class="filter-bar filter-bar-findings"', 1)[1].split("</form>", 1)[0]
+    assert "Filtreleri uygula" not in bar and "filter-submit" not in bar
+    assert bar.index('class="btn btn-search"') < bar.index('class="advanced-filters"')
+    assert '<circle cx="11" cy="11" r="7"/>' in bar  # buyutec ikonu
+    users = admin.get("/users").text
+    header = users.split('id="user-list"', 1)[1].split("</thead>", 1)[0]
+    for gone in (">GitHub<", ">Son giriş<", ">Bildirim<"):
+        assert gone not in header

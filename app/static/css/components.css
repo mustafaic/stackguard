@@ -424,6 +424,24 @@ td code.secret, td .badge { font-variant-numeric: tabular-nums; }
 
 .digest-preview { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); font-family: var(--font-mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 40rem; }
 .checkbox-row { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0.2rem 0; }
+/* Ac/kapat anahtari (2026-12-28): kanal etkinlestirme gibi tek bir acik/kapali secimi. Yerel checkbox
+   (`role="switch"`) gorunumu degisir; form ve klavye davranisi aynen kalir. */
+.switch-row { display: inline-flex; align-items: center; gap: 0.6rem; margin: 0.2rem 0; cursor: pointer; }
+input.switch[type=checkbox] {
+  appearance: none; flex: none; position: relative; width: 2.25rem; height: 1.25rem; margin: 0; padding: 0;
+  border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface-2); cursor: pointer; accent-color: auto; box-shadow: none;
+  transition: background var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease);
+}
+input.switch[type=checkbox]::after {
+  content: ""; position: absolute; top: 50%; left: 0.15rem; width: 0.85rem; height: 0.85rem; border-radius: 50%;
+  background: var(--muted); transform: translateY(-50%);
+  transition: left var(--duration-fast) var(--ease), background var(--duration-fast) var(--ease);
+}
+input.switch[type=checkbox]:checked { background: var(--brand); border-color: var(--brand); }
+input.switch[type=checkbox]:checked::after { left: calc(100% - 1rem); background: var(--brand-contrast); }
+input.switch[type=checkbox]:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.switch:disabled, .switch:disabled + span { opacity: 0.55; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) { input.switch[type=checkbox], input.switch[type=checkbox]::after { transition: none; } }
 .checkbox-list { display: flex; flex-direction: column; gap: 0.15rem; margin: 0.3rem 0 0.5rem; }
 /* Kaynak atama listesi (Kullanicilar -> Kaynaklar): uzun liste kart icinde kayar. */
 .check-list { display: flex; flex-direction: column; gap: 0.15rem; max-height: 22rem; overflow-y: auto; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); overflow-wrap: anywhere; }
@@ -1397,13 +1415,17 @@ a.btn-icon { text-decoration: none; }
 }
 
 /* ---- Bulgu araması ve isteğe bağlı filtreler ---- */
-/* "Filtreler" dugmesi arama satirinin sagina MUTLAK konumlu sabitlenir: <details> acilip
-   kapansa da dugme yerinden oynamaz (::details-content/display:contents gerektirmez). */
+/* "Ara" (en sagda) ve "Filtreler" (onun solunda) dugmeleri arama satirinin sagina MUTLAK konumlu sabitlenir:
+   <details> acilip kapansa da dugmeler yerinden oynamaz (::details-content/display:contents gerektirmez).
+   2026-12-28: secimler aninda uygulanir, ayri "Filtreleri uygula" dugmesi yok. */
 .filter-bar.filter-bar-findings {
-  --fb-pt: 0.5rem; --fb-pi: 0.5rem; --fb-btn: 7.5rem;
+  --fb-pt: 0.5rem; --fb-pi: 0.5rem; --fb-btn: 7.5rem; --fb-search: 6.25rem;
   display: block; position: relative; padding: var(--fb-pt) var(--fb-pi);
 }
-.filter-bar-findings > .filter-row { min-width: 0; margin-inline-end: calc(var(--fb-btn) + 0.75rem); }
+.filter-bar-findings > .filter-row { min-width: 0; margin-inline-end: calc(var(--fb-btn) + var(--fb-search) + 1.25rem); }
+.filter-bar-findings > .btn-search {
+  position: absolute; top: var(--fb-pt); inset-inline-end: var(--fb-pi); width: var(--fb-search); box-sizing: border-box;
+}
 .filter-bar-findings .advanced-filters { min-width: 0; }
 .filter-bar-findings .advanced-filters[open] { margin-top: 0.75rem; }
 .filter-bar-findings input[type=hidden] { display: none; }
@@ -1417,10 +1439,13 @@ a.btn-icon { text-decoration: none; }
 .filter-bar-findings .input-cvss { width: 6.5rem; max-width: 6.5rem; }
 .filter-bar-findings .advanced-filters > summary {
   cursor: pointer; font-weight: 600; box-sizing: border-box; text-align: center;
-  position: absolute; top: var(--fb-pt); inset-inline-end: var(--fb-pi); width: var(--fb-btn);
+  position: absolute; top: var(--fb-pt); inset-inline-end: calc(var(--fb-pi) + var(--fb-search) + 0.5rem); width: var(--fb-btn);
 }
-.filter-bar-findings .filter-submit { margin-top: 0.65rem; }
 .filter-bar-findings .filter-field select, .filter-bar-findings .filter-field input { flex: none; }
+/* Dar ekranda iki dugme ustte sagda kalir, alanlar altlarindan tam genislikte baslar. */
+@media (max-width: 640px) {
+  .filter-bar-findings > .filter-row { margin-inline-end: 0; margin-top: calc(var(--control-h) + 0.5rem); }
+}
 @media (max-width: 1099px) {
   .filter-bar-findings .filter-field { flex: 1 1 140px; }
   .filter-bar-findings select, .filter-bar-findings .input-cvss { max-width: 100%; width: 100%; }
@@ -1765,7 +1790,6 @@ dialog.photo-viewer::backdrop { backdrop-filter: blur(8px); -webkit-backdrop-fil
   .filter-bar-findings .filter-field { gap: .45rem; }
   .filter-bar-findings .filter-field label { font-size: var(--fs-sm); }
   .filter-bar-findings .advanced-filters[open] > summary { border-color: var(--brand); color: var(--brand); }
-  .filter-bar-findings .filter-submit { margin-top: 1rem; }
   .card .filter-bar-findings + .view-tabs { margin-top: 1rem; }
   .card label .badge, h2 .badge { margin-inline-start: .35rem; }
   .card-row > * { margin-top: 0; }
@@ -1946,6 +1970,16 @@ table.is-selecting tbody td a { color: inherit; text-decoration: none; cursor: p
 .calendar-table .calendar-weekday:not([hidden]) { display: block; margin-top: .45rem; }
 .calendar-table .calendar-weekday[hidden], #host-limit-note[hidden] { display: none; }
 .calendar-table .calendar-state { font-weight: 600; }
+/* Yazi rengi durumu gosterir (Aktif yesil, Duraklatildi kirmizi); acilir ok SABIT kalir (2026-12-28). Yerel ok yazi
+   rengini aldigi icin gizlenir; diger secim kutularindaki gibi ince bir "v", metin renginde, sarmalayicinin
+   ::after'i ile cizilir (temaya uyar, veri URI'si yok). */
+.state-select { position: relative; display: inline-block; }
+.state-select::after {
+  content: ""; position: absolute; top: 50%; inset-inline-end: 0.8rem; width: 0.4rem; height: 0.4rem;
+  border-right: 1.6px solid var(--text); border-bottom: 1.6px solid var(--text);
+  transform: translateY(-70%) rotate(45deg); pointer-events: none;
+}
+select.calendar-state { appearance: none; -webkit-appearance: none; padding-inline-end: 2rem; }
 .calendar-state:has(option[value="active"]:checked),
 .calendar-state option[value="active"] { color: var(--success-text); }
 .calendar-state:has(option[value="paused"]:checked),

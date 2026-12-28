@@ -74,9 +74,9 @@
   <output for="directory-search"></output>
 </div>
 <table data-responsive id="user-list">
-  {#- Goruntuleyici (2026-12-25): yalniz aktif hesaplar; ad, rol, e-posta. GitHub, kaynak, durum ve giris bilgileri
-      yalniz yoneticide. -#}
-  <thead><tr><th class="col-num">#</th><th>{{ _("Kullanıcı adı") }}</th><th>{{ _("Rol") }}</th><th>{{ _("E-posta") }}</th>{% if admin %}<th>{{ _("GitHub") }}</th><th>{{ _("Kaynaklar") }}</th><th>{{ _("Son giriş") }}</th><th>{{ _("Bildirim") }}</th><th>{{ _("Durum") }}</th><th><span class="visually-hidden">{{ _("İşlemler") }}</span></th>{% endif %}</tr></thead>
+  {#- Goruntuleyici (2026-12-25): yalniz aktif hesaplar; ad, rol, e-posta. Kaynak ve durum yalniz yoneticide.
+      GitHub, son giris ve bildirim durumu listede yok (2026-12-28): kullanicinin profilinde gorunur. -#}
+  <thead><tr><th class="col-num">#</th><th>{{ _("Kullanıcı adı") }}</th><th>{{ _("Rol") }}</th><th>{{ _("E-posta") }}</th>{% if admin %}<th>{{ _("Kaynaklar") }}</th><th>{{ _("Durum") }}</th><th><span class="visually-hidden">{{ _("İşlemler") }}</span></th>{% endif %}</tr></thead>
   <tbody>
     {% for u in users %}
     <tr class="row-link" data-href="/users/{{ u.id }}/profile">
@@ -85,7 +85,6 @@
       <td>{% if u.role == "admin" %}{{ _("Yönetici") }}{% elif u.role == "viewer" %}{{ _("Görüntüleyici") }}{% else %}{{ u.role }}{% endif %}</td>
       <td>{% if u.email %}{{ u.email }}{% else %}<span class="muted">—</span>{% endif %}</td>
       {% if admin %}
-      <td>{{ u.github_login or "—" }}</td>
       <td>
         {% if u.role == "admin" %}<span class="muted">{{ _("Tümü") }}</span>
         {% else %}{% set c = owned.get(u.id) %}
@@ -93,11 +92,6 @@
           {% else %}<span class="badge badge-warning" title="{{ _('Kaynak atanmadı: bu kullanıcı panelde hiçbir veri göremez.') }}">{{ _("Atanmadı") }}</span>{% endif %}
         {% endif %}
       </td>
-      <td>{% set login = logins.get(u.id) %}{% if login %}{{ login | when }}{% else %}<span class="muted">{{ _("henüz yok") }}</span>{% endif %}
-        {% set n = tokens.get(u.id, 0) %}{% if n %}<div class="hint">{{ ngettext("%(num)d API token", "%(num)d API token", n) }}</div>{% endif %}</td>
-      <td>{% set d = delivery[u.id] %}
-        {% if d.receives %}<span class="badge badge-success">{{ _("Alır") }}</span>
-        {% else %}<span class="badge badge-neutral" title="{% for p in d.problems %}{{ tr(p) }}{% if not loop.last %} {% endif %}{% endfor %}">{{ _("Gönderilmez") }}</span><div class="hint">{{ tr(d.problems[0]) }}</div>{% endif %}</td>
       <td>
         {% if u.is_active %}<span class="badge badge-success">{{ _("Aktif") }}</span>{% else %}<span class="badge badge-neutral">{{ _("Devre dışı") }}</span>{% endif %}
         {#- Ayri "Kilit" sutunu kaldirildi (2026-12-06): kilit yalniz art arda hatali giristen sonraki GECICI
@@ -159,7 +153,7 @@
       </td>{% endif %}
     </tr>
     {% else %}
-    <tr><td colspan="{{ 10 if admin else 4 }}">{{ _("Henüz kullanıcı yok.") }}</td></tr>
+    <tr><td colspan="{{ 7 if admin else 4 }}">{{ _("Henüz kullanıcı yok.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>

@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% from "_macros.html" import section_pages %}
+{% from "_macros.html" import section_pages, search_button %}
 {% block content %}
 <h1>{{ _("Etki alanı (blast radius)") }}</h1>
 <p class="hint">{{ _("Bir paket veya CVE nerelerde var? Örneğin openssl ya da bir CVE numarası arayın.") }}</p>
 <form method="get" action="/blast-radius" class="filter-bar">
   <label for="q">{{ _("CVE / GHSA / OSV ID veya paket adı") }}</label>
   <input type="text" id="q" name="q" value="{{ q }}" placeholder="{{ _('örn. lodash veya GHSA-xxxx') }}">
-  <button class="btn btn-primary" type="submit">{{ _("Ara") }}</button>
+  {{ search_button(true) }}
 </form>
 
 {% if q %}

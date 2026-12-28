@@ -51,7 +51,7 @@
     {#- GitHub eslesmesi yoneticinin yonettigi bir bilgi: goruntuleyici yalniz kendi profilinde gorur (2026-12-25). -#}
     {% if self_view or user.role == "admin" %}
     <div class="id-line"><span class="muted">{{ _("GitHub") }}</span>
-      {% if target.github_login %}<a href="https://github.com/{{ target.github_login }}" target="_blank" rel="noopener noreferrer">@{{ target.github_login }}</a>
+      {% if target.github_login %}<span>@{{ target.github_login }}</span>
       {% else %}<span class="badge badge-neutral">{{ _("Eşleşme yok") }}</span>{% if self_view and user.role != "admin" %}<span class="hint">{{ _("GitHub hesabınızı yöneticiniz eşleştirebilir.") }}</span>{% endif %}{% endif %}</div>
     {% endif %}
   </div>
@@ -153,8 +153,8 @@
 </p>
     {% for p in d.problems %}<p class="hint">{{ tr(p) }}</p>{% endfor %}
     {% if target.role == "admin" %}
-    <p class="hint">{{ _("Yöneticiler kişisel bildirim almaz; e-posta adresi genel alıcı listesindeyse tüm bildirimleri alır.") }} <a href="/notifications#channels">{{ _("Kanallar") }}</a></p>
-    {% else %}
+    <p class="hint">{{ _("Yönetici: tüm kaynakların bildirimlerini hesabındaki adrese alır.") }}</p>
+    {% endif %}
     {% for e in d.events %}
     <div class="profile-entry"><span>{{ tr(e.label) }}</span>
       <span>{% if not e.admin_on %}<span class="badge badge-neutral">{{ _("Yönetici kapattı") }}</span>{% elif e.on %}<span class="plan-yes">✓ {{ _("Alıyor") }}</span>{% else %}<span class="muted">{{ _("Kapattı") }}</span>{% endif %}</span></div>
@@ -162,7 +162,6 @@
     <div class="profile-entry"><span>{{ _("Günlük özet biçimi") }}</span>
       <span>{% if d.digest_format %}{{ tr(account.format_labels[d.digest_format]) }}{% else %}<span class="muted">{{ _("Yöneticinin seçimi") }}</span>{% endif %}</span></div>
     <p class="hint">{{ _("Tercihleri yalnız kullanıcının kendisi değiştirebilir.") }}</p>
-    {% endif %}
   </section>
 </div>
 <section class="card" id="tokens">

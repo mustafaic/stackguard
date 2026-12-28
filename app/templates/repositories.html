@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import section_pages, asset_delete, assets_nav, confirm_action, connection_status %}
+{% from "_macros.html" import section_pages, asset_delete, assets_nav, confirm_action, connection_status, search_button %}
 {% from "_repo.html" import repo_source, repo_policy, repo_live, scan_now, include_repo, exclude_repo, remove_credential %}
 {% from "_asset_bulk.html" import asset_check, asset_menu, bulk_tools with context %}
 {% block content %}
@@ -145,7 +145,7 @@
   <select id="repo-size" name="size">
     {% for size in (25, 50, 100) %}<option value="{{ size }}"{% if size == repo_page.size %} selected{% endif %}>{{ size }}</option>{% endfor %}
   </select>
-  <button class="btn" type="submit">{{ _("Uygula") }}</button>
+  {{ search_button() }}
   {% if q %}<a href="/repositories?size={{ repo_page.size }}#repo-list">{{ _("Aramayı temizle") }}</a>{% endif %}
 </form>
 {{ section_pages(repo_page, "repo-list", _("Repolar")) }}

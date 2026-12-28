@@ -38,8 +38,12 @@ def session():
 
     def clean():
         with eng.begin() as conn:
-            for t in ("notification_log", "host_finding_events", "host_findings", "host_scans", "hosts", "repositories",
-                      "collection_jobs"):
+            # Diger test dosyalarinin biraktigi imaj/repo/secret bulgulari da silinir: ozet sayilari ve kritik bildirim
+            # adaylari yalniz bu testin verisinden gelsin (2026-12-28: tam kosuda sira bagimli hata).
+            for t in ("notification_log", "resource_owners", "host_finding_events", "host_findings", "host_scans",
+                      "image_instances", "hosts", "image_finding_events", "image_findings", "images", "repo_image_refs",
+                      "secret_finding_events", "secret_findings", "finding_events", "finding_sources", "findings",
+                      "scan_runs", "scan_triggers", "repositories", "collection_jobs"):
                 conn.execute(text(f"DELETE FROM {t}"))
             conn.execute(text("DELETE FROM settings WHERE key = ANY(:k)"), {"k": list(SETTING_KEYS)})
             conn.execute(text("DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE username LIKE 'nr-%')"))
